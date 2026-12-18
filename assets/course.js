@@ -494,7 +494,9 @@
   LT.makeGrid = function (parent, o) {
     // o: {r, c, rowLab, colLab, cellPx}
     var wrap = h('div', { style: { display: 'grid', gridTemplateColumns: (o.rowLab ? 'auto ' : '') + '1fr', gap: '6px' } });
-    var grid = h('div', { class: 'mgrid', style: { gridTemplateColumns: 'repeat(' + o.c + ',1fr)' + (o.cellPx ? ';max-width:' + (o.c * o.cellPx + (o.c - 1) * 2) + 'px' : '') } });
+    var gs = { gridTemplateColumns: 'repeat(' + o.c + ',1fr)' };
+    if (o.cellPx) gs.maxWidth = (o.c * o.cellPx + (o.c - 1) * 2) + 'px';
+    var grid = h('div', { class: 'mgrid', style: gs });
     var labRow = null;
     if (o.rowLab) {
       var rg = h('div', { style: { display: 'grid', gridTemplateRows: 'repeat(' + o.r + ',1fr)', gap: '2px', alignItems: 'stretch' } });
