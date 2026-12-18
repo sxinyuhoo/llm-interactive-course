@@ -1,0 +1,377 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>量化与推理服务 · LLM 全景互动课程</title>
+<script>try{if(localStorage.getItem('lt.theme')==='light')document.documentElement.dataset.theme='light'}catch(e){}</script>
+<link rel="stylesheet" href="../assets/katex/katex.min.css">
+<link rel="stylesheet" href="../assets/course.css">
+</head>
+<body data-topic="m4-05" data-module="4">
+<div class="lt-shell">
+  <aside class="lt-sidebar" id="lt-sidebar"></aside>
+  <div class="lt-sidebar-scrim" id="lt-scrim"></div>
+  <main class="lt-main">
+    <header class="lt-topbar" id="lt-topbar"></header>
+    <div class="lt-body">
+      <article class="lt-article" id="lt-article">
+
+        <div class="hero">
+          <div class="hero-band">
+            <div class="hero-kicker">模块 4 · 推理与部署 · 第 31 课</div>
+            <h1>量化与推理服务</h1>
+            <div class="hero-sub">推理不需要训练级的精度：少存几个比特，再让请求在 GPU 上排好队，一张卡就能多服务好几倍人。</div>
+            <div class="hero-en">Quantization &amp; Serving · 位宽、访存、prefill/decode 与连续批处理</div>
+          </div>
+          <div class="hero-body">
+            <div class="co co-intuition"><span class="co-tag">一句话直觉</span><p>模型权重不必每个都存 16 位。把每个数用更少的比特表示（量化），模型就变小、读取就变快；再把不同长度的请求<strong>在每一步动态拼批</strong>，GPU 就不必空等最慢的那个。两件事合起来，决定了“70B 需要八张卡还是一张卡、一张卡服务五个人还是五百个人”。</p></div>
+            <div class="co co-note"><span class="co-tag">前置知识</span><p><a href="m4-01-decoding.html">《解码与采样》</a> + <a href="m4-03-speculative.html">《投机解码》</a>。本课把前面反复提到的“decode 访存瓶颈”和 KV cache 真正算成一笔工程账。</p></div>
+            <div class="co co-analogy"><span class="co-tag">打个比方</span><p>量化像把仓库里的货物从“每件占 16 格”压缩到“每件占 4 格”——取货时搬得更少更快，但包装精度下降，标签可能贴歪一点。连续批处理像餐厅拼桌：不等一桌吃完才收下一桌，而是谁起身就立刻补位，桌子（GPU 槽位）始终不空。</p></div>
+          </div>
+        </div>
+
+        <h2>为什么推理可以少几个比特</h2>
+        <p>训练需要反向传播、梯度累积和精细的数值更新，对精度敏感；推理只需要前向。前向的本质上是一堆矩阵乘加，权重里存在大量冗余，去掉最低几位通常不会显著改变输出。于是我们用量化把每个浮点数映射到更少的比特上。</p>
+        <p>显存账非常直接：权重显存 ≈ 参数量 × 每参数字节数。一个 70B 模型，fp16（2 字节）约 140GB，bf16 一样；int8（1 字节）约 70GB；int4（半字节）约 35GB；int2 约 17.5GB。每降一半位宽，权重就减半，解码时每步要读的数据也减半——<strong>对访存受限的 decode 来说，吞吐几乎可以按位宽成比例提升</strong>。</p>
+
+        <div class="widget" id="w1">
+          <div class="w-head"><span class="w-label">交互 · 位宽与显存账</span><span class="w-note">拖动位宽 · 看 70B 模型的显存/质量/吞吐</span></div>
+          <div class="w-body"></div>
+          <div class="w-foot">怎么读：<b>权重显存随位宽线性下降</b>，但还要加上 KV cache、激活和运行时开销。位宽越低越省，质量损失（示意）也越大；4-bit 通常是质量与成本的甜区，2-bit 往往需要更复杂的算法且损失明显。</div>
+        </div>
+
+        <details class="reveal">
+          <summary>先猜一猜：把 70B 模型量化到 int4，显存从 140GB 降到 35GB，是不是就能在 80GB 卡上随便跑长上下文了？</summary>
+          <p>不是。35GB 只是权重，剩下约 45GB 要装 KV cache、激活、CUDA 上下文和临时缓冲。长上下文时 KV cache 会迅速膨胀：以 Llama-3-70B 这类 GQA 配置（80 层、8 个 KV 头、head_dim 128）为例，fp16 KV 每 token 约 \(2\times 8\times 128\times 80\times 2\approx 0.33\) MB，8k 上下文一条就要约 2.6GB。45GB 能装十几条，但并发一多、上下文一长，KV 就会先于权重把显存吃满。</p>
+        </details>
+
+        <h2>怎么量化：PTQ、QAT 与三大流派</h2>
+        <p>最基础的线性量化是找一个缩放因子 \(s\)（和可选的零点 \(z\)），把权重量化成整数：</p>
+        \[ q=\mathrm{round}\!\left(\frac{w}{s}\right),\qquad \hat w=q\cdot s \]
+        <p>按 \(s\) 的粒度，分为逐张量（整个矩阵一个 \(s\)）、逐通道（每行/列一个 \(s\)）、逐分组（每 32/64/128 个权重一个 \(s\)）。粒度越细，误差越小，但元数据越多、内核越复杂。</p>
+        <p>按训练介入程度，分为<strong>训练后量化（PTQ）</strong>与<strong>量化感知训练（QAT）</strong>：PTQ 拿训练好的模型直接量化，用一小撮校准数据统计范围，便宜、主流；QAT 在训练时就模拟量化误差（用直通估计器处理 round 的梯度），效果更好但成本高，多用于极低位宽。</p>
+        <table class="tbl">
+          <tr><th>方法/格式</th><th>核心做法</th><th>特点</th></tr>
+          <tr><td>GPTQ</td><td>逐层、逐列量化；用二阶信息（近似 Hessian）对已量化误差做补偿，再量化下一列</td><td>PTQ，几小时内可完成大模型 4-bit；大模型上质量损失小；主要面向 GPU</td></tr>
+          <tr><td>AWQ</td><td>按激活幅度找出约 1% 的“显著权重”，缩放保护它们，再做分组量化</td><td>PTQ，不需要反向传播；4-bit 下对小/中模型常更稳；与推理内核配合好</td></tr>
+          <tr><td>GGUF / k-quants</td><td>llama.cpp 生态的格式，按层混合不同位宽（如 Q4_K_M）</td><td>CPU、Apple Silicon 友好；便于本地部署；不是单一算法而是一套格式与内核</td></tr>
+          <tr><td>FP8 / INT8</td><td>8 位浮点或整数，张量级缩放；可做权重+激活量化</td><td>新一代 GPU 原生支持，质量损失很小；适合高吞吐服务</td></tr>
+        </table>
+        <div class="co co-math"><span class="co-tag">为什么 4-bit 还能用</span><p>权重的分布通常近似钟形，绝大多数值集中在 0 附近，真正大的离群值只占极小比例。逐张量量化时，一个离群值会把整个缩放因子撑大，导致小权重全被舍入成 0；所以实际方法都在做两件事：<b>把缩放粒度做细（分组/逐通道）</b>，以及<b>单独保护离群通道（AWQ 的缩放、GPTQ 的误差补偿）</b>。</p></div>
+        <p>还要区分 FP8 与 INT8：两者都是 8 位，但 FP8 用浮点表示，动态范围更大、对离群值更宽容，适合直接做权重+激活量化；INT8 是定点，需要更仔细的缩放与校准。新一代 GPU 对两者的内核支持不同，选型时要看硬件代际，而不只是看“8 位”这个数字。</p>
+
+        <h2>误差从哪来：离群值、分组与 KV cache</h2>
+        <p>量化的误差主要来自三处。第一是<strong>离群值</strong>：少数权重或激活比同伴大一个数量级，会把缩放因子拉大，让大量小值失去分辨率。第二是<strong>粒度</strong>：逐张量量化最省元数据，但一个离群点污染整块；分组量化把污染限制在小范围内。第三是<strong>激活与 KV</strong>：只量化权重（W4A16）最容易；如果连激活也量化（W8A8 / W4A8），激活里的离群通道需要平滑（如 SmoothQuant 把激活的难度迁移一部分给权重）或逐 token 缩放。KV cache 也可以量化到 int8/FP8，但长上下文下误差会累积，要单独评测。</p>
+        <p>质量评估不能只看困惑度。不同任务对量化的敏感度不同：数学、代码、长上下文检索往往比闲聊更敏感；校准集选得太窄，量化参数会过拟合到那批数据，换领域就掉点。可靠的做法是：困惑度 + 多任务基准 + 长上下文测试 + 线上 A/B，四层都看。</p>
+
+        <div class="widget" id="w2">
+          <div class="w-head"><span class="w-label">交互 · 权重舍入演示</span><span class="w-note">切换量化策略 · 看重建误差</span></div>
+          <div class="w-body"></div>
+          <div class="w-foot">怎么读：<b>上面是原始权重与重建权重的曲线，下面是每个权重的绝对误差</b>。逐张量时几个离群值把缩放撑大，小权重被粗糙地舍入；分组把误差关进小格子；保护离群通道后误差再降一截。为看清效果，这里故意放了几个夸张的离群值（真实比例通常更小）。</div>
+        </div>
+
+        <h2>推理的两个相位：prefill 与 decode</h2>
+        <p>一次请求在 GPU 上分两段跑，瓶颈完全相反：</p>
+        <ul>
+          <li><strong>prefill（预填充）：</strong>把整段提示词一次性并行算完，生成 KV cache。矩阵乘是 \(序列长度\times 权重\)，计算密集；决定<strong>首 token 延迟（TTFT）</strong>。</li>
+          <li><strong>decode（解码）：</strong>之后每步只算一个新 token，矩阵乘退化成矩阵乘向量，访存密集；决定<strong>每 token 延迟（TPOT / ITL）</strong>与生成吞吐。</li>
+        </ul>
+        <p>用 70B fp16 的数量级看：prefill 一段 2048 token 的提示词约需 \(2\times 70\times 10^9\times 2048\approx 2.9\times 10^{14}\) FLOP，在约 1000 TFLOPS 上约 0.29 秒；而 decode 每步只要约 140 GFLOP（0.14 毫秒算完），却要读 140GB 权重（约 42 毫秒）——<strong>同一个模型，prefill 在算、decode 在等</strong>。这就是为什么长提示词的用户等首字很久，而生成阶段又显得“一个词一个词地挤”。</p>
+        <p>工程上因此有“分块预填充（chunked prefill）”：把长提示词切成小块，和正在 decode 的请求交错执行，避免一个长 prefill 把其他请求的 TPOT 卡死。</p>
+
+        <div class="widget" id="w3">
+          <div class="w-head"><span class="w-label">交互 · prefill / decode 相位对照</span><span class="w-note">拖动提示词长度 · 看两种瓶颈</span></div>
+          <div class="w-body"></div>
+          <div class="w-foot">怎么读：<b>prompt 越长，prefill 的计算时间线性上升并主导 TTFT</b>；decode 每 token 的时间几乎不随 prompt 变，且始终由“搬 140GB 权重”的访存时间托底。数量级示意，硬件参数写在图注里。</div>
+        </div>
+
+        <h2>连续批处理与 PagedAttention</h2>
+        <p>服务多个用户时，最朴素的做法是<strong>静态批处理</strong>：凑一批请求一起跑，等这一批里最长的生成完，再收下一批。问题是请求长度差异很大——短的早就写完了，槽位却要空等到最长的结束；新来的请求也只能干等。GPU 利用率因此很低。</p>
+        <p><strong>连续批处理（continuous batching）</strong>把调度粒度从“一批”降到“一步”：每个 decode 步结束后，已完成的请求立刻离开，队列里的新请求立刻补进空槽。这样不同长度的请求可以交错共存，槽位尽量不空。vLLM 的 <strong>PagedAttention</strong> 进一步解决了 KV cache 的显存碎片：把 KV 切成固定大小的块（如 16 token 一块），用页表把逻辑位置映射到不连续的物理块，按需分配、用完释放；还能让共享同一系统提示的请求通过 copy-on-write 共用物理块，做前缀缓存。</p>
+        <p>碎片为什么值得专门解决？传统实现会按“最大可能长度”给每条请求预留一整块连续显存，实际用不到的部分既不能给别人、也难以回收；论文报告的浪费比例可以高到六到八成。分块页表把这部分浪费压到个位数百分比，同样的卡就能多放几倍的 KV，也就是多几倍的并发。</p>
+
+        <div class="widget" id="w4">
+          <div class="w-head"><span class="w-label">交互 · 静态批 vs 连续批</span><span class="w-note">拖动槽位数 · 对比两条时间线</span></div>
+          <div class="w-body"></div>
+          <div class="w-foot">怎么读：<b>每个格子是一个时间步，颜色代表不同请求</b>。静态批里浅色格子是“等最长请求”的填充浪费，新请求要等整批结束；连续批在每一步补位，完成时间更短、槽位利用率更高。这里只模拟 decode 槽位，忽略 prefill 与 KV 块细节。</div>
+        </div>
+
+        <h2>生产实践：显存预算、SLA 与并行</h2>
+        <p>上线前先做一张显存预算表：<strong>权重 + KV cache + 激活/临时缓冲 + 框架开销</strong>。以 70B、int4 权重（约 35GB）在单张 80GB 卡上为例，剩下约 45GB；按前面 0.33MB/token 的 KV 估算，8k 上下文每条 2.6GB，理论上能放十几条，但加上激活与碎片，实际能稳定服务的并发往往更低。若显存不够，可以用张量并行（把每层矩阵切到多卡，适合节点内 NVLink）、流水并行（按层切，跨节点但有空泡）或专家并行（MoE 专用）。</p>
+        <p>SLA 通常同时约束 TTFT 与 TPOT：TTFT 主要由 prefill 长度与排队决定，TPOT 主要由 decode 的访存与批大小决定。调参时在三者之间取舍：<strong>量化</strong>降显存与访存、提吞吐但可能掉点；<strong>批大小</strong>提吞吐但抬高单请求延迟；<strong>分块 prefill</strong> 压 TTFT 抖动但增加调度复杂度。没有一组参数适合所有流量，成熟系统会按负载动态切档。</p>
+
+        <div class="co co-prod"><span class="co-tag">生产实践</span><p>监控至少四个量：<b>TTFT</b>、<b>TPOT</b>、<b>运行中 batch 的实际 token 数</b>、<b>KV cache 使用率</b>。KV 使用率长期贴近上限，说明并发被显存卡住，该考虑量化 KV、缩短上下文或加卡；batch token 数很低但 GPU 利用率也低，往往是调度或请求到达太稀疏。</p></div>
+        <div class="co co-pitfall"><span class="co-tag">常见坑</span><p>只比较“量化前后困惑度差多少”就上线：数学/代码/长上下文可能掉得更狠。把 int4 权重当成“显存只用 35GB”：忘了 KV 随并发和上下文线性增长。只看平均延迟：尾延迟（P99）往往由长 prefill 或 KV 碎片引起，需要单独看。</p></div>
+
+        <div class="recap">
+          <h3>要点回顾</h3>
+          <ul>
+            <li>权重显存 ≈ 参数量 × 字节数：70B 从 fp16 的 140GB 降到 int8 的 70GB、int4 的 35GB。</li>
+            <li>PTQ 便宜主流，QAT 用于极低位宽；GPTQ 用二阶误差补偿逐列量化，AWQ 保护约 1% 的激活显著权重。</li>
+            <li>误差主要来自离群值、缩放粒度和激活/KV；分组量化与离群保护是 4-bit 可用的关键。</li>
+            <li>prefill 计算密集、决定 TTFT；decode 访存密集、决定 TPOT；长提示词让 prefill 更突出。</li>
+            <li>连续批处理按步补位，减少静态批的填充浪费；PagedAttention 用分块页表管理 KV，降低碎片并支持前缀共享。</li>
+            <li>显存预算要同时算权重、KV、激活与开销；SLA 在量化、批大小、分块 prefill 之间折中。</li>
+          </ul>
+        </div>
+
+        <div class="quiz" id="q1">
+          <div class="w-head"><span class="w-label">自测 · 4 题</span></div>
+          <div class="w-body"></div>
+        </div>
+
+      </article>
+      <aside class="lt-toc" id="lt-toc"></aside>
+    </div>
+    <nav class="lt-pager" id="lt-pager"></nav>
+  </main>
+</div>
+<script src="../assets/katex/katex.min.js"></script>
+<script src="../assets/katex/auto-render.min.js"></script>
+<script src="../assets/course.js"></script>
+<script>
+/* ============ w1 位宽与显存账 ============ */
+LT.widget('w1', function (root) {
+  var body = root.querySelector('.w-body');
+  var PRE = [
+    { name: 'FP16', bits: 16, qual: 0.000 },
+    { name: 'FP8', bits: 8, qual: 0.003 },
+    { name: 'INT8', bits: 8, qual: 0.006 },
+    { name: 'INT4', bits: 4, qual: 0.022 },
+    { name: 'INT3', bits: 3, qual: 0.050 },
+    { name: 'INT2', bits: 2, qual: 0.130 }
+  ];
+  var idx = 3;
+  var s = LT.range({ label: '权重量化位宽', min: 0, max: 5, step: 1, value: idx, fmt: function (v) { var p = PRE[Math.round(v)]; return p.name + '（' + p.bits + ' bit）'; }, oninput: function (v) { idx = Math.round(v); draw(); } });
+  body.appendChild(s.el);
+  var host = LT.h('div', { style: { marginTop: '10px' } });
+  body.appendChild(host);
+  var readout = LT.h('div', { class: 'small', style: { marginTop: '8px', lineHeight: '1.75' } });
+  body.appendChild(readout);
+  function draw() {
+    var p = PRE[idx];
+    var wGB = 70 * p.bits / 8;
+    var overhead = 8; // KV/激活/运行时粗估
+    var total = wGB + overhead;
+    var cards = Math.ceil(total / 80);
+    var mx = 160;
+    host.innerHTML = '';
+    var hb = LT.h('div', { class: 'hbars' });
+    hb.appendChild(LT.h('div', { class: 'hb' }, LT.h('span', null, '70B 权重'), LT.h('i', { style: { width: (wGB / mx * 100).toFixed(1) + '%' } }), LT.h('b', null, wGB.toFixed(1) + ' GB')));
+    hb.appendChild(LT.h('div', { class: 'hb' }, LT.h('span', null, 'KV/激活/运行时（粗估）'), LT.h('i', { style: { width: (overhead / mx * 100).toFixed(1) + '%', background: LT.C.slate } }), LT.h('b', null, overhead + ' GB')));
+    hb.appendChild(LT.h('div', { class: 'hb' }, LT.h('span', null, '合计（对比单卡 80GB）'), LT.h('i', { style: { width: Math.min(100, total / mx * 100).toFixed(1) + '%', background: LT.C.amber } }), LT.h('b', null, total.toFixed(1) + ' GB')));
+    host.appendChild(hb);
+    readout.innerHTML = '<b>' + p.name + '</b>：权重约 <b>' + wGB.toFixed(1) + ' GB</b>，合计约 <b>' + total.toFixed(1) + ' GB</b> → 单卡 80GB ' +
+      (cards <= 1 ? (total > 72 ? '<b style="color:var(--hue)">勉强放得下</b>（余量很小，上下文/并发稍大就要加卡）' : '<b style="color:var(--hue)">放得下</b>') : '<b style="color:var(--bad)">放不下，至少要 ' + cards + ' 张</b>') +
+      '<br>质量损失（示意）≈ <b>' + (p.qual * 100).toFixed(1) + '%</b>；decode 访存按位宽近似，理论吞吐 ≈ <b>' + (16 / p.bits).toFixed(1) + '×</b>（相对 fp16）。真实质量取决于模型、算法与校准集。';
+  }
+  draw();
+});
+
+/* ============ w2 权重舍入演示 ============ */
+LT.widget('w2', function (root) {
+  var body = root.querySelector('.w-body');
+  var N = 64, W = [], rnd = LT.rng(20260216);
+  for (var i = 0; i < N; i++) W.push(LT.gauss(rnd) * 0.85);
+  [7, 23, 46, 55].forEach(function (k) { W[k] = (k === 23 || k === 55) ? -6.6 : 6.2; });
+  var mode = 1; // 0 逐张量, 1 分组, 2 离群保护
+  var seg = LT.seg(['逐张量', '分组（每 8 个）', '离群通道保护'], { value: 1, onchange: function (v) { mode = v; draw(); } });
+  body.appendChild(seg.el);
+  var chartHost = LT.h('div', { style: { marginTop: '8px' } });
+  body.appendChild(chartHost);
+  var errHost = LT.h('div', { style: { marginTop: '4px' } });
+  body.appendChild(errHost);
+  var legendHost = LT.h('div'); body.appendChild(legendHost);
+  LT.legend(legendHost, [{ color: LT.C.slate, label: '原始权重' }, { color: LT.C.cyan, label: '重建权重（4-bit）' }]);
+  var readout = LT.h('div', { class: 'small', style: { marginTop: '6px' } });
+  body.appendChild(readout);
+  var ch = LT.chart(chartHost, { h: 210, xr: [0, N], yr: [-7.5, 7.5], xlabel: '权重序号', ylabel: '权重值' });
+  var chE = LT.chart(errHost, { h: 130, xr: [0, N], yr: [0, 0.75], xlabel: '', ylabel: '绝对误差' });
+
+  function quantize() {
+    var r = new Array(N).fill(0), qmax = 7;
+    if (mode === 0) {
+      var mx = Math.max.apply(null, W.map(Math.abs)), s = mx / qmax;
+      for (var i = 0; i < N; i++) { var q = Math.max(-qmax, Math.min(qmax, Math.round(W[i] / s))); r[i] = q * s; }
+    } else if (mode === 1) {
+      for (var g = 0; g < N / 8; g++) {
+        var gm = 0;
+        for (var j = g * 8; j < g * 8 + 8; j++) gm = Math.max(gm, Math.abs(W[j]));
+        var s2 = (gm || 1) / qmax;
+        for (var j2 = g * 8; j2 < g * 8 + 8; j2++) { var q2 = Math.max(-qmax, Math.min(qmax, Math.round(W[j2] / s2))); r[j2] = q2 * s2; }
+      }
+    } else {
+      for (var g2 = 0; g2 < N / 8; g2++) {
+        var gm2 = 0;
+        for (var k = g2 * 8; k < g2 * 8 + 8; k++) if (Math.abs(W[k]) <= 4) gm2 = Math.max(gm2, Math.abs(W[k]));
+        var s3 = (gm2 || 1) / qmax;
+        for (var k2 = g2 * 8; k2 < g2 * 8 + 8; k2++) {
+          if (Math.abs(W[k2]) > 4) r[k2] = W[k2];
+          else { var q3 = Math.max(-qmax, Math.min(qmax, Math.round(W[k2] / s3))); r[k2] = q3 * s3; }
+        }
+      }
+    }
+    return r;
+  }
+  function draw() {
+    var R = quantize(), orig = [], rec = [], errBars = [], mse = 0, mxErr = 0;
+    for (var i = 0; i < N; i++) {
+      orig.push([i + 0.5, W[i]]); rec.push([i + 0.5, R[i]]);
+      var e = Math.abs(R[i] - W[i]); mse += e * e; mxErr = Math.max(mxErr, e);
+      errBars.push({ x0: i + 0.15, x1: i + 0.85, v: e, color: LT.C.violet, alpha: 0.85 });
+    }
+    mse /= N;
+    ch.clear(); ch.axes({ xticks: 4, yticks: 4, xfmt: function (v) { return String(Math.round(v)); }, yfmt: function (v) { return v.toFixed(0); } });
+    ch.line(orig, { color: LT.C.slate, width: 1.3, dash: [3, 3], alpha: 0.8 });
+    ch.line(rec, { color: LT.C.cyan, width: 1.8 });
+    ch.hline(0, { color: LT.cssvar('--border'), width: 1 });
+    chE.clear(); chE.axes({ xticks: 4, yticks: 3, xfmt: function (v) { return String(Math.round(v)); }, yfmt: function (v) { return v.toFixed(2); } });
+    chE.bars(errBars);
+    readout.innerHTML = (mode === 0 ? '<b>逐张量</b>：一个缩放因子被离群值撑大，小权重精度被牺牲' : mode === 1 ? '<b>分组</b>：每 8 个权重一个缩放，离群只污染所在组' : '<b>离群通道保护</b>（AWQ 思路的简化）：大权重单独保留，其余分组量化') +
+      ' ｜ MSE = <b style="color:var(--hue)">' + mse.toFixed(4) + '</b>，最大误差 = <b>' + mxErr.toFixed(3) + '</b>';
+  }
+  draw();
+});
+
+/* ============ w3 prefill / decode 相位对照 ============ */
+LT.widget('w3', function (root) {
+  var body = root.querySelector('.w-body');
+  var L = 2048;
+  var sL = LT.range({ label: '提示词长度（token）', min: 128, max: 4096, step: 128, value: L, fmt: function (v) { return String(v); }, oninput: function (v) { L = v; draw(); } });
+  body.appendChild(sL.el);
+  var chartHost = LT.h('div', { style: { marginTop: '8px' } });
+  body.appendChild(chartHost);
+  var barHost = LT.h('div', { style: { marginTop: '8px' } });
+  body.appendChild(barHost);
+  var readout = LT.h('div', { class: 'small', style: { marginTop: '8px', lineHeight: '1.75' } });
+  body.appendChild(readout);
+  // 70B fp16；1000 TFLOPS 有效算力；3.35 TB/s 带宽
+  var MEM_MS = 140 / 3.35, COMP_PER_TOK = 0.14; // ms
+  var ch = LT.chart(chartHost, { h: 230, xr: [128, 4096], yr: [0, 620], xlabel: '提示词长度', ylabel: 'prefill 耗时（ms）' });
+  function compMs(l) { return COMP_PER_TOK * l; }
+  function prefillMs(l) { return Math.max(compMs(l), MEM_MS); }
+  function draw() {
+    ch.clear();
+    ch.axes({ xticks: 4, yticks: 4, xfmt: function (v) { return (v / 1000).toFixed(0) + 'k'; }, yfmt: function (v) { return v.toFixed(0); } });
+    var actual = [], comp = [];
+    for (var l = 128; l <= 4096; l += 128) { actual.push([l, prefillMs(l)]); comp.push([l, compMs(l)]); }
+    ch.line(comp, { color: LT.C.slate, width: 1.5, dash: [5, 4] });
+    ch.line(actual, { color: LT.C.amber, width: 2.6 });
+    ch.hline(MEM_MS, { color: LT.C.cyan, dash: [4, 4], label: '访存底线 ≈ 42ms' });
+    ch.dot(L, prefillMs(L), { color: LT.C.red, r: 5, ring: '#fff' });
+    ch.vline(L, { dash: [4, 4], color: LT.C.red });
+
+    barHost.innerHTML = '';
+    var mx = Math.max(prefillMs(L), MEM_MS, compMs(L));
+    var hb = LT.h('div', { class: 'hbars' });
+    hb.appendChild(LT.h('div', { class: 'hb' }, LT.h('span', null, 'prefill · 计算'), LT.h('i', { style: { width: (compMs(L) / mx * 100).toFixed(1) + '%' } }), LT.h('b', null, compMs(L).toFixed(0) + ' ms')));
+    hb.appendChild(LT.h('div', { class: 'hb' }, LT.h('span', null, 'prefill · 访存'), LT.h('i', { style: { width: (MEM_MS / mx * 100).toFixed(1) + '%', background: LT.C.cyan } }), LT.h('b', null, MEM_MS.toFixed(0) + ' ms')));
+    hb.appendChild(LT.h('div', { class: 'hb' }, LT.h('span', null, 'decode 每 token · 计算'), LT.h('i', { style: { width: (COMP_PER_TOK / mx * 100).toFixed(2) + '%', background: LT.C.slate } }), LT.h('b', null, COMP_PER_TOK.toFixed(2) + ' ms')));
+    hb.appendChild(LT.h('div', { class: 'hb' }, LT.h('span', null, 'decode 每 token · 访存'), LT.h('i', { style: { width: (MEM_MS / mx * 100).toFixed(1) + '%', background: LT.C.cyan } }), LT.h('b', null, MEM_MS.toFixed(0) + ' ms')));
+    barHost.appendChild(hb);
+    var bottleneck = compMs(L) > MEM_MS ? '计算受限' : '访存受限';
+    readout.innerHTML = 'prefill ' + L + ' token ≈ <b>' + prefillMs(L).toFixed(0) + ' ms</b>（' + bottleneck + '，决定 TTFT）；decode 每 token ≈ <b>' + MEM_MS.toFixed(0) + ' ms</b>（计算只占 ' + (COMP_PER_TOK / MEM_MS * 100).toFixed(2) + '%，访存主导）。<br>数量级示意：70B fp16、约 1000 TFLOPS 有效算力、3.35 TB/s 带宽；真实值随并行策略、内核与批大小变化。';
+  }
+  ch.setRedraw(draw);
+});
+
+/* ============ w4 静态批 vs 连续批 ============ */
+LT.widget('w4', function (root) {
+  var body = root.querySelector('.w-body');
+  var REQS = [
+    { a: 0, len: 8 }, { a: 0, len: 3 }, { a: 0, len: 5 }, { a: 1, len: 2 },
+    { a: 1, len: 7 }, { a: 2, len: 3 }, { a: 3, len: 4 }, { a: 4, len: 2 }
+  ];
+  var COLORS = [LT.C.blue, LT.C.cyan, LT.C.green, LT.C.amber, LT.C.red, LT.C.violet, LT.C.pink, LT.C.lime];
+  var S = 3;
+  var sS = LT.range({ label: '槽位数（并发数）', min: 2, max: 4, step: 1, value: S, fmt: function (v) { return String(v); }, oninput: function (v) { S = v; draw(); } });
+  body.appendChild(sS.el);
+  var host = LT.h('div');
+  body.appendChild(host);
+  var readout = LT.h('div', { class: 'small', style: { marginTop: '8px', lineHeight: '1.75' } });
+  body.appendChild(readout);
+
+  function simStatic() {
+    var reqs = REQS.map(function (r, i) { return { id: i, arr: r.a, len: r.len }; }).sort(function (a, b) { return a.arr - b.arr; });
+    var waiting = [], idx = 0, t = 0, timeline = Array.from({ length: S }, function () { return []; });
+    var doneCount = 0;
+    while (doneCount < reqs.length) {
+      while (idx < reqs.length && reqs[idx].arr <= t) waiting.push(reqs[idx++]);
+      if (!waiting.length) { t = reqs[idx].arr; continue; }
+      var take = waiting.splice(0, S), maxLen = 0;
+      take.forEach(function (r) { maxLen = Math.max(maxLen, r.len); });
+      take.forEach(function (r, slot) {
+        for (var k = 0; k < maxLen; k++) timeline[slot][t + k] = { id: r.id, pad: k >= r.len };
+      });
+      t += maxLen;
+      doneCount += take.length;
+    }
+    return { timeline: timeline, makespan: t };
+  }
+  function simCont() {
+    var reqs = REQS.map(function (r, i) { return { id: i, arr: r.a, len: r.len, rem: r.len }; }).sort(function (a, b) { return a.arr - b.arr; });
+    var waiting = [], idx = 0, t = 0, slots = new Array(S).fill(null), doneCount = 0;
+    var timeline = Array.from({ length: S }, function () { return []; });
+    while (doneCount < reqs.length) {
+      while (idx < reqs.length && reqs[idx].arr <= t) waiting.push(reqs[idx++]);
+      for (var s = 0; s < S; s++) if (!slots[s] && waiting.length) slots[s] = waiting.shift();
+      if (slots.every(function (x) { return !x; })) { if (idx < reqs.length) { t = reqs[idx].arr; continue; } else break; }
+      for (var s2 = 0; s2 < S; s2++) {
+        var r = slots[s2];
+        if (r) {
+          timeline[s2][t] = { id: r.id, pad: false };
+          r.rem--;
+          if (r.rem === 0) { doneCount++; slots[s2] = null; }
+        }
+      }
+      t++;
+    }
+    return { timeline: timeline, makespan: t };
+  }
+  function renderTimeline(title, sim) {
+    var wrap = LT.h('div', { style: { marginTop: '10px' } });
+    wrap.appendChild(LT.h('div', { class: 'small', style: { fontWeight: '600', marginBottom: '4px' } }, title + ' · 完成时间 ' + sim.makespan + ' 步'));
+    var grid = LT.h('div', { style: { display: 'grid', gridTemplateColumns: 'auto repeat(' + sim.makespan + ', 18px)', gap: '2px', alignItems: 'center', overflowX: 'auto' } });
+    grid.appendChild(LT.h('div'));
+    for (var t = 0; t < sim.makespan; t++) grid.appendChild(LT.h('div', { class: 'small muted', style: { fontSize: '9px', textAlign: 'center' } }, (t % 5 === 0) ? String(t) : ''));
+    for (var s = 0; s < S; s++) {
+      grid.appendChild(LT.h('div', { class: 'small muted', style: { fontSize: '10px' } }, '槽' + (s + 1)));
+      for (var t2 = 0; t2 < sim.makespan; t2++) {
+        var cell = sim.timeline[s][t2];
+        var bg = 'var(--panel-2)';
+        if (cell) {
+          bg = cell.pad ? 'color-mix(in srgb, ' + COLORS[cell.id] + ' 22%, transparent)' : COLORS[cell.id];
+        }
+        grid.appendChild(LT.h('div', { style: { width: '16px', height: '16px', borderRadius: '3px', background: bg }, title: cell ? ('请求 R' + (cell.id + 1) + (cell.pad ? '（填充等待）' : '')) : '空闲' }));
+      }
+    }
+    wrap.appendChild(grid);
+    return wrap;
+  }
+  function draw() {
+    var st = simStatic(), co = simCont();
+    host.innerHTML = '';
+    host.appendChild(renderTimeline('静态批处理', st));
+    host.appendChild(renderTimeline('连续批处理', co));
+    var totalWork = REQS.reduce(function (a, r) { return a + r.len; }, 0);
+    var uS = totalWork / (S * st.makespan), uC = totalWork / (S * co.makespan);
+    readout.innerHTML = '8 个请求，总工作量 ' + totalWork + ' 槽位步 ｜ 静态：' + st.makespan + ' 步，槽位利用率 ' + (uS * 100).toFixed(0) + '% ｜ 连续：<b style="color:var(--hue)">' + co.makespan + ' 步，利用率 ' + (uC * 100).toFixed(0) + '%</b> → 完成时间缩短 ' + ((1 - co.makespan / st.makespan) * 100).toFixed(0) + '%。颜色对应 R1-R8；浅色格是静态批“等最长请求”的填充。';
+  }
+  draw();
+});
+
+/* ============ 自测 ============ */
+LT.quiz('q1', { questions: [
+  { q: '把 70B 模型从 fp16 量化到 int4，权重显存大约从多少降到多少？', opts: ['140GB → 35GB', '70GB → 17.5GB', '140GB → 70GB'], a: 0,
+    why: '70B × 2 字节 = 140GB；4 bit 是 0.5 字节，70B × 0.5 = 35GB。注意这只是权重，实际还要加 KV cache、激活和运行时开销。' },
+  { q: 'GPTQ 与 AWQ 的核心差别更接近下面哪一项？', opts: ['GPTQ 用二阶信息逐列补偿量化误差；AWQ 按激活幅度识别并保护约 1% 的显著权重', 'GPTQ 需要训练，AWQ 不需要', '两者都是训练时量化（QAT）'], a: 0,
+    why: '两者都是训练后量化（PTQ）。GPTQ 逐层逐列量化，用近似 Hessian 的补偿修正剩余权重；AWQ 认为少数受激活幅度影响的权重最关键，通过缩放保护它们。工程上常按模型大小、硬件与内核支持选择。' },
+  { q: 'prefill 与 decode 的瓶颈差异是什么？', opts: ['prefill 访存受限，decode 计算受限', 'prefill 计算受限（决定 TTFT），decode 访存受限（决定每 token 延迟）', '两者都只受显存容量限制'], a: 1,
+    why: 'prefill 一次并行处理整段提示词，矩阵乘计算量大，通常是计算受限；decode 每步只处理一个 token，计算量小但要读全部权重，是访存受限。这也是量化能同时提升 decode 吞吐、而长提示词主要拖慢 TTFT 的原因。' },
+  { q: '连续批处理为什么比静态批处理吞吐高？', opts: ['因为它把模型变小了', '因为它在每个 decode 步结束后立刻让完成的请求离开、新请求补位，减少槽位空闲与填充等待', '因为它跳过了 prefill'], a: 1,
+    why: '静态批要等一批里最长的请求结束，短请求完成后槽位空转，新请求也只能等；连续批处理按步调度，完成即释放、到达即补位，所以同样的槽位数能服务更多请求。PagedAttention 则从 KV 分块管理上进一步减少碎片。' }
+]});
+</script>
+</body>
+</html>

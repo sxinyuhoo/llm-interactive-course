@@ -1,0 +1,281 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>预训练：规模化训练 · LLM 全景互动课程</title>
+<script>try{if(localStorage.getItem('lt.theme')==='light')document.documentElement.dataset.theme='light'}catch(e){}</script>
+<link rel="stylesheet" href="../assets/katex/katex.min.css">
+<link rel="stylesheet" href="../assets/course.css">
+</head>
+<body data-topic="m1-06" data-module="1">
+<div class="lt-shell">
+  <aside class="lt-sidebar" id="lt-sidebar"></aside>
+  <div class="lt-sidebar-scrim" id="lt-scrim"></div>
+  <main class="lt-main">
+    <header class="lt-topbar" id="lt-topbar"></header>
+    <div class="lt-body">
+      <article class="lt-article" id="lt-article">
+
+        <div class="hero">
+          <div class="hero-band">
+            <div class="hero-kicker">模块 1 · LLM 训练管线 · 第 06 课</div>
+            <h1>预训练：规模化训练</h1>
+            <div class="hero-sub">用「猜下一个词」这一件事，把整个互联网压进权重里——然后在几千张卡上把它跑完。</div>
+            <div class="hero-en">Pre-training · 下一 token 自监督 + 缩放律 + 并行工程</div>
+          </div>
+          <div class="hero-body">
+            <div class="co co-intuition"><span class="co-tag">一句话直觉</span><p>预训练只有一件事：<strong>给定前文，预测下一个词</strong>。整个互联网被切成一摞巨大的完形填空，模型把每一道题都做一遍——要猜得准，它被迫把语法、事实、推理、世界结构统统背进权重里。</p></div>
+            <div class="co co-note"><span class="co-tag">前置知识</span><p>上一课<a href="m1-05-data.html">《数据：清洗与合成》</a>给了喂进去的 token 流；<a href="m1-02-transformer.html">《Transformer 架构》</a>给了模型的骨架。本课把它们接成一条机器，并算清账。</p></div>
+            <div class="co co-analogy"><span class="co-tag">打个比方</span><p>像让人把整套百科背下来，但考卷上每道题都只问「下一个词是什么」。要在这里全部答对，脑子里必须先有整本书——这就是「压缩即理解」。</p></div>
+          </div>
+        </div>
+
+        <h2>只有一个任务：猜下一个词</h2>
+        <p>预训练（pre-training）吃掉了一个模型绝大部分的算力，也给了它几乎全部的知识。它的目标函数简单得有点反常：</p>
+        \[ \mathcal{L}(\theta)=-\frac{1}{M}\sum_{t\in\text{mask}}\log p_\theta\!\left(x_{t+1}\mid x_{\leq t}\right) \]
+        <p>读法：位置 \\( t \\) 的输入是前文 \\( x_{\leq t} \\)、要预测的目标是下一个 token \\( x_{t+1} \\)；损失就是「真实下一个词的负对数概率」，对所有未屏蔽的位置求平均。最小化它等价于最小化<strong>困惑度（perplexity）</strong>。</p>
+        <p>关键设计是<strong>自监督（self-supervised）</strong>：数据不再是一问一答，而是把文档首尾拼成一条长流 \\( [\text{文档}_1][\text{eos}][\text{文档}_2][\text{eos}]\dots \\)，同一串 token 既当输入又当答案（标签右移一位）。整段没有任何人工标注，却每条位置都是一道题。</p>
+        <div class="co co-math"><span class="co-tag">数学时刻</span><p>交叉熵就是负对数似然：\\( -\log p \\) 越大，说明模型对真实答案「越惊讶」。训练做的事，就是不断降低平均惊讶度。</p></div>
+        <p>一个容易忽略的细节：拼接（<strong>packing</strong>）会把互不相关的文档并排放在一起，默认情况下后一篇的开头能「看见」前一篇的结尾。很多训练改用<strong>块对角因果掩码（block-diagonal mask）</strong>，在文档边界把注意力截断，让每个文档自成一局。Llama 3 这么做，并发现对超长序列影响最大——否则模型会学到「上一篇文章的结尾」这种伪相关。</p>
+        <p>「下一个词」这件小事之所以能学出全部能力，是因为几乎每个任务都能改写成续写：翻译是「看到中文续写英文」，问答是「看到问题续写答案」，代码补全、摘要、算术……全都能装进同一张考卷。模型不必为每个任务单独设计输出头，只要把续写的分布学到足够好，各种能力就会作为「副产品」一起长出来——这也是 decoder-only 架构能一统江湖的原因之一。</p>
+
+        <h2>一次优化步里发生了什么</h2>
+        <p>把数据喂进去之后，每一「步」都走同一条流水线。跟着走一遍，你会看到每个张量从哪来到哪去：</p>
+
+        <div class="widget" id="w1">
+          <div class="w-head"><span class="w-label">交互 · 一次优化步的解剖</span><span class="w-note">点「下一步」逐步走</span></div>
+          <div class="w-body"></div>
+          <div class="w-foot">怎么读：<b>一次前向 ↔ 一次反向 ↔ 一次更新</b>，中间夹着一步跨卡求平均。几十万步重复的就是这一套。</div>
+        </div>
+
+        <p>每一步要过全模型一遍，代价高昂；所以工程师用小到可怜的「微批」（microbatch），再用<strong>梯度累积（gradient accumulation）</strong>把许多微批的梯度攒起来，凑成一个大到足以稳定训练的全局批。</p>
+
+        <h2>算力账与显存账</h2>
+        <p>大模型里几乎所有算术都是矩阵乘法，而每个参数在每个 token 上参与一次乘加。于是前向约 \\( 2N \\) FLOPs/token（\\( N \\) 是参数量），反向约是它的两倍（既要算激活的梯度，也要算权重的梯度）。整个训练跑 \\( D \\) 个 token，就得到那条著名的心算规则：</p>
+        \[ C \approx 6\,N\,D \]
+        <p>读法：训练总算力 ≈ 6 × 参数量 × token 数。硬件永远达不到峰值，所以真正有用的是 <strong>MFU（模型算力利用率）</strong>——实际需要的 FLOPs 除以硬件峰值，做得好的大训练大概在 35%–55%。一处对照：Llama 2 7B 看过约 2T token，\\( C\approx 6\times7\times10^9\times2\times10^{12}\approx8.4\times10^{22} \\) FLOPs；A100 在 BF16 下峰值 312 TFLOP/s，按 40% MFU 约 \\( 1.25\times10^{14} \\) FLOP/s，整趟约需 18.4 万 GPU 小时（Meta 报告 184,320，几乎分毫不差）。</p>
+        <p>另一笔账是显存。用 AdamW 做全参训练，每个参数要存：bf16 权重 2 字节、bf16 梯度 2 字节、fp32 主权重 4 字节、一阶动量 4 字节、二阶动量 4 字节——合计<strong>约 16 字节/参数</strong>，是 bf16 模型本身的约 8 倍，还没算激活。这就是为什么单卡放不下大模型，也是为什么必须分片。拖一拖下面的滑块：</p>
+
+        <div class="widget" id="w3">
+          <div class="w-head"><span class="w-label">交互 · 显存账单计算器</span><span class="w-note">拖动滑块 · 按 16 字节/参数估算</span></div>
+          <div class="w-body"></div>
+          <div class="w-foot">怎么读：<b>优化器状态（动量 + 方差）本身就比 bf16 权重还大</b>——所以「能不能训」经常先卡在优化器，而不是模型。</div>
+        </div>
+
+        <h2>Chinchilla 缩放律：曾经的大模型被「欠训练」了</h2>
+        <p>损失会随参数量 \\( N \\) 和数据量 \\( D \\) 按幂律下降。Chinchilla（Hoffmann 等，2022）给出的形式是「不可约损失 + 两项幂律」：</p>
+        \[ L(N,D)=E+\frac{A}{N^{\alpha}}+\frac{B}{D^{\beta}} \]
+        <p>在固定算力 \\( C\approx6ND \\) 下，把算力全砸给模型，数据就饿死；全砸给数据，模型就欠拟合——中间存在一个「谷底」。Chinchilla 的结论是<strong>模型与数据要同步放大</strong>（大致各拿一半算力），把每参数 token 数从 GPT-3 时代约 1.7 一口气拉高了一个量级；业界常引用的近似是「约 20 token/参数」。这纠正了更早 Kaplan 等人的结论——那时候以为该把算力几乎全压给模型。</p>
+
+        <details class="reveal">
+          <summary>先猜一猜：如果算力预算固定，你会把模型做得更大，还是把数据喂得更多？</summary>
+          <p>直觉常常是「模型越大越强」，所以砸钱做大模型。但固定算力下，一个被数据喂饱的中等模型，会打败一个饿着肚子的巨型模型。Chinchilla 的 70B（吃了 1.4T token）在同算力下赢过 280B 的 Gopher（只吃 300B）——这就是那句历史教训：<strong>当年的大模型大多被「欠训练」了</strong>。亲手在下面调一调：</p>
+        </details>
+
+        <div class="widget" id="w2">
+          <div class="w-head"><span class="w-label">交互 · 算力-数据分配器（Chinchilla 曲线）</span><span class="w-note">拖动两个滑块 · 曲线按幂律拟合常数实时重算</span></div>
+          <div class="w-body"></div>
+          <div class="w-foot">怎么读：<b>固定算力下 \\( D=C/6N \\)，所以选 \\( N \\) 就等于选 \\( D \\)</b>；曲线谷底附近损失变化极平，多个配置都能接近最优。</div>
+        </div>
+
+        <div class="co co-pitfall"><span class="co-tag">常见坑</span><p>「compute-optimal」只回答了一个很窄的问题：<b>花固定训练预算，损失最低的配比</b>。但部署的模型每次推理都要付钱，而推理成本随 \\( N \\) 增长。所以现代模型是<b>故意过训练</b>的：比 Chinchilla 的配比更小、喂的 token 更多——损失还在降，小模型推理更便宜，只要它一直在服役就划算。</p></div>
+
+        <h2>把一次训练铺到几千张卡上</h2>
+        <p>没有单张 GPU 装得下前沿模型 + 梯度 + 优化器状态，也没法在合理时间内处理几万亿 token。于是把活拆开，几种拆法叠用：</p>
+        <table class="tbl">
+          <tr><th>策略</th><th>切什么</th><th>通信</th></tr>
+          <tr><td>数据并行 DP</td><td>批次（每卡一份完整副本）</td><td>每步一次梯度 all-reduce</td></tr>
+          <tr><td>ZeRO / FSDP</td><td>优化器状态、梯度、权重，切在数据并行副本间</td><td>用前才 gather 权重</td></tr>
+          <tr><td>张量并行 TP</td><td>单个权重矩阵</td><td>每层内都 all-reduce（留在单机 NVLink 内）</td></tr>
+          <tr><td>流水线并行 PP</td><td>按层分组当不同 stage</td><td>相邻 stage 传激活</td></tr>
+          <tr><td>上下文并行 CP</td><td>序列本身</td><td>交换 key/value（环形）</td></tr>
+        </table>
+        <p>数据并行的 all-reduce 通常走<strong>环形</strong>：每张卡把自己的梯度切成 \\( N \\) 块，每次只传给邻卡并累加，绕一圈后每人拿到一块完整求和；再绕一圈把成品复制回来。每张卡全程只发送不到 2 倍自己的梯度，无论卡多少张，没有哪条链路会成为瓶颈。流水线并行则有个启动成本：前面的微批在灌、尾部的在排空时，中间 stage 会空等，浪费约 \\( \dfrac{p-1}{m+p-1} \\)（\\( p \\) 是 stage 数、\\( m \\) 是微批数）——所以流水线喜欢用很多微批。下面的切换器用真实的分片公式算每卡要背多少训练状态：</p>
+        <p>三种最常用的并行各管一段：<strong>张量并行（TP）</strong>把每层的矩阵切开，通信最重，所以只留在单机 NVLink 内；<strong>流水线并行（PP）</strong>把层分成 stage 放到不同机器，相邻 stage 来回传激活，要小心气泡；<strong>数据并行（DP，或其省显存的形态 ZeRO/FSDP）</strong>在副本之间切批次、分摊训练状态。真实的大 run 会把它们叠起来用——机内 TP、跨机 PP，再加全分片数据并行。</p>
+
+        <div class="widget" id="w4">
+          <div class="w-head"><span class="w-label">交互 · 分片：每卡要背多少</span><span class="w-note">切换策略 · 拖模型大小与卡数</span></div>
+          <div class="w-body"></div>
+          <div class="w-foot">怎么读：<b>ZeRO 逐级把 16 字节/参数拆开</b>——stage 3 能把权重本身也切走，代价是用前要 gather。真实训练常把 TP 放机内、PP 跨机、加上 FSDP。</div>
+        </div>
+
+        <h2>生产实践：一个真实预训练 run 长什么样</h2>
+        <p>训练的目标简单，动力学却一点不简单。真实团队关心的是三件事：不炸、不慢、不浪费。典型配方：</p>
+        <table class="tbl">
+          <tr><th>环节</th><th>工程做法</th><th>为什么</th></tr>
+          <tr><td>精度</td><td>bf16 混合精度 + fp32 主权重</td><td>省半显存与带宽，保留 fp32 的数值范围</td></tr>
+          <tr><td>学习率</td><td>短 warmup → 主训练 → 余弦/WSD 衰减</td><td>两端都护住，尾段把损失「压实」</td></tr>
+          <tr><td>梯度</td><td>全局范数裁剪（如 1.0）</td><td>挡住个别坏批造成的 loss spike</td></tr>
+          <tr><td>激活</td><td>激活重计算（把前向的一部分在反向时重算）</td><td>用算力换显存</td></tr>
+          <tr><td>容错</td><td>频繁 checkpoint + 自动重启</td><td>这么大规模，硬件故障是常态</td></tr>
+        </table>
+        <div class="co co-prod"><span class="co-tag">生产实践</span><p>容错不是可选项。Llama 3 预训练有一段 54 天里发生了 <b>466 次作业中断</b>，多数是硬件坏掉——所以「快照 + 秒级自动重启」是设计的一部分，不是事后补丁。Llama 3 405B 最多用到 1.6 万张 H100，同时在用张量、上下文、流水线和全分片数据并行这「4D」组合。</p></div>
+        <p>现代一次 run 通常分三段：主训练（warmup 后在主数据配比上长时间稳跑）→ <strong>长上下文扩展</strong>（把 RoPE 频率拉伸、用长文继续训，Llama 3 分六步从 8K 拉到 128K，约花 800B token）→ <strong>退火（annealing，也叫 mid-training）</strong>：学习率衰减到 0 的同时，把数学、代码、精选文本这类高质量数据上采样，短但能换来可测量的最终提升。跑完之后，基座模型就交给后训练了。</p>
+        <p>别小看监控：训练是几周甚至几个月的长跑，一次静默的数据管线故障，可能让模型在坏数据上白训好几天。团队会把 tokens/秒、各数据域的采样比例、梯度范数，以及一批小型基准分数都画成实时曲线——任何一条偏离预期，就该立刻停下来查。</p>
+        <div class="co co-warn"><span class="co-tag">监控要点</span><p>长期盯：训练/验证损失、梯度范数、学习率、tokens/秒、loss spike、各域数据配比的漂移、基准指标的漂移。<b>梯度范数缓慢抬头，往往是 loss 爆掉前的预警；损失平躺却不动，多半是数据管线坏了，不是学习问题。</b></p></div>
+
+        <div class="recap">
+          <h3>要点回顾</h3>
+          <ul>
+            <li>预训练唯一的目标是下一 token 预测；自监督来自「标签右移一位」，整个语料每条位置都是监督。</li>
+            <li>一次优化步 = 前向 → CE 损失 → 反向 → 跨卡 all-reduce → AdamW 更新；微批 + 梯度累积凑大全局批。</li>
+            <li>算力心算：\\( C\approx6ND \\)，有用指标是 MFU（35%–55%）；显存心算：AdamW 全参约 16 字节/参数（≈ bf16 模型的 8 倍）。</li>
+            <li>Chinchilla：固定算力下模型与数据应同步放大（常用近似约 20 token/参数）；当年的大模型被欠训练——别把算力全压给模型。</li>
+            <li>并行：DP（环形 all-reduce）、ZeRO/FSDP（逐级分片 16 字节）、TP（机内矩阵切分）、PP（跨机分层、小心气泡），大 run 是 4D 叠用。</li>
+            <li>工程护栏：warmup、梯度裁剪、bf16、激活重计算、频繁 checkpoint、实时监控。</li>
+          </ul>
+        </div>
+
+        <div class="quiz" id="q1">
+          <div class="w-head"><span class="w-label">自测 · 3 题</span></div>
+          <div class="w-body"></div>
+        </div>
+
+      </article>
+      <aside class="lt-toc" id="lt-toc"></aside>
+    </div>
+    <nav class="lt-pager" id="lt-pager"></nav>
+  </main>
+</div>
+<script src="../assets/katex/katex.min.js"></script>
+<script src="../assets/katex/auto-render.min.js"></script>
+<script src="../assets/course.js"></script>
+<script>
+/* ============ w1 一次优化步的解剖 ============ */
+(function () {
+  function flow(list) {
+    return list.map(function (x, i) { return (i ? '<span class="muted"> → </span>' : '') + '<span class="pill">' + x + '</span>'; }).join('');
+  }
+  LT.stepper('w1', {
+    title: '',
+    steps: [
+      { label: '① 组批：拼 token 流', html: '<p>从数据管线取出若干文档，拼成定长的 token 流（packing），每个位置配好 id 与标签（标签是输入右移一位）。</p><p class="mono small">' + flow(['文档 ×k', '拼成定长', 'id + 标签']) + '</p>' },
+      { label: '② 前向：跑一遍模型', render: function (st) { st.innerHTML = '<p>整批 token 穿过 N 层 Transformer，最后一层输出每个位置的 logits（词表上的分数）。占位加内存的大头就在这里。</p><p class="muted small">前向约 2N FLOPs/token——每次都要过全部权重一遍。</p>'; } },
+      { label: '③ 算损失：交叉熵', render: function (st) { st.innerHTML = '<p>把 logits 过 softmax，对每个<b>未屏蔽</b>位置取「真实下一个词」的负对数概率，再求平均：</p><p class="mono small">\\( \\mathcal{L}=-\\frac{1}{M}\\sum_{t\\in\\text{mask}}\\log p_\\theta(x_{t+1}\\mid x_{\\leq t}) \\)</p><p class="muted small">padding 与文档边界的位置被屏蔽，不参与损失。</p>'; } },
+      { label: '④ 反向：算梯度', render: function (st) { st.innerHTML = '<p>从损失往回传播，给每个权重算出梯度。反向约是前向的两倍算力（激活梯度和权重梯度都要算）。</p>'; } },
+      { label: '⑤ 跨卡求平均', render: function (st) { st.innerHTML = '<p>各卡拿的是不同批次，梯度经 all-reduce 求平均——等价于在超大批上走一步。环形 all-reduce 让每卡只发不到 2 倍自己的梯度。</p><p class="mono small">' + flow(['各卡梯度', 'all-reduce', '全局梯度']) + '</p>'; } },
+      { label: '⑥ AdamW 更新', render: function (st) { st.innerHTML = '<p>优化器用全局梯度更新权重（见<a href="m1-07-optimization.html">《优化与稳定性》</a>）。然后回到 ①，再组下一批。几十万步，重复的就是这一套。</p><p class="mono small">' + flow(['更新', '下一批', '回到 ①']) + '</p>'; } }
+    ]
+  });
+})();
+
+/* ============ w2 算力-数据分配器 ============ */
+LT.widget('w2', function (root) {
+  var body = root.querySelector('.w-body');
+  var E = 1.69, A = 406.4, B = 410.7, al = 0.34, be = 0.28; // Hoffmann et al. 拟合常数（示意口径）
+  var lc = 22, nS = 9;
+  var sC = LT.range({ label: '算力预算 log₁₀(C/FLOPs)', min: 19, max: 25, step: 0.1, value: 22, fmt: function (v) { return v.toFixed(1); }, oninput: function (v) { lc = v; draw(); } });
+  var sN = LT.range({ label: '你的模型规模 log₁₀(N/参数)', min: 7, max: 12, step: 0.05, value: 9, fmt: function (v) { return v.toFixed(2); }, oninput: function (v) { nS = v; draw(); } });
+  body.appendChild(sC.el); body.appendChild(sN.el);
+  var host = LT.h('div'); body.appendChild(host);
+  var readout = LT.h('div', { class: 'small', style: { marginTop: '8px' } }); body.appendChild(readout);
+  var ch = LT.chart(host, { h: 240, xr: [7, 12], yr: [1.6, 3.4], xlabel: 'log₁₀ 参数量 N', ylabel: '损失 L' });
+  function loss(nl, cl) { var N = Math.pow(10, nl), C = Math.pow(10, cl), D = C / (6 * N); return E + A / Math.pow(N, al) + B / Math.pow(D, be); }
+  function fmtP(x) { if (x >= 1e12) return (x / 1e12).toFixed(1) + 'T'; if (x >= 1e9) return (x / 1e9).toFixed(1) + 'B'; if (x >= 1e6) return (x / 1e6).toFixed(0) + 'M'; return x.toFixed(0); }
+  function bestN(cl) { var lo = 7, hi = 12, i; for (i = 0; i < 80; i++) { var m1 = lo + (hi - lo) / 3, m2 = hi - (hi - lo) / 3; if (loss(m1, cl) < loss(m2, cl)) hi = m2; else lo = m1; } return (lo + hi) / 2; }
+  function draw() {
+    ch.clear(); ch.axes({ xticks: 5, yticks: 4, xfmt: function (v) { return v.toFixed(0); }, yfmt: function (v) { return v.toFixed(2); } });
+    var pts = [], i, mn = 1e9, mx = -1e9;
+    for (i = 7; i <= 12.0001; i += 0.02) { var v = loss(i, lc); pts.push([i, v]); if (v < mn) mn = v; if (v > mx) mx = v; }
+    ch.setRange(7, 12, mn - 0.08 * (mx - mn), mx + 0.08 * (mx - mn));
+    ch.line(pts, { color: LT.C.blue, width: 2.4 });
+    var opt = bestN(lc);
+    ch.vline(opt, { dash: [4, 4], color: LT.C.green, label: '谷底' });
+    ch.dot(opt, loss(opt, lc), { color: LT.C.green, r: 4, ring: '#fff' });
+    ch.dot(nS, loss(nS, lc), { color: LT.C.amber, r: 6, ring: '#fff' });
+    var N = Math.pow(10, nS), C = Math.pow(10, lc), D = C / (6 * N), tpp = D / N;
+    var Lyou = loss(nS, lc), Lopt = loss(opt, lc);
+    readout.innerHTML = '你的模型 <b>' + fmtP(N) + '</b>：可喂 <b>' + fmtP(D) + '</b> token ｜ token/参数 = <b style="color:var(--hue)">' + tpp.toFixed(0) + '</b> ｜ 损失 ' + Lyou.toFixed(3) + '。<br>' +
+      '曲线谷底在约 <b>' + fmtP(Math.pow(10, opt)) + '</b> 参数，损失 ' + Lopt.toFixed(3) + '（比你低 ' + (Lyou - Lopt >= 0 ? (Lyou - Lopt).toFixed(3) : '—，你已经过了谷底') + '）。谷底附近损失很平，多个配比都接近最优。';
+  }
+  ch.setRedraw(draw);
+});
+
+/* ============ w3 显存账单计算器 ============ */
+LT.widget('w3', function (root) {
+  var body = root.querySelector('.w-body');
+  var NB = 7;
+  var s = LT.range({ label: '模型规模（十亿参数）', min: 0.5, max: 70, step: 0.5, value: 7, fmt: function (v) { return v.toFixed(1) + ' B'; }, oninput: function (v) { NB = v; draw(); } });
+  body.appendChild(s.el);
+  var host = LT.h('div'); body.appendChild(host);
+  var readout = LT.h('div', { class: 'small', style: { marginTop: '8px' } }); body.appendChild(readout);
+  function draw() {
+    var items = [
+      { k: 'bf16 权重', v: 2 * NB }, { k: 'bf16 梯度', v: 2 * NB },
+      { k: 'Adam 一阶动量 (fp32)', v: 4 * NB }, { k: 'Adam 二阶方差 (fp32)', v: 4 * NB },
+      { k: 'fp32 主权重', v: 4 * NB }
+    ];
+    var tot = 16 * NB;
+    host.innerHTML = '';
+    var hb = LT.h('div', { class: 'hbars' });
+    items.forEach(function (it) {
+      hb.appendChild(LT.h('div', { class: 'hb' }, LT.h('span', { class: 'small' }, it.k),
+        LT.h('i', { style: { width: (it.v / tot * 100).toFixed(1) + '%' } }), LT.h('b', null, it.v.toFixed(1) + ' GB')));
+    });
+    host.appendChild(hb);
+    var fits = tot <= 80;
+    readout.innerHTML = '训练状态合计 ≈ <b style="color:var(--hue)">' + tot.toFixed(0) + ' GB</b>（不含激活）。' +
+      (fits ? '可以塞进 80 GB 的一档卡。' : '<b style="color:var(--bad)">超过了单张 80 GB 卡</b>——优化器状态（' + (8 * NB).toFixed(0) + ' GB）本身就比 bf16 权重（' + (2 * NB).toFixed(0) + ' GB）大得多，必须分片。');
+  }
+  draw();
+});
+
+/* ============ w4 分片：每卡要背多少 ============ */
+LT.widget('w4', function (root) {
+  var body = root.querySelector('.w-body');
+  var stage = 0, NB = 7, G = 64;
+  var seg = LT.seg(['数据并行', 'ZeRO-1', 'ZeRO-2', 'ZeRO-3'], { onchange: function (v, i) { stage = i; draw(); } });
+  var sN = LT.range({ label: '模型规模（十亿参数）', min: 1, max: 70, step: 1, value: 7, fmt: function (v) { return v + ' B'; }, oninput: function (v) { NB = v; draw(); } });
+  var sG = LT.range({ label: '数据并行卡数', min: 8, max: 1024, step: 8, value: 64, fmt: function (v) { return v + ' 卡'; }, oninput: function (v) { G = v; draw(); } });
+  var row = LT.h('div', { class: 'flexrow', style: { marginBottom: '8px' } }, seg.el);
+  body.appendChild(row); body.appendChild(sN.el); body.appendChild(sG.el);
+  var host = LT.h('div', { style: { marginTop: '8px' } }); body.appendChild(host);
+  var note = LT.h('div', { class: 'small muted', style: { marginTop: '8px' } }); body.appendChild(note);
+  function perGPU() {
+    if (stage === 0) return 16 * NB;
+    if (stage === 1) return (4 + 12 / G) * NB;
+    if (stage === 2) return (2 + 14 / G) * NB;
+    return 16 * NB / G;
+  }
+  function draw() {
+    var mem = perGPU(), full = 16 * NB;
+    host.innerHTML = '';
+    var hb = LT.h('div', { class: 'hbars' });
+    hb.appendChild(LT.h('div', { class: 'hb' }, LT.h('span', { class: 'small' }, '每卡训练状态'),
+      LT.h('i', { style: { width: (mem / full * 100).toFixed(1) + '%' } }), LT.h('b', null, mem.toFixed(1) + ' GB')));
+    hb.appendChild(LT.h('div', { class: 'hb' }, LT.h('span', { class: 'small' }, '不做分片时（对照）'),
+      LT.h('i', { style: { width: '100%' } }), LT.h('b', null, full.toFixed(0) + ' GB')));
+    host.appendChild(hb);
+    var fits = mem <= 80;
+    host.appendChild(LT.h('p', { class: 'small', style: { margin: '8px 0 0' } },
+      '每卡约 <b style="color:' + (fits ? 'var(--ok)' : 'var(--bad)') + '">' + mem.toFixed(1) + ' GB</b>' + (fits ? '，可以放进 80 GB 卡。' : '，仍超出 80 GB——再叠张量/流水线并行。')));
+    var notes = [
+      '数据并行：每卡一份完整副本，不省显存；每步一次梯度 all-reduce。',
+      'ZeRO-1：只切优化器状态；通信量不比普通数据并行多。',
+      'ZeRO-2：再切梯度——省得更多，通信量仍不变。',
+      'ZeRO-3：连权重也切走，显存降到 16Ψ/G；代价是用前要 gather（约 1.5 倍通信）。'
+    ];
+    note.textContent = notes[stage];
+  }
+  draw();
+});
+
+/* ============ 自测 ============ */
+LT.quiz('q1', { questions: [
+  { q: '训练算力的心算规则 \\( C\\approx6ND \\) 里，那个 6 是怎么来的？',
+    opts: ['硬件的固定常数', '每个参数每 token 前向约 2 FLOPs、反向约 4 FLOPs，加起来 6', '损失函数的系数'],
+    a: 1,
+    why: '前向每个参数每 token 参与一次乘加约 2 FLOPs；反向要算激活梯度和权重梯度，约是前向的两倍（4 FLOPs/参数/token），合计约 6。所以总训练算力≈6×参数量×token 数。' },
+  { q: '为什么固定算力预算下，把模型做得越大不一定越好？',
+    opts: ['因为大模型训练不稳定', '因为算力固定时，\\( D=C/6N \\)：模型越大可喂的数据就越少，损失会先降后升（U 形）', '因为大模型推理更贵'],
+    a: 1,
+    why: '算力被 6ND 锁住，N 与 D 此消彼长。少了数据的大模型「饿着」，反而不如一个被喂饱的中等模型——这就是 Chinchilla 相对 Kaplan 的核心更正，也是「大模型被欠训练」的历史教训。' },
+  { q: '用 AdamW 做全参训练，为什么经常是优化器而不是模型先撑爆显存？',
+    opts: ['优化器要初始化很久', '因为除 bf16 权重外，还要 fp32 主权重与两个动量：约 16 字节/参数，优化器状态比权重本身大', '因为优化器只能跑在 CPU 上'],
+    a: 1,
+    why: '每个参数要 bf16 权重(2)+梯度(2)+fp32 主权重(4)+一阶动量(4)+二阶方差(4)=16 字节，约占 bf16 模型的 8 倍。其中 8 字节约来自优化器，所以「能不能训」常常先卡在优化器，靠 ZeRO/FSDP 分片解决。' }
+]});
+</script>
+</body>
+</html>

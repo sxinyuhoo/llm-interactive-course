@@ -1,0 +1,137 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LLM 全景互动课程 · 首页</title>
+<script>try{if(localStorage.getItem('lt.theme')==='light')document.documentElement.dataset.theme='light'}catch(e){}</script>
+<link rel="stylesheet" href="assets/course.css">
+</head>
+<body data-page="home" data-module="0">
+<div class="home">
+
+  <header class="home-hero">
+    <div style="display:flex; align-items:center; gap:14px">
+      <div class="k" style="flex:1">LLM · INTERACTIVE COURSE · 40 TOPICS</div>
+      <button class="tb-btn" id="theme-btn" title="切换主题">☀️ / 🌙</button>
+    </div>
+    <h1>LLM 全景互动课程</h1>
+    <p>从 Transformer 到智能体——40 个主题、7 个模块，覆盖大模型"训练 → 对齐 → 推理 → 评测 → 应用"的完整链路。<strong>每个核心概念都配一个能上手玩的可视化实验</strong>：拖滑块、跑训练、踩坑、看后果。</p>
+    <div class="home-stats">
+      <div class="stat"><b>40</b><span>主题（含 7 个模块测验）</span></div>
+      <div class="stat"><b id="st-widgets">200</b><span>交互组件</span></div>
+      <div class="stat"><b id="st-done">0 / 40</b><span>已完成</span></div>
+      <div class="stat"><b id="st-progress">0%</b><span>总进度</span></div>
+    </div>
+    <div class="home-cta">
+      <a class="cta-btn" id="btn-continue" href="topics/m1-01-basics.html">开始学习</a>
+      <a class="cta-btn ghost" href="#roadmap">看课程地图</a>
+      <a class="cta-btn ghost" href="glossary/index.html">术语表</a>
+    </div>
+  </header>
+
+  <section class="home-progress" id="prog-card">
+    <div style="display:flex; align-items:baseline; gap:10px">
+      <strong style="font-size:15px">学习进度</strong>
+      <span class="muted small" id="prog-text">进度仅记录在本机浏览器（localStorage），换设备不影响学习。</span>
+    </div>
+    <div class="bar"><i id="prog-bar"></i></div>
+  </section>
+
+  <section class="home-sec" id="roadmap">
+    <h2>课程地图</h2>
+    <p class="muted small" style="margin-top:-6px">7 个模块按"先懂机制、再懂对齐、最后会用"排序；也可以任意跳转——每个主题都能独立学习。</p>
+    <div class="mod-grid" id="mod-grid"></div>
+  </section>
+
+  <section class="home-sec">
+    <h2>怎么用这门课</h2>
+    <div class="howto">
+      <div class="card"><h4>① 读一段，动一下</h4><p>每个主题的节奏是：直觉 → 机制 → 亲手实验。看到 <span class="pill">交互 ·</span> 卡片就停下来玩两分钟——对机制的理解几乎全靠这一步。</p></div>
+      <div class="card"><h4>② 先猜后看</h4><p>遇到「先猜一猜」的折叠块，先在心里给出答案再展开。错了反而记得牢——这是刻意设计的。</p></div>
+      <div class="card"><h4>③ 用自测收尾</h4><p>每页末尾有 2-4 题自测、每模块有 10-15 题测验；解析讲的是"为什么"。答错时回到对应小节再看一遍。</p></div>
+      <div class="card"><h4>④ 键盘流</h4><p>← / → 切换上一节 / 下一节；右上角「标记完成」记录进度；侧栏支持主题过滤。支持深色 / 浅色切换。</p></div>
+    </div>
+  </section>
+
+  <section class="home-sec">
+    <h2>关于本课程</h2>
+    <p class="muted small">
+      本课程是一份<strong>本机自制的原创中文学习材料</strong>：主题清单与模块划分参考了 logitspace.com 公开的课程大纲（Module 1 公开部分作为结构参考），但<strong>全部正文、图示与交互组件均为原创实现</strong>，并非该网站的复制或翻译；涉及的知识点均为公开的技术文献内容（论文、开源模型技术报告、工程博客等）。
+      数学公式由本地内置的 KaTeX 渲染（MIT 许可，见 assets/katex/LICENSE）。页面完全离线可用，不请求任何外部资源。
+    </p>
+    <p class="muted small">
+      使用建议：从模块 1 顺序推进；有 RL 背景可以直接跳模块 3；只关心部署可先看模块 4。所有交互实验的随机数使用固定种子，每次打开看到的结果一致，便于对照笔记复盘。
+    </p>
+  </section>
+
+  <footer class="lt-foot" style="padding:0">
+    <span class="muted">LLM 全景互动课程 · 本机离线版 · <a href="#" id="lnk-reset">重置学习进度</a></span>
+  </footer>
+</div>
+
+<script src="assets/course.js"></script>
+<script>
+(function () {
+  /* 构建模块卡片 */
+  var grid = document.getElementById('mod-grid');
+  var prog = LT.progress();
+  LT.COURSE.modules.forEach(function (m) {
+    var card = document.createElement('div');
+    card.className = 'mod-card';
+    card.style.setProperty('--mh', m.hue);
+    var doneN = m.topics.filter(function (tp) { return prog.topics[tp.id]; }).length;
+    var html = '<div class="mc-band"></div><div class="mc-head"><span class="mc-num">M' + m.n + '</span><h3>' + m.name + '</h3></div>'
+      + '<div class="mc-sub">' + m.en + ' · ' + m.topics.length + ' 个主题</div><ul>';
+    LT.ITEMS.filter(function (it) { return it.m === m && it.kind === 'topic'; }).forEach(function (it) {
+      var done = prog.topics[it.id];
+      html += '<li class="' + (done ? 'done' : '') + '"><span class="num">' + String(it.no).padStart(2, '0') + '</span>'
+        + '<a href="' + it.file + '">' + it.title + '</a><span class="dot"></span></li>';
+    });
+    html += '</ul><div class="mc-foot"><span>' + doneN + '/' + m.topics.length + '</span><span class="bar"><i style="width:' + (doneN / m.topics.length * 100) + '%"></i></span>'
+      + '<a href="' + m.quiz + '">模块测验 →</a></div>';
+    card.innerHTML = html;
+    // 行点击跳转
+    LT.$$('li', card).forEach(function (li) {
+      li.addEventListener('click', function () { location.href = li.querySelector('a').getAttribute('href'); });
+    });
+    grid.appendChild(card);
+  });
+
+  /* 进度 */
+  var done = LT.doneCount(), total = 40, pct = Math.round(done / total * 100);
+  document.getElementById('st-done').textContent = done + ' / ' + total;
+  document.getElementById('st-progress').textContent = pct + '%';
+  document.getElementById('prog-bar').style.width = pct + '%';
+  if (done > 0) document.getElementById('prog-text').textContent = '已学完 ' + done + ' 个主题（' + pct + '%）。继续加油，进度只记录在本机。';
+
+  /* 继续学习 */
+  var p = LT.progress();
+  var btn = document.getElementById('btn-continue');
+  if (p.lastFile) {
+    btn.setAttribute('href', p.lastFile);
+    btn.textContent = '继续上次学习';
+  }
+  var item = LT.ITEMS.find(function (x) { return x.id === p.last; });
+  if (item) btn.textContent = '继续上次：' + (item.kind === 'quiz' ? ('模块 ' + item.m.n + ' 测验') : item.title);
+
+  /* 主题按钮：开始学习 */
+  if (!p.lastFile) btn.setAttribute('href', 'topics/m1-01-basics.html');
+
+  /* 主题切换 */
+  var tb = document.getElementById('theme-btn');
+  tb.addEventListener('click', function () {
+    var isLight = document.documentElement.dataset.theme === 'light';
+    document.documentElement.dataset.theme = isLight ? 'dark' : 'light';
+    LT.store('theme', document.documentElement.dataset.theme);
+  });
+
+  /* 重置 */
+  document.getElementById('lnk-reset').addEventListener('click', function (e) {
+    e.preventDefault();
+    if (confirm('确定清空学习进度吗？（仅清除本机的完成记录与测验成绩）')) { LT.store('v1', { topics: {} }); location.reload(); }
+  });
+})();
+</script>
+</body>
+</html>

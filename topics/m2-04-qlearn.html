@@ -1,0 +1,451 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Q-Learning · LLM 全景互动课程</title>
+<script>try{if(localStorage.getItem('lt.theme')==='light')document.documentElement.dataset.theme='light'}catch(e){}</script>
+<link rel="stylesheet" href="../assets/katex/katex.min.css">
+<link rel="stylesheet" href="../assets/course.css">
+</head>
+<body data-topic="m2-04" data-module="2">
+<div class="lt-shell">
+  <aside class="lt-sidebar" id="lt-sidebar"></aside>
+  <div class="lt-sidebar-scrim" id="lt-scrim"></div>
+  <main class="lt-main">
+    <header class="lt-topbar" id="lt-topbar"></header>
+    <div class="lt-body">
+      <article class="lt-article" id="lt-article">
+
+        <div class="hero">
+          <div class="hero-band">
+            <div class="hero-kicker">模块 2 · 强化学习基础 · 第 16 课</div>
+            <h1>Q-Learning</h1>
+            <div class="hero-sub">不知道世界怎么运转，也能从一条条经历里，逼近期望价值。</div>
+            <div class="hero-en">Q-Learning · 时序差分、自举、off-policy 与网格世界</div>
+          </div>
+          <div class="hero-body">
+            <div class="co co-intuition"><span class="co-tag">一句话直觉</span><p>Q-learning 把贝尔曼方程里的「期望」换成了「一次真实经历」：<strong>走一步、看结果、把估计往结果方向挪一点</strong>。它不需要知道转移概率，只需要不停地试。</p></div>
+            <div class="co co-note"><span class="co-tag">前置知识</span><p><a href="m2-02-mdp.html">《MDP》</a>的贝尔曼方程与 \( Q(s,a) \)，以及<a href="m2-03-explore.html">《探索与利用》</a>的 ε-greedy。本课把两者合起来，做成一个能跑的算法。</p></div>
+            <div class="co co-analogy"><span class="co-tag">打个比方</span><p>学骑自行车：没人给你一本《平衡力学》，你也不会等摔完一辈子再总结。你每歪一下（一步），就立刻根据「差点摔」这个信号修正一点姿势——<strong>用下一个瞬间的预测，修正当前的动作</strong>。</p></div>
+          </div>
+        </div>
+
+        <h2>一、不知道 P，也能学：从值迭代到采样</h2>
+        <p>上一课的价值迭代要求你知道完整的 \( P(s'\mid s,a) \) 和 \( R \)。现实里这两张表通常不存在：机器人不知道地面摩擦系数，推荐系统不知道用户下一秒会不会点，语言模型更不知道「人类会给这句话打几分」。你只有一条条真实发生的经历。</p>
+        <p>Q-learning 的做法，是把贝尔曼最优方程里的「对所有可能结果求期望」，替换成「这一次实际发生的结果」：</p>
+        \[ Q(s,a)\leftarrow Q(s,a)+\alpha\Bigl[\underbrace{r+\gamma\max_{a'}Q(s',a')}_{\text{TD 目标}}-Q(s,a)\Bigr] \]
+        <p>读法：括号里是<strong>预测误差</strong>——「我原来以为这个动作值 \( Q(s,a) \)，但刚看到的证据说它应该值 \( r+\gamma\max_{a'}Q(s',a') \)」。两者相减得到 \( \delta \)，乘上学习率 \( \alpha \)，把旧估计往新证据方向挪一步。</p>
+        <p>这个更新只用了四样东西：当前状态 \( s \)、动作 \( a \)、即时奖励 \( r \)、下一状态 \( s' \)。它<strong>完全不需要 \( P \) 和 \( R \)</strong>，所以被称为<strong>无模型（model-free）</strong>方法。只要把每个 \( (s,a) \) 的 Q 值存成一张表，反复经历、反复更新，这张表就会收敛到最优动作价值 \( Q^{*} \)。</p>
+        <div class="co co-math"><span class="co-tag">它到底在逼近什么</span><p>贝尔曼最优方程说 \( Q^{*}(s,a)=\mathbb{E}[r+\gamma\max_{a'}Q^{*}(s',a')] \)。Q-learning 每次采样一个 \( (r,s') \)，就用这个样本当作期望的无偏估计，做一次随机逼近。样本有噪声，但平均方向是对的——这就是「采样版的值迭代」。</p></div>
+
+        <h2>二、TD 误差：预测和现实的差距</h2>
+        <p>括号里那一项 \( \delta \) 叫<strong>时序差分误差（temporal difference error, TD error）</strong>：</p>
+        \[ \delta_t=r_t+\gamma\max_{a'}Q(s_{t+1},a')-Q(s_t,a_t) \]
+        <p>它是整个强化学习里最重要的信号之一。正的 \( \delta \) 表示「这次比预期好」，负的表示「比预期差」。策略梯度里的优势、PPO 里的 GAE、DQN 里的损失，全都建立在它上面。</p>
+        <p>Q-learning 最反直觉的一点是<strong>自举（bootstrapping）</strong>：目标里含有 \( Q(s',a') \)，而那也是一个估计，可能还是错的。它在「用一个估计去更新另一个估计」。这听起来像拿谎话圆谎，但只要更新是收缩的（\( \gamma&lt;1 \)）、每个状态被访问足够多次，误差会被一步步压下去。</p>
+        <p>和蒙特卡洛（Monte Carlo）对比：蒙特卡洛等一整回合结束，用真实总回报 \( G_t \) 做目标，无偏但方差大；TD 只用一步就更新，目标有偏但方差小，而且可以<strong>在线学</strong>——不必等回合结束。这是 TD 在大规模问题里更常用的原因。</p>
+        <p>下面把一次更新拆开。拖动 \( \alpha \) 与 \( \gamma \)，连点「更新一次」，看 Q 值怎样一步步靠近 TD 目标：</p>
+
+        <div class="widget" id="w1">
+          <div class="w-head"><span class="w-label">交互 · 一次 TD 更新的解剖</span><span class="w-note">拖 α / γ · 点更新 · 固定 s、a、r、s′</span></div>
+          <div class="w-body"></div>
+          <div class="w-foot">怎么读：<b>α 只决定「挪多快」，不改变目标</b>；目标由 r、γ 和下一状态的最大 Q 决定。α=1 时一步到位，α 小则要很多步。</div>
+        </div>
+
+        <h2>三、在网格世界里跑起来</h2>
+        <p>把 Q-learning 放进一个 5×5 的网格：起点左下，终点右上，中间有墙和陷阱，每步成本 −0.02。智能体用 ε-greedy 选动作（80% 选当前 Q 最大的，20% 随机），每走一步就更新刚离开的那个 \( (s,a) \)。</p>
+        <p>这张 Q 表有 25×4 个格子。初始全是 0；随着经历增加，靠近终点的格子先长出正价值，陷阱附近的动作先长出负价值，然后价值一圈圈往外传播。下面可以单步、批量跑，也可以自动播放；点任意格子能看到它四个动作的 Q 值：</p>
+
+        <div class="widget" id="w2">
+          <div class="w-head"><span class="w-label">交互 · Q-learning 网格世界</span><span class="w-note">可切换 SARSA 对照 · 调 α / γ / ε</span></div>
+          <div class="w-body"></div>
+          <div class="w-foot">怎么读：<b>格子颜色 = 该状态的最大 Q，箭头 = 当前贪心动作</b>。刚开始箭头乱指；跑几百步后，一条从起点到终点的箭头链会自己长出来。</div>
+        </div>
+        <p>建议按这个顺序玩：先把 ε 调到 0.5、跑 300 步，看 Q 值怎样快速铺开；再把 ε 调回 0.05、跑 500 步，看策略怎样被「精修」；最后把 α 调到 0.05，体会学习变慢但更平滑。每一步都在改一个格子的一格数字——没有全局优化，只有局部修正。</p>
+
+        <h2>四、on-policy 与 off-policy：Q-learning 和 SARSA 的差别</h2>
+        <p>Q-learning 的目标里是 \( \max_{a'}Q(s',a') \)：不管行为策略实际会怎么做，它都假设「到了下一状态，我会选最好的动作」。也就是说，<strong>它学的目标策略是贪心策略，而用来产生数据的行为策略是 ε-greedy</strong>。两者不同，所以它是<strong>异策略（off-policy）</strong>的。</p>
+        <p>SARSA 只改一个字母：目标里用「实际选中的下一个动作 \( a' \)」的 Q，而不是最大值：</p>
+        \[ Q(s,a)\leftarrow Q(s,a)+\alpha\bigl[r+\gamma Q(s',a')-Q(s,a)\bigr] \]
+        <p>这里 \( a' \) 就是行为策略下一步真正要执行的动作。目标策略和行为策略是同一个，所以 SARSA 是<strong>同策略（on-policy）</strong>的。</p>
+        <div class="grid2">
+          <div class="card"><h4>Q-learning（off-policy）</h4><p>学的是「最优策略有多好」。可以复用旧数据、探索数据、甚至人类示范。代价是 \( \max \) 对估计误差乐观，容易高估；在悬崖边学到的路线往往贴边——因为它假设自己下一步不会犯错。</p></div>
+          <div class="card"><h4>SARSA（on-policy）</h4><p>学的是「带着探索噪声的我，实际能走多好」。它会把「有 ε 概率随机乱走」的风险算进价值，所以在危险区域更保守，常学到绕远一点但更安全的路线。</p></div>
+        </div>
+        <details class="reveal">
+          <summary>先猜一猜：同一条悬崖走廊，为什么 Q-learning 学到的路径更贴边，而 SARSA 更愿意绕远？</summary>
+          <p>Q-learning 的备份假设下一步会走最优动作，所以「贴边走」的短期收益看起来很高，它不会为「探索时可能掉下去」付费。SARSA 的备份用的是行为策略真正会选的动作：在悬崖边，ε-greedy 有概率随机迈一步，其中就包括迈下去。这个风险被算进 Q 值，于是绕远的路线反而更划算。<strong>这不是谁更聪明，而是优化的对象不同：一个优化理想策略，一个优化会犯错的自己。</strong></p>
+        </details>
+        <p>把上面的网格切成 SARSA，跑同样的步数，然后点陷阱附近的格子对比 Q 值：Q-learning 往往给「朝陷阱方向」更高的值，SARSA 会把那一格压低。这就是两种备份在数字上的差别。</p>
+        <div class="co co-pitfall"><span class="co-tag">常见坑</span><p>在安全关键系统里直接用 Q-learning 做在线探索，是很危险的组合：它的策略贴边，而 ε-greedy 会真的执行那些「贴边」的随机动作。正确做法是先在模拟器里学、上线时把 ε 调到极小、或者用约束动作集把危险动作直接屏蔽。</p></div>
+
+        <h2>五、收敛条件与函数逼近：DQN 为什么难</h2>
+        <p>表格型 Q-learning 有明确的收敛条件：</p>
+        <ul>
+          <li><strong>充分覆盖</strong>：每个 \( (s,a) \) 都被无限次访问（ε-greedy 的 ε 不能衰减到 0 太快）；</li>
+          <li><strong>步长合适</strong>：\( \sum_t\alpha_t=\infty \) 且 \( \sum_t\alpha_t^2&lt;\infty \)（如 \( \alpha_t=1/t \)），保证能走到任意精度又不被噪声晃散；</li>
+          <li><strong>折扣或终止</strong>：\( \gamma&lt;1 \)，或回合一定会在有限步内结束。</li>
+        </ul>
+        <p>一旦状态太多、必须用神经网络近似 \( Q(s,a;\theta) \)，事情就变难了。DQN 用三个工程装置把它稳住：<strong>经验回放</strong>（打散样本相关性）、<strong>目标网络</strong>（让 TD 目标暂时固定）、<strong>Huber 损失</strong>（抗奖励异常值）。但理论上仍有<strong>致命三角（deadly triad）</strong>：异策略 + 自举 + 函数逼近，三者同时出现时，更新可能发散。</p>
+        <p>还有一个更隐蔽的问题：\( \max \) 会系统性地高估。假设每个动作的真实价值都是 1，但估计带有噪声；取最大值时，你取到的往往是被噪声抬高的那个。候选动作越多，高估越严重：</p>
+
+        <div class="widget" id="w3">
+          <div class="w-head"><span class="w-label">交互 · max 的乐观偏差</span><span class="w-note">拖动候选动作数 K 与噪声 σ</span></div>
+          <div class="w-body"></div>
+          <div class="w-foot">怎么读：<b>真实最大值是 1，但「估计的最大值」随 K 和噪声一起往上跑</b>。这就是 DQN 需要 Double DQN 的原因：用在线网络选动作、用目标网络估值，避免同一个噪声既当选者又当裁判。</div>
+        </div>
+
+        <h2>六、Q-learning 在 LLM 训练里的位置</h2>
+        <p>直接把 Q-learning 搬到语言模型上是不现实的：动作是词表里的 token，\( Q(s,a) \) 的表格是「所有可能上下文 × 十万级词表」，存不下也算不动；而且奖励稀疏，遍历每个 token 的 Q 值没有意义。</p>
+        <p>但它的<strong>思想</strong>无处不在。RLHF 里的 critic 学的就是状态价值 \( V(s) \)——Q-learning 的「只保留状态、不展开动作」版本；GAE 把 TD 误差 \( \delta_t=r_t+\gamma V(s_{t+1})-V(s_t) \) 按 \( \gamma\lambda \) 加权求和，得到每个 token 的优势。PPO 的策略梯度用这个优势加权，critic 则用 TD 目标回归。整条链路的根，仍然是这一课的自举更新。</p>
+        <table class="tbl">
+          <tr><th>Q-learning 概念</th><th>LLM RL 里的对应物</th><th>差异</th></tr>
+          <tr><td>Q 表</td><td>不存；只学 \( V(s) \)（critic 价值头）</td><td>动作空间十万级，Q 无法枚举</td></tr>
+          <tr><td>TD 误差 \( \delta \)</td><td>GAE 里的 \( \delta_t \)</td><td>逐 token 计算，再折扣求和</td></tr>
+          <tr><td>ε-greedy 行为策略</td><td>温度采样 / top-p</td><td>探索发生在词表分布上</td></tr>
+          <tr><td>经验回放</td><td>rollout buffer 的有限复用</td><td>PPO 只复用几轮，防分布偏移</td></tr>
+          <tr><td>目标网络</td><td>π_old / 参考模型</td><td>作用类似：给更新一个稳定参照</td></tr>
+        </table>
+        <p>为什么 LLM 不直接用 Q-learning？因为策略梯度只需要「采样动作的概率」和「这个动作的优势」，不需要对词表做 max；而 Q-learning 的 max 在十万维离散空间里既贵又容易高估。价值方法在小动作空间里很优雅，在大词表上则退居为「给策略梯度打辅助的 critic」。</p>
+
+        <h2>七、生产实践：把 Q-learning 用到真实系统</h2>
+        <p>Q-learning 在工业界仍然常见于状态可控、动作有限的场景：资源调度、缓存淘汰、推荐排序、游戏 AI、参数调优。落地时有几件事比算法本身更重要：</p>
+        <ul>
+          <li><strong>状态离散化要保守</strong>：格子太粗，不同情况被合并，学不到差异；太细，每个格子样本不足。常用做法是先用手工特征分桶，再逐步细化。</li>
+          <li><strong>奖励塑形要小心</strong>：给中间步骤加「引导奖励」能加速学习，但若引导项与真实目标不一致，策略会优化引导项而不是目标（reward hacking 的经典形态）。</li>
+          <li><strong>ε 要随训练衰减</strong>：早期多探索，后期多利用；但别衰减到 0，否则遇到分布变化就再也发现不了新情况。</li>
+          <li><strong>离线评估不可少</strong>：Q 值高不等于线上效果好。上线前用历史日志做 off-policy evaluation，上线后做小流量 A/B。</li>
+        </ul>
+        <div class="co co-prod"><span class="co-tag">生产实践</span><p>先在一个<b>可复现的小环境</b>里把 Q-learning 跑通：固定种子、画出学习曲线、确认策略真的从随机走到最优。再迁移到真实系统。直接上大系统调参，通常会把「环境设计错误」误诊成「算法不收敛」。</p></div>
+
+        <div class="recap">
+          <h3>要点回顾</h3>
+          <ul>
+            <li>Q-learning 用一次采样 \( (s,a,r,s') \) 替代贝尔曼方程里的期望，无需知道 \( P \) 和 \( R \)。</li>
+            <li>更新目标 \( r+\gamma\max_{a'}Q(s',a') \)；括号里的差是 TD 误差 \( \delta \)，α 控制挪动步长。</li>
+            <li>自举 = 用下一步的估计更新当前估计；它带来偏差，但换来低方差与在线学习能力。</li>
+            <li>\( \max \) 让 Q-learning 成为 off-policy：行为策略可以探索，目标策略始终贪心，旧数据也能用。</li>
+            <li>SARSA 用实际下一动作的 Q，是 on-policy；它会为探索风险付费，因此在危险区域更保守。</li>
+            <li>表格型收敛需要充分覆盖与步长衰减；函数逼近后要面对致命三角与 max 高估（DQN 的 Double DQN 就是补丁）。</li>
+            <li>LLM 里不存 Q 表，但 critic、TD 误差、GAE 都是这套自举思想的直系后代。</li>
+          </ul>
+        </div>
+
+        <div class="quiz" id="q1">
+          <div class="w-head"><span class="w-label">自测 · 3 题</span></div>
+          <div class="w-body"></div>
+        </div>
+
+      </article>
+      <aside class="lt-toc" id="lt-toc"></aside>
+    </div>
+    <nav class="lt-pager" id="lt-pager"></nav>
+  </main>
+</div>
+<script src="../assets/katex/katex.min.js"></script>
+<script src="../assets/katex/auto-render.min.js"></script>
+<script src="../assets/course.js"></script>
+<script>
+/* ============ w1 一次 TD 更新的解剖 ============ */
+LT.widget('w1', function (root) {
+  var body = root.querySelector('.w-body');
+  var alpha = 0.2, gamma = 0.9;
+  var QOLD = 0.40, R = 0.10, NEXT = 0.80;
+  var hist = [QOLD];
+  var sA = LT.range({
+    label: '学习率 α', min: 0.05, max: 1, step: 0.05, value: alpha,
+    fmt: function (v) { return v.toFixed(2); },
+    oninput: function (v) { alpha = v; reset(); }
+  });
+  var sG = LT.range({
+    label: '折扣 γ', min: 0.5, max: 0.99, step: 0.01, value: gamma,
+    fmt: function (v) { return v.toFixed(2); },
+    oninput: function (v) { gamma = v; reset(); }
+  });
+  body.appendChild(sA.el); body.appendChild(sG.el);
+  var ctl = LT.h('div', { class: 'flexrow' });
+  var b1 = LT.btn('更新一次', function () { doUpdate(); }, { kind: 'primary' });
+  var b10 = LT.btn('连跑 10 次', function () { for (var i = 0; i < 10; i++) doUpdate(); });
+  var bReset = LT.btn('↺ 重置', function () { reset(); }, { sm: true });
+  ctl.appendChild(b1); ctl.appendChild(b10); ctl.appendChild(bReset);
+  body.appendChild(ctl);
+  var host = LT.h('div'); body.appendChild(host);
+  var readout = LT.h('div', { class: 'small muted', style: { marginTop: '8px', lineHeight: '1.75' } });
+  body.appendChild(readout);
+  var ch = LT.chart(host, { h: 220, xr: [0, 20], yr: [0.3, 0.95], xlabel: '更新次数', ylabel: 'Q(s, a)' });
+  function target() { return R + gamma * NEXT; }
+  function doUpdate() {
+    var q = hist[hist.length - 1];
+    var t = target();
+    hist.push(q + alpha * (t - q));
+    if (hist.length > 21) hist.shift();
+    draw();
+  }
+  function reset() { hist = [QOLD]; draw(); }
+  function draw() {
+    var t = target(), q = hist[hist.length - 1], delta = t - q;
+    ch.setRange(0, 20, 0.3, 0.95);
+    ch.clear();
+    ch.axes({ xticks: 5, yticks: 4 });
+    ch.hline(t, { color: LT.C.green, dash: [5, 4], label: 'TD 目标 ' + t.toFixed(3) });
+    ch.line(hist.map(function (v, i) { return [i, v]; }), { color: LT.C.blue, width: 2.4 });
+    ch.dot(hist.length - 1, q, { color: LT.C.amber, r: 5, ring: LT.cssvar('--panel') });
+    readout.innerHTML = '本步数据：r = 0.10，γ = ' + gamma.toFixed(2) + '，下一状态 max Q = 0.80 → <b>TD 目标 = ' + t.toFixed(3) + '</b>。' +
+      '当前 Q = <b>' + q.toFixed(3) + '</b>，TD 误差 δ = <b style="color:' + (delta >= 0 ? 'var(--ok)' : 'var(--bad)') + '">' + delta.toFixed(3) + '</b>。' +
+      '<br>更新：Q ← ' + q.toFixed(3) + ' + ' + alpha.toFixed(2) + ' × ' + delta.toFixed(3) + ' = <b>' + (q + alpha * delta).toFixed(3) + '</b>。' +
+      (Math.abs(delta) < 0.002 ? ' 已基本收敛到目标。' : '');
+  }
+  ch.setRedraw(draw);
+});
+
+/* ============ w2 Q-learning 网格世界 ============ */
+LT.widget('w2', function (root) {
+  var body = root.querySelector('.w-body');
+  var COLS = 5, ROWS = 5;
+  var MAP = [
+    ['', '', '', '', 'G'],
+    ['', 'W', '', 'W', ''],
+    ['', '', '', '', ''],
+    ['T', 'W', '', 'W', ''],
+    ['S', '', '', '', '']
+  ];
+  var DIRS = [[-1, 0], [0, 1], [1, 0], [0, -1]], ARROW = ['↑', '→', '↓', '←'];
+  var alpha = 0.2, gamma = 0.95, eps = 0.2, sarsa = false;
+  var Q = [], agent = { r: 4, c: 0 }, pendA = null, ep = 0, stepCount = 0, totalSteps = 0;
+  var results = [], timer = null, sel = null, rnd = LT.rng(7);
+
+  function idx(r, c) { return r * COLS + c; }
+  function type(r, c) {
+    if (r < 0 || r >= ROWS || c < 0 || c >= COLS) return 'W';
+    return MAP[r][c];
+  }
+  function isTerm(t) { return t === 'G' || t === 'T'; }
+  function move(r, c, a) {
+    var nr = r + DIRS[a][0], nc = c + DIRS[a][1];
+    if (nr < 0 || nr >= ROWS || nc < 0 || nc >= COLS || MAP[nr][nc] === 'W') return [r, c];
+    return [nr, nc];
+  }
+  function maxQ(r, c) {
+    var q = Q[idx(r, c)];
+    return Math.max(q[0], q[1], q[2], q[3]);
+  }
+  function choose(r, c) {
+    if (rnd() < eps) return Math.floor(rnd() * 4);
+    var q = Q[idx(r, c)], b = 0;
+    for (var a = 1; a < 4; a++) if (q[a] > q[b]) b = a;
+    return b;
+  }
+  function resetQ() {
+    Q = [];
+    for (var i = 0; i < COLS * ROWS; i++) Q.push([0, 0, 0, 0]);
+    agent = { r: 4, c: 0 }; pendA = null; ep = 0; stepCount = 0; totalSteps = 0; results = []; sel = null;
+    if (timer) { clearInterval(timer); timer = null; btnAuto.textContent = '▶ 自动跑'; }
+    render();
+  }
+  function stepOnce() {
+    var oldR = agent.r, oldC = agent.c, a;
+    if (sarsa) { if (pendA == null) pendA = choose(oldR, oldC); a = pendA; }
+    else a = choose(oldR, oldC);
+    var ns = move(oldR, oldC, a), nr = ns[0], nc = ns[1], tp = MAP[nr][nc];
+    var rew = tp === 'G' ? 1 : tp === 'T' ? -1 : -0.02;
+    var term = isTerm(tp), target;
+    if (term) { target = rew; pendA = null; }
+    else if (sarsa) {
+      var a2 = choose(nr, nc);
+      target = rew + gamma * Q[idx(nr, nc)][a2];
+      pendA = a2;
+    } else {
+      target = rew + gamma * maxQ(nr, nc);
+    }
+    Q[idx(oldR, oldC)][a] += alpha * (target - Q[idx(oldR, oldC)][a]);
+    agent = { r: nr, c: nc };
+    stepCount++; totalSteps++;
+    if (term || stepCount >= 120) {
+      results.push(tp === 'G'); ep++;
+      agent = { r: 4, c: 0 }; pendA = null; stepCount = 0;
+    }
+  }
+  function runN(n) { for (var i = 0; i < n; i++) stepOnce(); render(); }
+
+  var ctl1 = LT.h('div', { class: 'flexrow', style: { marginBottom: '6px' } });
+  var seg = LT.seg(['Q-learning', 'SARSA'], { onchange: function (v, i) { sarsa = i === 1; resetQ(); } });
+  var bStep = LT.btn('单步', function () { stepOnce(); render(); }, { kind: 'primary' });
+  var b100 = LT.btn('跑 100 步', function () { runN(100); });
+  var bEp = LT.btn('跑 1 回合', function () {
+    var before = ep, guard = 0;
+    while (ep === before && guard++ < 200) stepOnce();
+    render();
+  });
+  var btnAuto = LT.btn('▶ 自动跑', function () {
+    if (timer) { clearInterval(timer); timer = null; btnAuto.textContent = '▶ 自动跑'; return; }
+    btnAuto.textContent = '⏸ 暂停';
+    timer = setInterval(function () { stepOnce(); render(); }, 130);
+  });
+  var bReset = LT.btn('↺ 重置学习', function () { resetQ(); }, { sm: true });
+  ctl1.appendChild(seg.el); ctl1.appendChild(bStep); ctl1.appendChild(b100); ctl1.appendChild(bEp); ctl1.appendChild(btnAuto); ctl1.appendChild(bReset);
+  body.appendChild(ctl1);
+
+  var sA = LT.range({
+    label: '学习率 α', min: 0.02, max: 1, step: 0.02, value: alpha,
+    fmt: function (v) { return v.toFixed(2); }, oninput: function (v) { alpha = v; }
+  });
+  var sG = LT.range({
+    label: '折扣 γ', min: 0.8, max: 0.99, step: 0.01, value: gamma,
+    fmt: function (v) { return v.toFixed(2); }, oninput: function (v) { gamma = v; }
+  });
+  var sE = LT.range({
+    label: '探索 ε', min: 0.01, max: 0.5, step: 0.01, value: eps,
+    fmt: function (v) { return v.toFixed(2); }, oninput: function (v) { eps = v; }
+  });
+  var sliderRow = LT.h('div'); sliderRow.appendChild(sA.el); sliderRow.appendChild(sG.el); sliderRow.appendChild(sE.el);
+  body.appendChild(sliderRow);
+
+  var wrap = LT.h('div', { class: 'grid2', style: { alignItems: 'start' } });
+  var grid = LT.h('div', { style: { display: 'grid', gridTemplateColumns: 'repeat(5, 1fr)', gap: '4px' } });
+  var cells = [], valEls = [], arEls = [];
+  for (var r0 = 0; r0 < ROWS; r0++) {
+    for (var c0 = 0; c0 < COLS; c0++) {
+      var cell = LT.h('div', {
+        style: {
+          position: 'relative', aspectRatio: '1', borderRadius: '7px', border: '1px solid var(--border)',
+          display: 'flex', alignItems: 'center', justifyContent: 'center', fontFamily: 'var(--mono)',
+          fontSize: '11px', cursor: 'pointer', overflow: 'hidden', background: 'var(--panel-3)'
+        }
+      });
+      var ve = LT.h('span', { style: { fontSize: '10.5px', color: 'var(--text)' } });
+      var ae = LT.h('span', { style: { position: 'absolute', top: '1px', right: '4px', fontSize: '12px', color: 'var(--hue)' } });
+      cell.appendChild(ve); cell.appendChild(ae);
+      (function (rr, cc) { cell.addEventListener('click', function () { sel = { r: rr, c: cc }; render(); }); })(r0, c0);
+      cells.push(cell); valEls.push(ve); arEls.push(ae);
+      grid.appendChild(cell);
+    }
+  }
+  var side = LT.h('div');
+  var inspect = LT.h('div', { class: 'small', style: { lineHeight: '1.7', minHeight: '150px' } });
+  side.appendChild(LT.h('div', { class: 'small', style: { marginBottom: '4px', color: 'var(--text-2)', fontWeight: '600' } }, '单格 Q 表'));
+  side.appendChild(inspect);
+  wrap.appendChild(grid); wrap.appendChild(side);
+  body.appendChild(wrap);
+  var stats = LT.h('div', { class: 'small muted', style: { marginTop: '8px', lineHeight: '1.75' } });
+  body.appendChild(stats);
+
+  function render() {
+    var maxAbs = 0.05;
+    for (var i = 0; i < Q.length; i++) if (MAP[Math.floor(i / COLS)][i % COLS] !== 'W') maxAbs = Math.max(maxAbs, Math.abs(maxQ(Math.floor(i / COLS), i % COLS)));
+    for (var r = 0; r < ROWS; r++) {
+      for (var c = 0; c < COLS; c++) {
+        var k = idx(r, c), tp = MAP[r][c], cell = cells[k];
+        if (tp === 'W') {
+          cell.style.background = 'var(--panel-3)'; cell.style.borderColor = 'var(--border-soft)';
+          valEls[k].textContent = ''; arEls[k].textContent = ''; cell.title = '墙';
+          continue;
+        }
+        if (isTerm(tp)) {
+          cell.style.background = tp === 'G' ? 'color-mix(in srgb, var(--ok) 26%, var(--panel-3))' : 'color-mix(in srgb, var(--bad) 24%, var(--panel-3))';
+          valEls[k].textContent = tp === 'G' ? '终点' : '陷阱';
+          valEls[k].style.fontSize = '10px';
+          arEls[k].textContent = '';
+        } else {
+          var q = Q[k], b = 0;
+          for (var a = 1; a < 4; a++) if (q[a] > q[b]) b = a;
+          var spread = Math.max(q[0], q[1], q[2], q[3]) - Math.min(q[0], q[1], q[2], q[3]);
+          var tone = maxQ(r, c) >= 0 ? 'var(--hue)' : 'var(--bad)';
+          var alphaBg = Math.min(1, Math.abs(maxQ(r, c)) / maxAbs);
+          cell.style.background = 'color-mix(in srgb, ' + tone + ' ' + Math.round(5 + alphaBg * 36) + '%, var(--panel-3))';
+          valEls[k].textContent = maxQ(r, c).toFixed(2);
+          valEls[k].style.fontSize = '10.5px';
+          arEls[k].textContent = spread > 1e-5 ? ARROW[b] : '';
+        }
+        if (agent.r === r && agent.c === c) cell.style.boxShadow = 'inset 0 0 0 2px var(--warn)';
+        else cell.style.boxShadow = '';
+        cell.style.borderColor = (sel && sel.r === r && sel.c === c) ? 'var(--hue)' : 'var(--border)';
+      }
+    }
+    if (!sel) inspect.innerHTML = '<span class="muted">点左边格子，查看该状态四个动作的 Q 值。跑几百步后再点，能明显看到差异。</span>';
+    else {
+      var t2 = MAP[sel.r][sel.c];
+      if (t2 === 'W') inspect.innerHTML = '墙：不可进入。';
+      else if (isTerm(t2)) inspect.innerHTML = (t2 === 'G' ? '终点' : '陷阱') + '：回合结束状态，没有后续动作。';
+      else {
+        var qq = Q[idx(sel.r, sel.c)], bb = 0;
+        for (var a2 = 1; a2 < 4; a2++) if (qq[a2] > qq[bb]) bb = a2;
+        var rows = '';
+        for (var a3 = 0; a3 < 4; a3++) rows += '<tr><td>' + ARROW[a3] + '</td><td class="num">' + qq[a3].toFixed(3) + '</td><td>' + (a3 === bb ? '<span style="color:var(--hue)">max</span>' : '') + '</td></tr>';
+        inspect.innerHTML = '格子 (' + sel.c + ',' + sel.r + ')' + (MAP[sel.r][sel.c] === 'S' ? ' · 起点' : '') +
+          '<table class="tbl" style="margin:6px 0"><tr><th>动作</th><th class="num">Q</th><th></th></tr>' + rows + '</table>' +
+          '贪心动作：<b>' + ARROW[bb] + '</b>';
+      }
+    }
+    var last10 = results.slice(-10);
+    var succ = last10.filter(function (x) { return x; }).length;
+    stats.innerHTML = '回合 <b>' + ep + '</b> · 累计步数 <b>' + totalSteps + '</b> · 最近 ' + last10.length + ' 回合成功 <b>' + succ + '/' + last10.length + '</b>' +
+      ' · 当前 ε = ' + eps.toFixed(2) + '，α = ' + alpha.toFixed(2) + '，γ = ' + gamma.toFixed(2) +
+      '<br><span style="color:var(--text-3)">' + (sarsa ? 'SARSA：目标用实际下一动作的 Q（on-policy）' : 'Q-learning：目标用下一状态的最大 Q（off-policy）') + '</span>';
+  }
+  resetQ();
+});
+
+/* ============ w3 max 的乐观偏差 ============ */
+LT.widget('w3', function (root) {
+  var body = root.querySelector('.w-body');
+  var KMAX = 20, M = 400;
+  var rnd = LT.rng(4242), Z = [];
+  for (var m = 0; m < M; m++) {
+    var row = [];
+    for (var k = 0; k < KMAX; k++) row.push(LT.gauss(rnd));
+    Z.push(row);
+  }
+  var K = 10, sigma = 0.25;
+  var sK = LT.range({
+    label: '候选动作数 K', min: 2, max: 20, step: 1, value: K,
+    fmt: function (v) { return String(v); }, oninput: function (v) { K = v; draw(); }
+  });
+  var sS = LT.range({
+    label: '估计噪声 σ', min: 0, max: 0.6, step: 0.02, value: sigma,
+    fmt: function (v) { return v.toFixed(2); }, oninput: function (v) { sigma = v; draw(); }
+  });
+  body.appendChild(sK.el); body.appendChild(sS.el);
+  var host = LT.h('div'); body.appendChild(host);
+  var readout = LT.h('div', { class: 'small muted', style: { marginTop: '8px', lineHeight: '1.75' } });
+  body.appendChild(readout);
+  var ch = LT.chart(host, { h: 220, xr: [1, 20], yr: [0.8, 2.2], xlabel: '候选动作数 K', ylabel: '估计的最大 Q' });
+  function avgMax(K, sigma) {
+    var sum = 0;
+    for (var m2 = 0; m2 < M; m2++) {
+      var mx = -1e9;
+      for (var k2 = 0; k2 < K; k2++) { var v = 1 + sigma * Z[m2][k2]; if (v > mx) mx = v; }
+      sum += mx;
+    }
+    return sum / M;
+  }
+  function draw() {
+    var pts = [];
+    for (var k = 2; k <= KMAX; k++) pts.push([k, avgMax(k, sigma)]);
+    var cur = avgMax(K, sigma);
+    ch.clear(); ch.axes({ xticks: 6, yticks: 4, xfmt: function (v) { return String(Math.round(v)); }, yfmt: function (v) { return v.toFixed(1); } });
+    ch.hline(1, { color: LT.C.slate, dash: [5, 4], label: '真实最大值 = 1' });
+    ch.line(pts, { color: LT.C.amber, width: 2.2 });
+    ch.dot(K, cur, { color: LT.C.amber, r: 5, ring: LT.cssvar('--panel') });
+    ch.vline(K, { color: LT.C.amber, dash: [3, 3], alpha: 0.5 });
+    readout.innerHTML = 'K = <b>' + K + '</b>，σ = <b>' + sigma.toFixed(2) + '</b>：每个动作真实 Q 都是 1，但取最大值后平均得到 <b style="color:var(--warn)">' + cur.toFixed(3) + '</b>，' +
+      '高估 <b>' + (cur - 1).toFixed(3) + '</b>。' +
+      '<br>噪声越大、候选越多，最大值越容易「捡到」一个被抬高的估计。DQN 的 max 目标因此系统性偏乐观；Double DQN 用两套网络拆开「选动作」和「估价值」，正是为了削掉这层偏差。';
+  }
+  ch.setRedraw(draw);
+});
+
+/* ============ 自测 ============ */
+LT.quiz('q1', {
+  questions: [
+    { q: 'Q-learning 更新里的「自举（bootstrapping）」指的是什么？', opts: ['用真实总回报当目标', '用下一状态的当前 Q 估计来构造本步的目标', '每次更新都重新初始化 Q 表'], a: 1,
+      why: 'TD 目标 r+γmaxQ(s′,a′) 里的 Q(s′,a′) 本身还是一个估计。用一个估计去修正另一个估计，就是自举。它带来偏差，但不必等回合结束，方差也更低。' },
+    { q: 'Q-learning 是 off-policy 的根本原因是？', opts: ['它使用 ε-greedy 采数据', '它的目标里取 max，学的贪心策略与产生数据的行为策略可以不同', '它不需要奖励'], a: 1,
+      why: '是否 off-policy 看「目标策略」和「行为策略」是否相同。Q-learning 的目标永远是贪心策略（max），行为策略可以是 ε-greedy、旧版本、甚至人类数据，所以是 off-policy。SARSA 用实际下一动作，两者相同，才是 on-policy。' },
+    { q: 'DQN 里 max 操作带来的主要偏差是什么？', opts: ['系统性低估 Q 值', '系统性高估 Q 值，因为取最大值会挑中带正噪声的估计', '让 Q 值变成负数'], a: 1,
+      why: '每个动作的估计都带噪声，取 max 相当于在「真实值 + 噪声」里挑最大的，噪声为正的那个更容易被选中，于是目标偏高。候选动作越多、噪声越大，高估越明显。Double DQN 用在线网络选动作、目标网络估值来缓解。' }
+  ]
+});
+</script>
+</body>
+</html>

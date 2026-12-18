@@ -1,0 +1,247 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DPO · LLM 全景互动课程</title>
+<script>try{if(localStorage.getItem('lt.theme')==='light')document.documentElement.dataset.theme='light'}catch(e){}</script>
+<link rel="stylesheet" href="../assets/katex/katex.min.css">
+<link rel="stylesheet" href="../assets/course.css">
+</head>
+<body data-topic="m3-04" data-module="3">
+<div class="lt-shell">
+  <aside class="lt-sidebar" id="lt-sidebar"></aside>
+  <div class="lt-sidebar-scrim" id="lt-scrim"></div>
+  <main class="lt-main">
+    <header class="lt-topbar" id="lt-topbar"></header>
+    <div class="lt-body">
+      <article class="lt-article" id="lt-article">
+
+        <div class="hero">
+          <div class="hero-band">
+            <div class="hero-kicker">模块 3 · 对齐与 RLHF · 第 21 课</div>
+            <h1>DPO：把 RLHF 化简成一次监督训练</h1>
+            <div class="hero-sub">没有奖励模型、没有采样、没有 RL 回路——一个和 SFT 一样稳定的损失，直接对齐偏好。</div>
+            <div class="hero-en">Direct Preference Optimization · 让你用"训分类器"的踏实感，做出 RLHF 的效果</div>
+          </div>
+          <div class="hero-body">
+            <div class="co co-intuition"><span class="co-tag">一句话直觉</span><p>RLHF 绕了一大圈（训奖励模型 → 采样 → RL 调策略）只为到达某个"最优策略"。DPO 发现：<strong>这个最优策略本身就能用一个只含"策略与参考模型"的损失直接逼出来</strong>——奖励模型和 RL 回路都可以省掉。</p></div>
+            <div class="co co-note"><span class="co-tag">前置知识</span><p><a href="m3-02-rlhf.html">《RLHF 三阶段》</a>的目标函数与 KL 弹簧、<a href="m3-03-ppo.html">《PPO》</a>的复杂管线——本课正是在吐槽后者，然后把它化简掉。</p></div>
+            <div class="co co-analogy"><span class="co-tag">打个比方</span><p>PPO 像"先请裁判打分，再按分数反复调动作"。DPO 像发现：<strong>你其实不用请裁判——只要直接照着"哪些动作更好"的记录去练，练出来的就是裁判心里那把尺子的样子</strong>。省掉了裁判的工资和一次次试跑。</p></div>
+          </div>
+        </div>
+
+        <h2>动机：PPO 那套为什么让人头疼</h2>
+        <p>RLHF-PPO 能对齐模型，但工程上"重"得离谱：要同时驻留<strong>四个模型</strong>（策略、参考、奖励、critic），要在线采样生成（慢），要调一堆 RL 超参（学习率、裁剪、KL 系数、GAE λ……），还特别容易训崩。很多团队的真实困境不是"效果不够好"，而是"跑不稳、烧钱、复现难"。</p>
+        <p>还有一层隐性成本：RLHF-PPO 的调参空间很大、彼此耦合——学习率常和 KL 系数一起调、裁剪窗和批大小相关、critic 还单有一摊学习率。一个团队往往要花很久才能把这些旋钮拧到"能稳定复现"的位置，而这套经验又很难跨模型迁移。DPO 的吸引力，很大程度就是把这堆耦合旋钮一次性收掉。</p>
+        <p>DPO（Rafailov 等，2023）的出发点是一个漂亮的观察：<strong>RLHF 的目标其实是"到达某个特定的最优策略"，而不是"非要用 RL 到达它"</strong>。如果那个最优策略能写成闭式、并且能用一种和 SFT 一样稳定的方式直接学出来，那么奖励模型、采样、RL 回路就全都是多余的中转站。</p>
+
+        <h2>关键一步：KL 约束下的最优策略有闭式解</h2>
+        <p>回到 RLHF 的目标（\( \pi_{\mathrm{ref}} \) 是冻结的参照模型）：</p>
+        \[ \max_{\pi}\;\mathbb{E}_{y\sim\pi(\cdot\mid x)}\bigl[r(x,y)\bigr]-\beta\,\mathrm{KL}\bigl(\pi(\cdot\mid x)\,\big\|\,\pi_{\mathrm{ref}}(\cdot\mid x)\bigr) \]
+        <p>这是一个"既要分高、又别离参考太远"的约束优化。用变分法（或直接配方）解出来，最优解有<strong>闭式形式</strong>：</p>
+        \[ \pi^*(y\mid x)=\frac{1}{Z(x)}\,\pi_{\mathrm{ref}}(y\mid x)\,\exp\!\Bigl(\frac{r(x,y)}{\beta}\Bigr) \]
+        <p>读法：<strong>最优策略就是把参照模型按奖励"重新加权"</strong>——奖励高的回答概率被指数放大，\( Z(x) \) 是个归一化常数（对所有 y 求和，保证是概率分布）。直觉：奖励给了多少力，\( \beta \) 决定这股力被平滑掉多少。</p>
+        <div class="co co-math"><span class="co-tag">数学时刻（可跳过）</span><p>把这个式子对 \( r \) <strong>反解</strong>：两边取对数、整理，得到</p><p>\[ r(x,y)=\beta\log\frac{\pi^*(y\mid x)}{\pi_{\mathrm{ref}}(y\mid x)}+\beta\log Z(x) \]</p><p>也就是说，<strong>奖励可以完全由"最优策略与参考模型的概率比"表达出来</strong>——奖励模型的信息，其实一直藏在策略里。这就是 DPO 的全部秘密来源。</p></div>
+        
+<p>换个大白话：上面这个闭式解等于说——<strong>任何"既想拿高分、又被 KL 拴住"的策略，最终都会长成"把参照模型按奖励重新分配概率"的样子</strong>。奖励在这里没有消失，它只是被"藏"进了策略与参照的概率比里。既然奖励能由策略表达，那"学奖励"和"学策略"就是一回事；与其两步走（先学奖励、再优化策略），不如一步到位直接优化策略去拟合偏好。</p>
+
+        <h2>反解奖励，代回偏好目标 → 得到 DPO 损失</h2>
+        <p>现在把这把"由概率比表示的奖励"塞回 Bradley-Terry 的偏好概率 \( P(y_w\succ y_l)=\sigma(r(y_w)-r(y_l)) \)。关键一步：两段回答<strong>共享同一个 \( Z(x) \)</strong>（因为 \( Z \) 只依赖 prompt \( x \)），相减时它<strong>正好抵消</strong>。于是偏好概率变成只含策略与参考的形式：</p>
+        \[ P(y_w\succ y_l\mid x)=\sigma\!\Bigl(\beta\log\frac{\pi_\theta(y_w\mid x)}{\pi_{\mathrm{ref}}(y_w\mid x)}-\beta\log\frac{\pi_\theta(y_l\mid x)}{\pi_{\mathrm{ref}}(y_l\mid x)}\Bigr) \]
+        <p>对它取负对数似然，就是 <strong>DPO 损失</strong>：</p>
+        \[ \mathcal{L}_{\mathrm{DPO}}=-\,\mathbb{E}_{(x,\,y_w,\,y_l)}\log\sigma\!\Bigl(\beta\log\frac{\pi_\theta(y_w\mid x)}{\pi_{\mathrm{ref}}(y_w\mid x)}-\beta\log\frac{\pi_\theta(y_l\mid x)}{\pi_{\mathrm{ref}}(y_l\mid x)}\Bigr) \]
+        <p>读法：<strong>它长得和 SFT 的交叉熵几乎一模一样</strong>——只是把"标准答案有一项概率"换成了"chosen 的 log 概率比要高出 rejected 的 log 概率比"。训练数据也和 RLHF 一样：\( (x, y_w, y_l) \) 三元组。没有奖励模型、没有在线采样、没有 RL 循环。</p>
+        
+<p>用一句话概括这个损失想做的事：<strong>让模型相对参考模型，把 chosen 的概率抬得比 rejected 更高</strong>。注意"相对参考"这四个字——如果 chosen 的概率本来就比 rejected 高很多，这一项就没什么可做的；如果反了（模型站错边），损失就大、梯度就猛。</p>
+        <p>举个极小的例子，设 \( \beta=1 \)。若当前模型对 chosen 的 log 概率比（相对参考）是 \( +0.4 \)、对 rejected 是 \( -0.2 \)，则 \( \Delta=0.4-(-0.2)=0.6 \)，损失 \( -\log\sigma(0.6)\approx0.69 \)；若再把 rejected 的比压到 \( -1.0 \)，\( \Delta=1.4 \)，损失就降到约 0.21。这就是"把两者拉开"在数值上的样子。</p>
+
+        <details class="reveal">
+          <summary>先猜一猜：DPO 既不用奖励模型、也不采样，凭什么能到达和 RLHF 一样的最优解？</summary>
+          <p>因为上面的闭式解是一个<strong>等价变换</strong>，不是近似：RLHF 目标的最优策略 \( \pi^* \) 恰好就是那个让 DPO 损失最小化的策略。DPO 换了一套<strong>参数化</strong>——不再显式学一个奖励函数再用 RL 优化，而是<strong>直接把策略当作奖励的载体</strong>（\( r=\beta\log(\pi/\pi_{\mathrm{ref}})+\text{const} \)），然后对偏好数据做极大似然。<br>代价藏在"隐式"里：RLHF 里你能随时对任意回答<strong>查询奖励</strong>；DPO 的奖励是<strong>事后才能算出来的</strong>，而且它只学到"数据里出现过的偏好"，从不主动探索数据之外的空间——这正是后面 off-policy 问题的根源。</p>
+        </details>
+
+        <h2>DPO 损失探测器：滑 logprob 差与 β</h2>
+        <p>把损失拆开看更透。记 \( a_w=\log\frac{\pi_\theta(y_w)}{\pi_{\mathrm{ref}}(y_w)} \)、\( a_l \) 同理，令 \( \Delta=\beta(a_w-a_l) \)，则 \( \mathcal{L}=-\log\sigma(\Delta) \)。拖三个旋钮（两条 log 比、以及 \( \beta \)），看损失值与梯度方向：</p>
+
+        <div class="widget" id="w1">
+          <div class="w-head"><span class="w-label">交互 · DPO 损失探测器</span><span class="w-note">拖动 a_w / a_l / β · 损失与梯度实时重算</span></div>
+          <div class="w-body"></div>
+          <div class="w-foot">怎么读：<b>\( \Delta \) 越正，损失越小、梯度越接近 0（已经分够了）</b>；\( \Delta \) 负说明模型"站错边"，梯度最大。这就是逻辑回归的经典形状。</div>
+        </div>
+
+        <h2>梯度在做什么：抬高 chosen、压低 rejected</h2>
+        <p>对损失求导（记 \( \hat r=\beta\log(\pi_\theta/\pi_{\mathrm{ref}}) \)）：</p>
+        \[ \nabla_\theta \mathcal{L}_{\mathrm{DPO}}=-\beta\,\mathbb{E}_{(x,y_w,y_l)}\Bigl[\underbrace{\sigma\bigl(\hat r_l-\hat r_w\bigr)}_{\text{权重}}\Bigl(\nabla_\theta\log\pi_\theta(y_w\mid x)-\nabla_\theta\log\pi_\theta(y_l\mid x)\Bigr)\Bigr] \]
+        <p>看三件事：</p>
+        <ul>
+          <li><strong>方向</strong>：\( +\nabla\log\pi_\theta(y_w) \) 抬高 chosen、\( -\nabla\log\pi_\theta(y_l) \) 压低 rejected。语义上就是"把好的说得更可能、把坏的压下去"。</li>
+          <li><strong>权重</strong>：前面的 \( \sigma(\hat r_l-\hat r_w) \) 是"当前还错得多不多"。当 chosen 已经明显高于 rejected（\( \hat r_w\gg\hat r_l \)），这个权重趋近 0——<strong>已经把界限拉开的样本不再用力</strong>，像 logistic 回归一样自动聚焦到还没分对的难样本上。</li>
+          <li><strong>参照的拉扯</strong>：\( a_w,a_l \) 都是"相对参考模型"的比。模型被要求<strong>相对参考</strong>地抬高 chosen——这既是灵活（不关心绝对概率），也埋下了"只能学数据里有的东西"的限制。</li>
+        </ul>
+        <div class="co co-pitfall"><span class="co-tag">常见坑</span><p>DPO 的 \( a_w,a_l \) 是<strong>整段回答的 log 概率之和</strong>，长回答天然 log 概率更负。如果 chosen 和 rejected 长度差很大，损失的"分数差"会被长度主导。SimPO 等变体正是为此加上了长度归一化。</p></div>
+        
+<p>把三点合起来看，DPO 的梯度就是"<strong>按当前分错的严重程度加权，把 chosen 往上、rejected 往下</strong>"。它不采样、不用奖励模型，却做着一件和策略梯度很像的事——所以别被"DPO 是一步监督学习"这句话骗到：它看起来像 SFT，骨子里仍是偏好优化。</p>
+
+        <h2>只需两个模型：PPO vs DPO 流程对比</h2>
+        <p>把两条管线并排放，DPO 省掉的东西一目了然。切换高亮被去掉的组件：</p>
+
+        <div class="widget" id="w2">
+          <div class="w-head"><span class="w-label">交互 · PPO vs DPO 流程对比</span><span class="w-note">点分段切换 · 被省掉的组件会变暗划掉</span></div>
+          <div class="w-body"></div>
+          <div class="w-foot">怎么读：<b>DPO 把"在线采样 + 奖励模型 + critic + RL 回路"整段砍掉</b>，只留"两个模型 + 一个监督损失"。代价是失去了在线探索与显式奖励查询。</div>
+        </div>
+        <div class="co co-warn"><span class="co-tag">注意</span><p>少两个模型、少一次采样，让 DPO <strong>便宜、稳、好复现</strong>——这也是它被广泛用作 RLHF 的"平替"。但它不采样、不查询奖励，因此<strong>无法从数据之外学到新东西</strong>（off-policy 天花板），上限通常低于精心调好的在线 RLHF。</p></div>
+
+        <h2>变体族：IPO / KTO / SimPO / ORPO</h2>
+        <p>DPO 之后冒出一大批"各改一个点"的变体。翻牌看它们分别动了什么：</p>
+
+        <div class="widget" id="w3">
+          <div class="w-head"><span class="w-label">交互 · DPO 变体族翻卡</span><span class="w-note">点击卡片翻面</span></div>
+          <div class="w-body"></div>
+          <div class="w-foot">怎么读：<b>它们几乎都在修 DPO 的一个已知弱点</b>——偏好强度不可控、要成对数据、长度偏置、或需要单独的 SFT 阶段。</div>
+        </div>
+
+        <h2>偏好对从哪来：DPO 的数据怎么造</h2>
+        <p>DPO 的效果七成取决于数据。标准做法是：拿 SFT 模型（或当前策略）对一批 prompt 采样多个回答，再用人工、更强的模型、或可验证信号给它们排序，两两组成 \( (y_w, y_l) \)。<strong>关键纪律是"采样者要尽量接近要训的策略"</strong>——用别的模型产的数据会加重 off-policy，让 DPO 只见到一个陌生的分布。</p>
+        <p>几条常被忽视的细节：①同一 prompt 的多个回答里，优先取"差距明显"的配对（chosen 明显好于 rejected），比取一堆"差不多"的配对更有信息量；②要刻意覆盖难例，否则模型只在简单偏好上打转；③数据里若混入事实错误、格式崩坏的样本，DPO 会把它们一并"抬或压"，所以先清洗再训。</p>
+
+        <h2>生产实践：β、学习率、数据与在线 DPO</h2>
+        <table class="tbl">
+          <tr><th>超参/环节</th><th>常见做法</th><th>要点与踩坑</th></tr>
+          <tr><td>β</td><td>0.1 附近（0.01-0.5）</td><td>太大→几乎不动（贴死参考）；太小→跑远、退化成只抬高 chosen 概率</td></tr>
+          <tr><td>学习率</td><td>比 SFT 小 1-2 个数量级</td><td>DPO 也容易过拟合；早停、看留出偏好准确率</td></tr>
+          <tr><td>数据</td><td>偏好对来自 SFT 模型自身采样</td><td>数据分布和策略越接近越好；用别的模型产的数据会加重 off-policy</td></tr>
+          <tr><td>长度</td><td>控制/归一化长度</td><td>否则损失被长度主导，学会"写更长"而非"写更好"</td></tr>
+          <tr><td>在线化</td><td>迭代/在线 DPO：周期性重采样新偏好对</td><td>用当前策略的新样本刷新数据，缓解 off-policy</td></tr>
+        </table>
+        <p>值得一提：Zephyr、Llama 3、Tülu 3 等都用过 DPO 一类的偏好优化。它的最大价值不是"全面超过 RLHF"，而是<strong>把门槛拉到"会训 SFT 的人就能做对齐"</strong>，从而成为绝大多数团队的第一选择。</p>
+        
+<p>还有一个常被低估的坑：DPO 也<strong>会过拟合</strong>。因为它把 chosen 的 log 比一味往上推，训久了会退化成"无脑抬高 chosen 的绝对概率"，而对 rejected 的压制、对参考的贴合都变弱——训练损失还在降，留出的偏好准确率却开始掉。所以务必留一个干净的偏好留出集并早停；\( \beta \) 太小或学习率太大时，这种退化来得尤其快。</p>
+        <div class="co co-idea"><span class="co-tag">怎么读这张对比表</span><p>选 DPO 还是 PPO，本质是<strong>稳定性与上限的取舍</strong>：预算有限、要快、要好复现 → DPO；追求极致对齐、能做在线采样、能扛住工程复杂度 → PPO/GRPO。下一课看 GRPO 怎么在"保留在线 RL"的前提下，把 PPO 的成本也砍一刀。</p></div>
+
+        <div class="recap">
+          <h3>要点回顾</h3>
+          <ul>
+            <li>RLHF 的目标是"到达某个最优策略"；DPO 直接用监督方式逼出它，省掉奖励模型和 RL 回路。</li>
+            <li>闭式解：\( \pi^*(y\mid x)\propto\pi_{\mathrm{ref}}(y\mid x)e^{r(x,y)/\beta} \)；反解得 \( r=\beta\log(\pi^*/\pi_{\mathrm{ref}})+\text{const} \)。</li>
+            <li>代回 BT 后 \( Z(x) \) 抵消 → 损失只含策略与参考：\( -\log\sigma\bigl(\beta\log\frac{\pi_\theta(y_w)}{\pi_{\mathrm{ref}}(y_w)}-\beta\log\frac{\pi_\theta(y_l)}{\pi_{\mathrm{ref}}(y_l)}\bigr) \)。</li>
+            <li>梯度：抬高 chosen、压低 rejected，权重 \( \sigma(\hat r_l-\hat r_w) \) 让"已分对的样本"自动熄火。</li>
+            <li>只需两个模型、一次监督训练；代价是 off-policy 上限——学不到数据之外的东西。</li>
+            <li>变体族（IPO/KTO/SimPO/ORPO）各修一个弱点；在线 DPO 用重采样缓解 off-policy。</li>
+          </ul>
+        </div>
+
+        <div class="quiz" id="q1">
+          <div class="w-head"><span class="w-label">自测 · 4 题</span></div>
+          <div class="w-body"></div>
+        </div>
+
+      </article>
+      <aside class="lt-toc" id="lt-toc"></aside>
+    </div>
+    <nav class="lt-pager" id="lt-pager"></nav>
+  </main>
+</div>
+<script src="../assets/katex/katex.min.js"></script>
+<script src="../assets/katex/auto-render.min.js"></script>
+<script src="../assets/course.js"></script>
+<script>
+/* ============ w1 DPO 损失探测器 ============ */
+LT.widget('w1', function (root) {
+  var body = root.querySelector('.w-body');
+  var aw = 0.4, al = -0.2, beta = 0.3;
+  var sW = LT.range({ label: 'a_w = log(πθ/πref)(y_w)', min: -3, max: 3, step: 0.05, value: 0.4, fmt: function (v) { return v.toFixed(2); }, oninput: function (v) { aw = v; draw(); } });
+  var sL = LT.range({ label: 'a_l = log(πθ/πref)(y_l)', min: -3, max: 3, step: 0.05, value: -0.2, fmt: function (v) { return v.toFixed(2); }, oninput: function (v) { al = v; draw(); } });
+  var sB = LT.range({ label: 'β', min: 0.05, max: 1, step: 0.01, value: 0.3, fmt: function (v) { return v.toFixed(2); }, oninput: function (v) { beta = v; draw(); } });
+  body.appendChild(sW.el); body.appendChild(sL.el); body.appendChild(sB.el);
+  var host = LT.h('div'); body.appendChild(host);
+  var readout = LT.h('div', { class: 'small muted', style: { marginTop: '6px' } }); body.appendChild(readout);
+  var ch = LT.chart(host, { h: 230, xr: [-6, 6], yr: [0, 6.5], xlabel: 'Δ = β(a_w − a_l)', ylabel: '损失 −log σ(Δ)' });
+  function sig(x) { return 1 / (1 + Math.exp(-x)); }
+  function loss(d) { return -Math.log(sig(d)); }
+  function draw() {
+    ch.clear(); ch.axes({ xticks: 6, yticks: 5 });
+    var pts = [];
+    for (var d = -6; d <= 6.0001; d += 0.1) pts.push([d, loss(d)]);
+    ch.line(pts, { color: LT.C.blue, width: 2.6 });
+    ch.vline(0, { color: LT.cssvar('--border'), dash: [3, 3] });
+    var D = beta * (aw - al);
+    ch.dot(D, loss(D), { color: LT.C.amber, r: 5, ring: '#fff' });
+    ch.text(5.6, loss(5.6), '已分够 → 梯度趋 0', { color: LT.C.slate, align: 'right', dy: -8 });
+    var gD = -(1 - sig(D));      // dL/dΔ
+    var gW = beta * gD;          // ∂L/∂a_w
+    var gL = -beta * gD;         // ∂L/∂a_l
+    readout.innerHTML = 'Δ = <b class="mono">' + D.toFixed(3) + '</b> ｜ 损失 <b style="color:var(--hue)">' + loss(D).toFixed(3) + '</b> ｜ 模型判 chosen 更好的概率 σ(Δ) = ' + (sig(D) * 100).toFixed(1) + '%<br>' +
+      '∂L/∂a_w = <b style="color:var(--ok)">' + gW.toFixed(3) + '</b>（负 → 抬高 a_w 降损失）｜ ∂L/∂a_l = <b style="color:var(--bad)">' + gL.toFixed(3) + '</b>（正 → 压低 a_l 降损失）' +
+      (D < 0 ? ' ｜ <b style="color:var(--bad)">当前站错边，梯度最大</b>' : D > 4 ? ' ｜ <b>边际已很小，基本不再更新</b>' : '');
+  }
+  ch.setRedraw(draw);
+});
+
+/* ============ w2 PPO vs DPO 流程对比 ============ */
+LT.widget('w2', function (root) {
+  var body = root.querySelector('.w-body');
+  var ppo = ['偏好对数据', '训练奖励模型 RM', '策略在线 rollout 采样', 'RM 给每个回答打分', 'critic 估优势 GAE', 'PPO 概率比裁剪更新', '逐 token KL 罚'];
+  var dpo = ['偏好对数据', '(策略+参考) 算两个 log 比', 'DPO 逻辑损失直接更新', 'KL 罚（隐含在 ref 里）'];
+  var dropped = ['奖励模型 RM', '策略在线采样', 'critic 优势估计', 'RL 裁剪回路'];
+  var seg = LT.seg(['PPO 流程', 'DPO 流程'], { onchange: function (v, i) { show(i); } });
+  body.appendChild(seg.el);
+  var host = LT.h('div', { style: { marginTop: '10px' } }); body.appendChild(host);
+  function pillRow(items, falseDim) {
+    return items.map(function (x) {
+      return LT.h('span', { class: 'pill', style: falseDim ? { opacity: '.4', textDecoration: 'line-through' } : { marginRight: '4px' } }, x);
+    });
+  }
+  function show(i) {
+    host.innerHTML = '';
+    var g = LT.h('div', { class: 'grid2' });
+    var colA = LT.h('div');
+    colA.appendChild(LT.h('div', { class: 'small', style: { marginBottom: '6px' } }, i === 0 ? 'PPO：4 个模型 + 在线采样' : 'DPO：2 个模型 + 一次监督训练'));
+    var flow = LT.h('div', { class: 'flexrow', style: { flexWrap: 'wrap', gap: '0' } });
+    (i === 0 ? ppo : dpo).forEach(function (x, k) {
+      if (k) flow.appendChild(LT.h('span', { class: 'muted' }, ' → '));
+      flow.appendChild(LT.h('span', { class: 'pill' }, x));
+    });
+    colA.appendChild(flow);
+    g.appendChild(colA);
+    var colB = LT.h('div');
+    if (i === 1) {
+      colB.appendChild(LT.h('div', { class: 'small', style: { marginBottom: '6px' } }, '被省掉的组件：'));
+      var dr = LT.h('div', { class: 'flexrow', style: { flexWrap: 'wrap' } });
+      pillRow(dropped, true).forEach(function (p) { dr.appendChild(p); });
+      colB.appendChild(dr);
+      colB.appendChild(LT.h('p', { class: 'small', style: { marginTop: '8px' } }, '省下两个大模型的显存 + 一次在线采样；换来的是"不探索、只能学数据里有的偏好"。'));
+    } else {
+      colB.appendChild(LT.h('div', { class: 'small', style: { marginBottom: '6px' } }, '成本来源：'));
+      colB.appendChild(LT.h('p', { class: 'small' }, '四模型同驻显存、在线生成慢、RL 超参多且易崩——这正是 DPO 想化简掉的部分。'));
+    }
+    g.appendChild(colB);
+    host.appendChild(g);
+  }
+  show(0);
+});
+
+/* ============ w3 DPO 变体族 ============ */
+LT.flip('w3', [
+  { f: 'DPO（原型）', b: '逻辑损失 + β 缩放 log 概率比；成对数据；需一个参考模型。稳定、简单，但偏好强度不可控、对长度敏感。' },
+  { f: 'IPO identity-preference', b: '把"偏好概率饱和"的问题修掉：用恒等映射替代 sigmoid，避免分数差被无限拉大导致过拟合。' },
+  { f: 'KTO Kahneman-Tversky', b: '不需要成对数据！只需给每条回答标"好/坏"，用前景理论的不对称损失来训——数据更容易收集。' },
+  { f: 'SimPO simple preference', b: '去掉参考模型，改用"平均对数似然 + 目标间隔 γ"的长度归一化奖励——省一个模型，缓解长度偏置。' },
+  { f: 'ORPO odds-ratio', b: '把 SFT 和偏好对齐合并成一步：在监督损失上加一项比值惩罚，不再需要单独 SFT 阶段和参考模型。' }
+]);
+
+/* ============ 自测 ============ */
+LT.quiz('q1', { questions: [
+  { q: 'DPO 为什么不需要显式的奖励模型？', opts: ['因为奖励模型没用', '因为 KL 约束最优策略有闭式解，反解后奖励可由"策略/参考的概率比"表示', '因为它用了更大的模型'], a: 1,
+    why: '闭式解 π*∝π_ref·e^{r/β} 反解出 r=β log(π*/π_ref)+const。把奖励换成"策略与参考的概率比"后，偏好损失就只含策略与参考——奖励模型的信息本就被策略载体携带，无须再单独学一个。' },
+  { q: '推导里那个归一化常数 Z(x) 为什么会消失？', opts: ['它等于 0', '它只依赖 prompt x，两段回答共享同一个 Z(x)，相减时抵消', '被 β 消掉了'], a: 1,
+    why: 'r=β log(π/π_ref)+β log Z(x) 中的 Z(x) 只与 prompt 有关。BT 里算的是 r(y_w)−r(y_l)，同一个 x 下 Z(x) 相减为零，于是偏好概率只依赖两个 log 概率比。' },
+  { q: 'DPO 损失梯度前的权重 σ(r̂_l−r̂_w) 起什么作用？', opts: ['没有作用，纯装饰', '它让"已经把界限拉开的样本"权重趋 0，自动聚焦难样本', '它保证损失非负'], a: 1,
+    why: '当 chosen 的概率比已明显高于 rejected（r̂_w≫r̂_l）时，σ(r̂_l−r̂_w)→0，该样本几乎不再贡献梯度；反之站错边的样本权重最大。这与逻辑回归的自适应形状一致。' },
+  { q: '相对 PPO 式 RLHF，DPO 最主要的代价是？', opts: ['更贵更不稳', 'off-policy：不采样、不查询奖励，只能学固定数据里的偏好，上限受限', '需要更多模型'], a: 1,
+    why: 'DPO 完全在固定偏好数据集上做监督学习，从不主动探索、也不显式查询奖励，因此学不到数据之外的东西。用当前策略重采样刷新数据的"在线 DPO"就是为缓解这一点。' }
+]});
+</script>
+</body>
+</html>

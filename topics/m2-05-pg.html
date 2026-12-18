@@ -1,0 +1,395 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>策略梯度 · LLM 全景互动课程</title>
+<script>try{if(localStorage.getItem('lt.theme')==='light')document.documentElement.dataset.theme='light'}catch(e){}</script>
+<link rel="stylesheet" href="../assets/katex/katex.min.css">
+<link rel="stylesheet" href="../assets/course.css">
+</head>
+<body data-topic="m2-05" data-module="2">
+<div class="lt-shell">
+  <aside class="lt-sidebar" id="lt-sidebar"></aside>
+  <div class="lt-sidebar-scrim" id="lt-scrim"></div>
+  <main class="lt-main">
+    <header class="lt-topbar" id="lt-topbar"></header>
+    <div class="lt-body">
+      <article class="lt-article" id="lt-article">
+
+        <div class="hero">
+          <div class="hero-band">
+            <div class="hero-kicker">模块 2 · 强化学习基础 · 第 17 课</div>
+            <h1>策略梯度</h1>
+            <div class="hero-sub">不学价值，直接拧动策略的旋钮：让高回报的动作，下一次更容易发生。</div>
+            <div class="hero-en">Policy Gradient · log 技巧、REINFORCE、基线与熵正则</div>
+          </div>
+          <div class="hero-body">
+            <div class="co co-intuition"><span class="co-tag">一句话直觉</span><p>价值方法先算「每个动作值多少」，再按价值选；策略梯度跳过估值，<strong>直接调策略参数：哪条轨迹得分高，就把那条轨迹上每个动作的概率往上推一点</strong>。</p></div>
+            <div class="co co-note"><span class="co-tag">前置知识</span><p><a href="m2-01-rl.html">《强化学习总览》</a>的轨迹与回报、<a href="m2-04-qlearn.html">《Q-learning》</a>的 TD 误差。本课是 RLHF 里 PPO/GRPO 的直接前身。</p></div>
+            <div class="co co-analogy"><span class="co-tag">打个比方</span><p>调收音机：你不知道内部电路（环境模型），只能拧旋钮（策略参数），听声音清不清楚（回报）。<strong>策略梯度就是「哪个方向拧了声音变大，就继续往那个方向拧一点」</strong>——只不过「声音」是带噪声的平均分。</p></div>
+          </div>
+        </div>
+
+        <h2>一、不能对奖励求导，怎么办</h2>
+        <p>监督学习的梯度来自损失函数：预测和标签的差可以直接对参数求导。强化学习没有这个链条——奖励是环境在采样之后给的，中间隔着「从概率分布里抽一个离散动作」这一步。抽签不可导，梯度传不回去。</p>
+        <p>策略梯度的解法不是「让采样可导」，而是<strong>换一个可求导的量</strong>：不去求「奖励对参数」的导数，而求「<strong>轨迹出现的概率</strong>对参数」的导数，再用回报给这个概率加权。</p>
+        <p>目标是期望回报：</p>
+        \[ J(\theta)=\mathbb{E}_{\tau\sim\pi_\theta}\!\left[R(\tau)\right]=\sum_{\tau}P_\theta(\tau)R(\tau) \]
+        <p>一条轨迹的概率是「每一步动作概率」的连乘：\( P_\theta(\tau)=\prod_t\pi_\theta(a_t\mid s_t) \)。环境转移概率 \( P(s_{t+1}\mid s_t,a_t) \) 也在里面，但它与 \( \theta \) 无关，求导时会消失——这正是「无模型」的来源：<strong>你不需要知道环境，只需要知道自己做过什么选择</strong>。</p>
+
+        <h2>二、log 技巧与策略梯度定理</h2>
+        <p>对 \( P_\theta(\tau) \) 求导，会得到 \( \nabla P=P\nabla\log P \)。这个恒等式叫<strong>对数导数技巧（log-derivative trick）</strong>，它把「概率的导数」变成「概率 × 对数的导数」，于是期望可以写成采样平均：</p>
+        \[ \nabla_\theta J(\theta)=\mathbb{E}_{\tau\sim\pi_\theta}\!\left[R(\tau)\,\nabla_\theta\log P_\theta(\tau)\right] \]
+        <p>而 \( \log P_\theta(\tau)=\sum_t\log\pi_\theta(a_t\mid s_t)+\text{常数} \)，所以：</p>
+        \[ \nabla_\theta J(\theta)=\mathbb{E}\!\left[\sum_t \nabla_\theta\log\pi_\theta(a_t\mid s_t)\;R(\tau)\right] \]
+        <p>这就是<strong>策略梯度定理（policy gradient theorem）</strong>的最简形式。读法只有一句：<strong>这条轨迹的回报越高，就把这条轨迹上每个动作的 log 概率往上推得越狠</strong>；回报低，就反过来压。</p>
+        <p>再进一步，用「从第 t 步开始的回报 \( G_t \)」替代整条轨迹的 \( R(\tau) \) 是合法的——因为 t 之前的奖励与 t 之后的动作无关。这就得到<strong>因果（causality）版本</strong>：一个动作只为它之后发生的事负责。它不改变期望，但能显著降低方差。</p>
+        <div class="co co-math"><span class="co-tag">为什么它能工作</span><p>\( \nabla\log\pi_\theta(a\mid s) \) 指向「让这个动作更可能」的参数方向。乘上正的优势，参数就往那个方向走；乘上负的，就往反方向走。回报本身充当了「这个方向对不对」的权重。整个方法不需要对奖励求导，只需要能算出「选中动作的 log 概率」。</p></div>
+
+        <h2>三、REINFORCE 与基线：把方差压下来</h2>
+        <p>最朴素的实现叫 REINFORCE：采样一整条轨迹，用它的回报 \( G_t \) 作为权重，更新参数：</p>
+        \[ \theta\leftarrow\theta+\alpha\sum_t G_t\,\nabla_\theta\log\pi_\theta(a_t\mid s_t) \]
+        <p>它无偏，但方差大得惊人。原因很直观：同一状态下做同一个动作，这次回报 10、下次 2，权重差五倍；一个幸运的采样会把概率推过头，一个倒霉的采样又会把它拉回来。梯度估计像在暴风雨里听方向。</p>
+        <p>解决办法是<strong>基线（baseline）</strong>：从回报里减去一个只依赖状态、不依赖动作的量 \( b(s) \)：</p>
+        \[ \nabla J=\mathbb{E}\!\left[\nabla\log\pi_\theta(a\mid s)\,\bigl(G_t-b(s)\bigr)\right] \]
+        <p>减去基线<strong>不引入偏差</strong>，因为 \( \mathbb{E}_{a\sim\pi}[\nabla\log\pi(a\mid s)]=\nabla\sum_a\pi(a\mid s)=0 \)。但它能把「这个动作的绝对好坏」变成「这个动作比平均好多少」——后者才是真正该被奖励的信号。最常用的基线是状态价值 \( V(s) \)，减去后得到<strong>优势（advantage）</strong> \( A=G-V \)。</p>
+        <p>下面的实验把同一个策略的 200 次梯度估计画出来。切换「有无基线」，看点云从一片散开变成一条细线：</p>
+
+        <div class="widget" id="w1">
+          <div class="w-head"><span class="w-label">交互 · 基线与梯度方差</span><span class="w-note">拖 p · 切换基线 · 固定种子重采样</span></div>
+          <div class="w-body"></div>
+          <div class="w-foot">怎么读：<b>两行的均值都对准真实梯度（无偏），但有基线那行明显更窄</b>。基线不改方向，只改「抖动有多大」——方差越小，同样的学习率就能走得更稳。</div>
+        </div>
+
+        <h2>四、在山坡上爬：策略梯度真的能爬吗</h2>
+        <p>把策略想成「在动作空间上的一团概率」。策略梯度的每一步，都是根据当前采样估计出的局部坡度，把概率质量往回报高的方向挪一点。它保证的是<strong>局部上升</strong>，不保证到达全局最高点。</p>
+        <p>下面的地形有两个峰：右边是主峰（更高），左边是次优峰。策略是 9 个离散动作上的 softmax；每轮按策略采样，用采样回报估计梯度并更新 logits。不同初始偏好、不同学习率，会让它走向不同的结局：</p>
+
+        <div class="widget" id="w2">
+          <div class="w-head"><span class="w-label">交互 · 策略梯度山坡实验</span><span class="w-note">换种子 / 学习率 / 熵系数，跑 80 步</span></div>
+          <div class="w-body"></div>
+          <div class="w-foot">怎么读：<b>青色竖条是当前策略在各动作上的概率</b>。学习率太小爬得慢，太大会震荡；有些种子会卡在左边的次优峰——这不是 bug，是局部方法的固有命运。</div>
+        </div>
+        <p>亲手跑几次，注意三件事：</p>
+        <ul>
+          <li><strong>种子会决定结局</strong>：初始偏好落在左峰附近时，局部梯度会把策略推向左边，然后停住。</li>
+          <li><strong>学习率有甜区</strong>：太小，80 步还没爬到；太大，概率在峰之间来回跳，期望回报剧烈震荡。</li>
+          <li><strong>成功率不是一个数，而是一个分布</strong>：同一组超参数下，20 个种子里有多少个落到主峰，才是「这个方法稳不稳」的度量。</li>
+        </ul>
+        <details class="reveal">
+          <summary>先猜一猜：把学习率从 0.3 调到 1.0，成功率会更高还是更低？</summary>
+          <p>在离散 softmax 的这个玩具地形上，较大的学习率有时反而更容易跳出次优峰：它让策略在早期保持更大的概率质量在多个动作上，梯度估计的「视野」更宽。但再大就会震荡甚至发散。真实问题里没有统一答案——这正是策略梯度需要调参、需要 trust region 的原因。<strong>「更大步」既可能帮你逃出局部坑，也可能让你直接跨过最优解。</strong></p>
+        </details>
+
+        <h2>五、熵正则：别太早把概率全押一个动作</h2>
+        <p>策略梯度的自然倾向是「赢家通吃」：一旦某个动作的回报略高，它的概率就会被反复推高，其他动作逐渐归零。早期的一次幸运采样，可能让策略永远锁死在一个并不最好的动作上。</p>
+        <p><strong>熵正则（entropy regularization）</strong>在目标里加一项策略的熵：</p>
+        \[ J_{\text{ent}}(\theta)=\mathbb{E}[R]+\beta\,\mathcal{H}\bigl(\pi_\theta(\cdot\mid s)\bigr),\qquad \mathcal{H}=-\sum_a\pi(a)\log\pi(a) \]
+        <p>熵衡量分布的分散程度：所有动作等概率时最大，全押一个动作时为 0。加这项等于告诉优化器「在拿高分的同时，别把选择收得太死」。它有三个实际好处：</p>
+        <ul>
+          <li><strong>防过早收敛</strong>：早期保留探索，避免被一次幸运样本带偏；</li>
+          <li><strong>保持多样性</strong>：同一问题能给出不同解法，而不是永远复读；</li>
+          <li><strong>让梯度更稳</strong>：概率不接近 0/1，log 概率不会爆炸。</li>
+        </ul>
+        <p>代价是「不够果断」：\( \beta \) 太大，策略会一直保持接近均匀，期望回报上不去；\( \beta \) 太小，又起不到防塌缩的作用。在上面那个实验里把 β 从 0 拉到 0.3，看青色的概率条怎样从「一根尖刺」变成「一片小山丘」——回报会降，但熵会升。</p>
+        <div class="co co-pitfall"><span class="co-tag">常见坑</span><p>把「熵高」当成「探索好」是错的。熵只衡量动作分布的分散程度，不衡量探索是否<strong>有方向</strong>。一个在所有坏动作上均匀分配概率的策略，熵很高，回报却很差。熵正则的作用是「防止过早锁死」，不是「替代奖励信号」。</p></div>
+
+        <h2>六、从 REINFORCE 到 Actor-Critic 与 PPO</h2>
+        <p>REINFORCE 的三个痛点，对应三代改进：</p>
+        <table class="tbl">
+          <tr><th>问题</th><th>改进</th><th>关键想法</th></tr>
+          <tr><td>用整段回报当权重，方差大</td><td><strong>基线 / 优势</strong></td><td>减去 \( V(s) \)，只奖励「比预期好」的动作</td></tr>
+          <tr><td>基线靠蒙特卡洛估计，慢</td><td><strong>Actor-Critic</strong></td><td>单独学一个 critic 估 \( V(s) \)，用 TD 误差构造优势；bias 换 variance</td></tr>
+          <tr><td>一批数据只能用一次，样本贵</td><td><strong>重要性采样 + 信任域</strong></td><td>用旧策略数据估新策略的梯度，但把概率比限制在小范围内（PPO 的 clip）</td></tr>
+        </table>
+        <p><strong>重要性采样（importance sampling）</strong>是复用数据的关键恒等式：</p>
+        \[ \mathbb{E}_{a\sim\pi_\theta}[f(a)]=\mathbb{E}_{a\sim\mu}\!\left[\frac{\pi_\theta(a)}{\mu(a)}f(a)\right] \]
+        <p>它允许你用行为策略 \( \mu \) 采的数据，估计目标策略 \( \pi_\theta \) 的期望。但比值 \( \pi/\mu \) 的方差会随两个策略的偏离迅速爆炸：一旦某些动作在 \( \mu \) 下几乎不可能、在 \( \pi \) 下概率不小，比值就会非常大，一个样本就能主导整个估计。这就是 PPO 要「小步、多次、裁剪比值」的原因（详见 <a href="m3-03-ppo.html">《PPO》</a>）。</p>
+        <p><strong>Actor-Critic</strong> 则把基线换成一个学出来的 critic：actor 负责选动作，critic 负责估「这个状态平均能拿多少」。优势用 TD 误差 \( \delta=r+\gamma V(s')-V(s) \) 或 GAE 来算。critic 有偏差，但方差远小于蒙特卡洛回报；这是现代 RL 的主流折中。</p>
+
+        <div class="widget" id="w3">
+          <div class="w-head"><span class="w-label">交互 · 策略梯度家族翻卡</span><span class="w-note">点击翻面</span></div>
+          <div class="w-body"></div>
+          <div class="w-foot">怎么读：<b>REINFORCE → Actor-Critic → PPO/GRPO 是一条连续的改进链</b>，每一步都在修前一步的方差、样本效率或稳定性问题。</div>
+        </div>
+
+        <h2>七、语言模型里的策略梯度：为什么 RLHF 必须用它</h2>
+        <p>语言模型生成回答的过程，是一连串「从词表分布里采样 token」。采样是离散的，奖励模型只在最后给一个分数。你无法把这个分数对 token 的采样操作求导——梯度在这里断了。策略梯度不需要这条链：它只要能算出「选中 token 的 log 概率」，就能用回报加权，把概率往上或往下推。</p>
+        <p>把每一段回答看成一条轨迹，REINFORCE 式的更新就是：</p>
+        \[ \nabla J(\theta)=\mathbb{E}\left[\sum_{t}\nabla_\theta\log\pi_\theta(y_t\mid x,y_{&lt;t})\;A_t\right] \]
+        <p>其中 \( A_t \) 是这个 token 的优势（通常来自 critic + GAE，或 GRPO 的组内相对分数）。整段回答得分高，所有 token 的 log 概率一起被推高；得分低，一起被压低。更精细的做法是用 token 级优势，让「关键推理步」比「套话」得到更大的权重。</p>
+        <table class="tbl">
+          <tr><th>RL 概念</th><th>LLM 里的实现</th><th>工程要点</th></tr>
+          <tr><td>策略 \( \pi_\theta \)</td><td>语言模型 + 温度采样</td><td>采样温度决定探索强度</td></tr>
+          <tr><td>轨迹</td><td>一条完整回答</td><td>长度可变，需处理 EOS 与截断</td></tr>
+          <tr><td>回报 / 优势</td><td>奖励模型分 − KL 罚；GAE 或组内标准化</td><td>优势尺度要归一化，否则步长漂移</td></tr>
+          <tr><td>基线</td><td>critic 价值头 / GRPO 的组均值</td><td>不学 critic 时，用同 prompt 的多条 rollout 互为基线</td></tr>
+          <tr><td>信任域</td><td>PPO clip / KL 系数</td><td>限制单次更新的策略偏移</td></tr>
+        </table>
+        <p><strong>GRPO</strong> 是这条线上去掉 critic 的代表：对同一个 prompt 采一组回答，用组内平均分当基线，每个回答的优势 = 自己的分 − 组均值。这样不需要价值网络，省一份显存，也避免了 critic 估不准带来的偏差。它的代价是：组内样本必须足够多样，否则基线本身噪声很大。</p>
+        <div class="co co-note"><span class="co-tag">一个常见误解</span><p>「REINFORCE 太老，RLHF 用的是 PPO，所以不用学 REINFORCE」——PPO 的策略项就是策略梯度，clip 只是给比值加了护栏；GRPO 的策略项更是直接的 REINFORCE 加组基线。不懂 REINFORCE 的方差从哪来，就调不动 PPO 的优势归一化和 KL 系数。</p></div>
+
+        <h2>八、生产实践：大规模策略梯度的工程细节</h2>
+        <p>在几十亿参数的模型上跑策略梯度，算法公式只占几行，剩下的都是数值与系统问题：</p>
+        <ul>
+          <li><strong>log 概率要重算，不能只存分数</strong>：采样时记录每个 token 的 logprob，更新时用当前参数再算一遍，两者相减得到重要性比值。重算时的数值精度、mask 对齐、padding 处理，都会直接影响梯度。</li>
+          <li><strong>优势要标准化</strong>：一个 batch 内做均值/方差归一化，防止奖励尺度变化导致有效学习率忽大忽小。</li>
+          <li><strong>奖励尺度要统一</strong>：奖励模型、规则校验器、长度惩罚的分数必须在同一量级，否则某一项会主导梯度。</li>
+          <li><strong>监控熵与 KL</strong>：熵骤降通常意味着策略塌缩；KL 骤升意味着跑离参考模型。两者都是「该踩刹车」的信号。</li>
+          <li><strong>长尾样本要处理</strong>：超长回答、异常高奖励、重复 token，都会让单个样本的梯度压倒整个 batch。常用截断、裁剪、按长度归一化。</li>
+        </ul>
+        <div class="co co-prod"><span class="co-tag">生产实践</span><p>策略梯度的调试顺序：先确认<b>奖励信号本身有区分度</b>（同一 prompt 的多个回答分数不能全一样），再确认<b>优势没有全为正/全为负</b>（否则等于给所有动作一起加码），最后才调学习率和 clip。顺序反了，会在错误的层面上反复试错。</p></div>
+
+        <div class="recap">
+          <h3>要点回顾</h3>
+          <ul>
+            <li>离散采样不可导，策略梯度改为对「轨迹概率」求导，用回报给 log 概率加权。</li>
+            <li>策略梯度定理：\( \nabla J=\mathbb{E}[\sum_t\nabla\log\pi(a_t\mid s_t)A_t] \)；回报越高，动作概率越往上推。</li>
+            <li>REINFORCE 无偏但方差大；减去只依赖状态的基线不引入偏差，能把估计压稳，减去后得到优势 \( A=G-V \)。</li>
+            <li>策略梯度是局部方法：种子、学习率、地形共同决定它落到主峰还是次优峰。</li>
+            <li>熵正则防止策略过早锁死，但熵高不等于探索有方向；β 要在「果断」与「多样」之间调。</li>
+            <li>重要性采样让旧数据可复用，但比值方差会爆炸；PPO 的 clip 就是给这一步加护栏。</li>
+            <li>LLM 的 RLHF 只能走策略梯度：token 采样断梯度，奖励只在末尾；GRPO 用组内基线去掉 critic。</li>
+          </ul>
+        </div>
+
+        <div class="quiz" id="q1">
+          <div class="w-head"><span class="w-label">自测 · 3 题</span></div>
+          <div class="w-body"></div>
+        </div>
+
+      </article>
+      <aside class="lt-toc" id="lt-toc"></aside>
+    </div>
+    <nav class="lt-pager" id="lt-pager"></nav>
+  </main>
+</div>
+<script src="../assets/katex/katex.min.js"></script>
+<script src="../assets/katex/auto-render.min.js"></script>
+<script src="../assets/course.js"></script>
+<script>
+/* ============ w1 基线与梯度方差 ============ */
+LT.widget('w1', function (root) {
+  var body = root.querySelector('.w-body');
+  var p = 0.5, useBase = true, runId = 0;
+  var sP = LT.range({
+    label: '动作 1 的概率 p', min: 0.1, max: 0.9, step: 0.05, value: p,
+    fmt: function (v) { return v.toFixed(2); },
+    oninput: function (v) { p = v; sample(); }
+  });
+  body.appendChild(sP.el);
+  var seg = LT.seg(['无基线 b=0', '基线 b=E[R]'], { value: 1, onchange: function (v, i) { useBase = i === 1; draw(); } });
+  var btn = LT.btn('↻ 重新采样', function () { runId++; sample(); });
+  var row = LT.h('div', { class: 'flexrow', style: { marginBottom: '4px' } }, seg.el, btn);
+  body.appendChild(row);
+  var host = LT.h('div'); body.appendChild(host);
+  var readout = LT.h('div', { class: 'small muted', style: { marginTop: '8px', lineHeight: '1.75' } });
+  body.appendChild(readout);
+  LT.legend(body, [{ color: LT.C.blue, label: '无基线估计' }, { color: LT.C.green, label: '有基线估计' }, { color: LT.C.amber, label: '真实梯度' }]);
+  var ch = LT.chart(host, { h: 240, xr: [-0.15, 0.7], yr: [0, 2], xlabel: '单次采样的梯度估计（对 logit θ）', ylabel: '估计分布（抖动）' });
+  var R0 = 0, R1 = 1;
+  function trueGrad() { return p * (1 - p) * (R1 - R0); }
+  function sample() {
+    var noB = [], yesB = [];
+    var rnd = LT.rng(7000 + runId * 31 + Math.round(p * 100));
+    for (var j = 0; j < 200; j++) {
+      var aj = rnd() < p ? 1 : 0;
+      var adv0 = aj ? R1 : R0;
+      noB.push(aj ? (1 - p) * adv0 : -p * adv0);
+      var advb = (aj ? R1 : R0) - (p * R1 + (1 - p) * R0);
+      yesB.push(aj ? (1 - p) * advb : -p * advb);
+    }
+    window.__pgNoB = noB; window.__pgYesB = yesB;
+    draw();
+  }
+  function stats(arr) {
+    var m = 0, v = 0;
+    for (var i = 0; i < arr.length; i++) m += arr[i];
+    m /= arr.length;
+    for (var j = 0; j < arr.length; j++) v += (arr[j] - m) * (arr[j] - m);
+    return { mean: m, std: Math.sqrt(v / arr.length) };
+  }
+  function draw() {
+    var noB = window.__pgNoB || [], yesB = window.__pgYesB || [];
+    var tg = trueGrad();
+    ch.clear(); ch.axes({ xticks: 5, yticks: 2, yfmt: function () { return ''; } });
+    ch.hline(tg, { color: LT.C.amber, dash: [5, 4], label: '真实梯度 ' + tg.toFixed(3) });
+    var rnd = LT.rng(99);
+    for (var i = 0; i < noB.length; i++) ch.dot(noB[i], 1.45 + (rnd() - 0.5) * 0.55, { color: LT.C.blue, r: useBase ? 1.5 : 3.0 });
+    var rnd2 = LT.rng(199);
+    for (var j = 0; j < yesB.length; j++) ch.dot(yesB[j], 0.55 + (rnd2() - 0.5) * 0.55, { color: LT.C.green, r: useBase ? 3.0 : 1.5 });
+    ch.text(-0.12, 1.9, '无基线', { color: LT.C.blue, size: 11 });
+    ch.text(-0.12, 1.0, '有基线', { color: LT.C.green, size: 11 });
+    var s1 = stats(noB), s2 = stats(yesB);
+    readout.innerHTML = '真实梯度 \\( p(1-p)(R_1-R_0) \\) = <b>' + tg.toFixed(3) + '</b>。200 次采样：无基线均值 <b>' + s1.mean.toFixed(3) + '</b>、标准差 <b style="color:var(--bad)">' + s1.std.toFixed(3) + '</b>；' +
+      '有基线均值 <b>' + s2.mean.toFixed(3) + '</b>、标准差 <b style="color:var(--ok)">' + s2.std.toFixed(3) + '</b>。' +
+      '<br>两者均值都对准真实梯度（无偏），但有基线的散布小得多。当 p=0.5、基线正好等于平均回报时，优势只剩 ±0.5，梯度估计几乎是常数。';
+    if (LT.renderMath) LT.renderMath(readout);
+  }
+  ch.setRedraw(function () { sample(); });
+});
+
+/* ============ w2 策略梯度山坡实验 ============ */
+LT.widget('w2', function (root) {
+  var body = root.querySelector('.w-body');
+  var X = [], F = [], NA = 9;
+  for (var i = 0; i < NA; i++) {
+    var x = -3 + 6 * i / (NA - 1);
+    X.push(x);
+    F.push(0.12 + 1.45 * Math.exp(-Math.pow(x - 1.5, 2) / (2 * 0.55 * 0.55)) + 0.95 * Math.exp(-Math.pow(x + 1.2, 2) / (2 * 0.45 * 0.45)));
+  }
+  var SEEDS = [110, 304, 498, 692, 789, 983], SNAME = ['A', 'B', 'C', 'D', 'E', 'F'];
+  var lr = 0.3, beta = 0, seedIdx = 0, iter = 0, z = [], hist = [], x0 = 0, timer = null;
+  var cacheKey = '', cacheRate = -1;
+
+  function softmax(a) {
+    var m = Math.max.apply(null, a), e = a.map(function (v) { return Math.exp(v - m); });
+    var s = e.reduce(function (u, v) { return u + v; }, 0);
+    return e.map(function (v) { return v / s; });
+  }
+  function initZ(seed) {
+    var rnd = LT.rng(seed);
+    var c = -2.8 + 5.6 * rnd();
+    var out = X.map(function (xx) {
+      return 2.2 * Math.exp(-Math.pow(xx - c, 2) / (2 * 0.7 * 0.7)) + 0.25 * LT.gauss(rnd);
+    });
+    return { z: out, c: c };
+  }
+  function entropy(p) {
+    var h = 0;
+    for (var i = 0; i < p.length; i++) if (p[i] > 1e-12) h -= p[i] * Math.log(p[i]);
+    return h;
+  }
+  function policyStats(zz) {
+    var p = softmax(zz), J = 0, mass = 0, am = 0;
+    for (var i = 0; i < NA; i++) { J += p[i] * F[i]; if (X[i] > 0) mass += p[i]; if (p[i] > p[am]) am = i; }
+    return { p: p, J: J, mass: mass, am: am, H: entropy(p) };
+  }
+  function simulate(seed, lr2, beta2, steps) {
+    var init = initZ(seed), zz = init.z.slice();
+    for (var t = 0; t < steps; t++) {
+      var st = policyStats(zz), g = [];
+      for (var i = 0; i < NA; i++) {
+        var pi = st.p[i];
+        g.push(pi * (F[i] - st.J) - beta2 * pi * (Math.log(pi + 1e-12) + st.H));
+      }
+      for (var j = 0; j < NA; j++) zz[j] += lr2 * g[j];
+    }
+    var fin = policyStats(zz);
+    return { J: fin.J, mass: fin.mass, am: fin.am };
+  }
+  function successRate() {
+    var key = lr.toFixed(2) + '|' + beta.toFixed(2);
+    if (key === cacheKey) return cacheRate;
+    var ok = 0;
+    for (var k = 0; k < 20; k++) if (simulate(5000 + k * 131, lr, beta, 80).mass > 0.5) ok++;
+    cacheKey = key; cacheRate = ok;
+    return ok;
+  }
+  function reset() {
+    var init = initZ(SEEDS[seedIdx]);
+    z = init.z.slice(); x0 = init.c; iter = 0; hist = [];
+    if (timer) { clearInterval(timer); timer = null; btnAuto.textContent = '▶ 自动跑'; }
+    draw();
+  }
+  function stepOnce() {
+    var st = policyStats(z);
+    hist.push(st.J);
+    var g = [];
+    for (var i = 0; i < NA; i++) {
+      var pi = st.p[i];
+      g.push(pi * (F[i] - st.J) - beta * pi * (Math.log(pi + 1e-12) + st.H));
+    }
+    for (var j = 0; j < NA; j++) z[j] += lr * g[j];
+    iter++;
+  }
+  function runN(n) {
+    for (var k = 0; k < n; k++) stepOnce();
+    draw();
+  }
+
+  var seg = LT.seg(SNAME.map(function (s) { return '种子 ' + s; }), {
+    onchange: function (v, i) { seedIdx = i; reset(); }
+  });
+  body.appendChild(seg.el);
+  var sL = LT.range({
+    label: '学习率', min: 0.05, max: 1, step: 0.05, value: lr,
+    fmt: function (v) { return v.toFixed(2); },
+    oninput: function (v) { lr = v; cacheKey = ''; draw(); }
+  });
+  var sB = LT.range({
+    label: '熵系数 β', min: 0, max: 0.3, step: 0.01, value: beta,
+    fmt: function (v) { return v.toFixed(2); },
+    oninput: function (v) { beta = v; cacheKey = ''; draw(); }
+  });
+  body.appendChild(sL.el); body.appendChild(sB.el);
+  var ctl = LT.h('div', { class: 'flexrow' });
+  var btn20 = LT.btn('跑 20 步', function () { runN(20); });
+  var btn80 = LT.btn('跑 80 步', function () { runN(80); }, { kind: 'primary' });
+  var btnAuto = LT.btn('▶ 自动跑', function () {
+    if (timer) { clearInterval(timer); timer = null; btnAuto.textContent = '▶ 自动跑'; return; }
+    btnAuto.textContent = '⏸ 暂停';
+    timer = setInterval(function () { stepOnce(); draw(); }, 90);
+  });
+  var btnReset = LT.btn('↺ 重置', function () { reset(); }, { sm: true });
+  ctl.appendChild(btn20); ctl.appendChild(btn80); ctl.appendChild(btnAuto); ctl.appendChild(btnReset);
+  body.appendChild(ctl);
+
+  var host1 = LT.h('div'); body.appendChild(host1);
+  var host2 = LT.h('div', { style: { marginTop: '8px' } }); body.appendChild(host2);
+  var readout = LT.h('div', { class: 'small muted', style: { marginTop: '8px', lineHeight: '1.75' } });
+  body.appendChild(readout);
+
+  var ch1 = LT.chart(host1, { h: 230, xr: [-3, 3], yr: [0, 1.85], xlabel: '动作位置 x（9 个离散动作）', ylabel: '奖励地形 / 策略概率' });
+  var ch2 = LT.chart(host2, { h: 120, xr: [0, 80], yr: [0, 1.8], xlabel: '迭代步数', ylabel: '期望回报 J' });
+  function draw() {
+    var st = policyStats(z);
+    ch1.clear(); ch1.axes({ xticks: 6, yticks: 4, xfmt: function (v) { return String(Math.round(v)); } });
+    var terr = X.map(function (xx, i) { return [xx, F[i]]; });
+    ch1.area(terr, { color: LT.C.green, alpha: 0.10 });
+    ch1.line(terr, { color: LT.C.green, width: 2 });
+    for (var i = 0; i < NA; i++) {
+      ch1.line([[X[i], 0], [X[i], st.p[i] * 1.5]], { color: LT.C.cyan, width: 3, alpha: 0.75 });
+      ch1.dot(X[i], st.p[i] * 1.5, { color: LT.C.cyan, r: 3 });
+    }
+    ch1.dot(X[st.am], st.p[st.am] * 1.5, { color: LT.C.amber, r: 5, ring: LT.cssvar('--panel') });
+    ch1.text(-3.0, 1.72, '主峰', { color: LT.C.green, size: 11 });
+    ch1.text(-1.9, 1.12, '次优峰', { color: LT.C.slate, size: 11 });
+    ch2.clear(); ch2.axes({ xticks: 4, yticks: 2 });
+    ch2.hline(1.57, { color: LT.C.slate, dash: [4, 4] });
+    if (hist.length) ch2.line(hist.map(function (v, k) { return [k, v]; }), { color: LT.C.amber, width: 1.8 });
+    var rate = successRate();
+    readout.innerHTML = '种子 ' + SNAME[seedIdx] + '（初始偏好 x₀ = ' + x0.toFixed(2) + '）· 已迭代 <b>' + iter + '</b> 步 · J = <b>' + st.J.toFixed(3) + '</b> · 熵 H = <b>' + st.H.toFixed(3) + '</b> · 主峰概率质量 <b>' + st.mass.toFixed(2) + '</b>' +
+      '<br>当前策略最偏好的动作在 x = <b>' + X[st.am].toFixed(1) + '</b>（' + (X[st.am] > 0 ? '主峰侧' : '次优峰侧') + '）。当前超参数下，20 个种子里 <b style="color:var(--hue)">' + rate + '/20</b> 最终落到主峰。' +
+      (st.mass < 0.5 && iter >= 20 ? '<br><span style="color:var(--bad)">这个种子卡在次优峰：左侧局部梯度已经接近 0，继续跑也很难自己跳出去。换种子或调大学习率试试。</span>' : '');
+  }
+  ch1.setRedraw(draw);
+  ch2.setRedraw(function () { draw(); });
+  reset();
+});
+
+/* ============ w3 策略梯度家族翻卡 ============ */
+LT.flip('w3', [
+  { f: 'REINFORCE', b: '采样整条轨迹，用回报 G_t 乘 ∇logπ 更新。无偏、实现最简单，但方差大、样本效率低。' },
+  { f: '基线（baseline）', b: '从回报中减去只依赖状态的 b(s)，通常取 V(s)。不引入偏差，能显著降低方差；减去后得到优势 A=G−V。' },
+  { f: 'Actor-Critic', b: 'actor 出策略，critic 学 V(s) 当基线；优势用 TD 误差或 GAE。用一点偏差换大幅方差下降，是现代主流。' },
+  { f: '重要性采样', b: '用行为策略 μ 的数据估计目标策略 π 的期望，权重 π/μ。可复用旧数据，但比值方差随策略偏离爆炸。' },
+  { f: 'PPO', b: '策略梯度 + 概率比裁剪：允许一批数据多轮更新，但把每个动作的概率变化率限制在 ±ε，防止一步走崩。' },
+  { f: 'GRPO', b: '去掉 critic 的 PPO 变体：同一 prompt 采一组回答，用组内平均分当基线，优势 = 自己的分 − 组均值。' }
+]);
+
+/* ============ 自测 ============ */
+LT.quiz('q1', {
+  questions: [
+    { q: '策略梯度里的 log 技巧，本质上在做什么？', opts: ['把奖励变成可导的', '把「轨迹概率的梯度」改写成「概率 × log 概率的梯度」，于是能用采样平均估计', '让学习率自动衰减'], a: 1,
+      why: '∇P = P∇logP 是恒等式。它把对概率的求导转成对 log 概率的求导，于是期望可以写成「采样到的轨迹 × ∇logπ」的平均。奖励仍然不可导，但不再需要对它求导。' },
+    { q: '减去一个只依赖状态的基线 b(s)，为什么不会让梯度估计产生偏差？', opts: ['因为 b(s) 很小', '因为 ∇logπ 在动作分布上的期望为 0，减去的项期望为零', '因为基线等于回报'], a: 1,
+      why: 'E_{a∼π}[∇logπ(a|s)] = ∇Σ_a π(a|s) = ∇1 = 0。所以减去 b(s)∇logπ 的期望是 0，均值不变，但每一项的抖动变小。基线只影响方差，不影响期望。' },
+    { q: '为什么 LLM 的 RLHF 不能直接「对奖励反向传播」，而要用策略梯度？', opts: ['因为奖励模型不可导', '因为 token 是从离散分布采样出来的，采样操作本身不可导，梯度在采样处断开', '因为语言模型参数太多'], a: 1,
+      why: '奖励模型通常可导，断点在「从 softmax 分布里抽一个离散 token」这个操作上：采样不可导，奖励对 token 的梯度传不回参数。策略梯度绕开这一步，只用「选中 token 的 log 概率」和回报/优势来构造梯度。' }
+  ]
+});
+</script>
+</body>
+</html>

@@ -1,0 +1,313 @@
+<!doctype html>
+<html lang="zh-CN" data-module="5">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>评测方法论 · LLM 全景互动课程</title>
+<script>try{if(localStorage.getItem('lt.theme')==='light')document.documentElement.dataset.theme='light'}catch(e){}</script>
+<link rel="stylesheet" href="../assets/katex/katex.min.css">
+<link rel="stylesheet" href="../assets/course.css">
+</head>
+<body data-topic="m5-01" data-module="5">
+<div class="lt-shell">
+  <aside class="lt-sidebar" id="lt-sidebar"></aside>
+  <div class="lt-sidebar-scrim" id="lt-scrim"></div>
+  <main class="lt-main">
+    <header class="lt-topbar" id="lt-topbar"></header>
+    <div class="lt-body">
+      <article class="lt-article" id="lt-article">
+
+        <div class="hero">
+          <div class="hero-band">
+            <div class="hero-kicker">模块 5 · 模型评测 · 第 32 课</div>
+            <h1>评测方法论</h1>
+            <div class="hero-sub">没有单一数字可信：把评测当成一场有裁判、有协议、有统计的比赛。</div>
+            <div class="hero-en">Evaluation Methodology · 为什么两个相差 1% 的分数可能说明不了任何事</div>
+          </div>
+          <div class="hero-body">
+            <div class="co co-intuition"><span class="co-tag">一句话直觉</span><p>评测不是「给模型打个分」，而是<strong>设计一个能说服怀疑者的实验</strong>：选对任务、写死协议、挡住污染、报出误差范围。</p></div>
+            <div class="co co-note"><span class="co-tag">前置知识</span><p>前面学过的损失、困惑度（第 1 课）和奖励模型（第 27 课）都是「打分装置」。本课不新增装置，而是给所有装置定一套共同的证据规则。</p></div>
+            <div class="co co-analogy"><span class="co-tag">打个比方</span><p>像给餐厅评星：卫生抽检（基准）、食客投票（Arena）、美食评论家（LLM 评委）、神秘顾客（人工盲评）。任何单项都能被刷，只有<strong>组合起来再附带误差范围</strong>，才敢说「这家真的更好」。</p></div>
+          </div>
+        </div>
+
+        <h2>为什么「考个试」这么难</h2>
+        <p>选择题好办，对答案就行。可我们要的是「回答有用、推理可靠、不乱编、少惹事」，这些都没有唯一答案：两个回答可以措辞完全不同却都优秀；一个回答也可以极其讨好评委，却把事实说错。更麻烦的是能力本来就是多维的——知识、推理、代码、指令遵循、长文理解、工具使用、安全边界。把多维能力压成一个数字，压法本身就是一种主观选择。</p>
+        <p>所以成熟的评测从不交出一个孤零零的分数，而是交出一份<strong>证据组合</strong>。常用信号有四类：</p>
+        <table class="tbl">
+          <tr><th>信号</th><th>成本与覆盖</th><th>主要偏差</th><th>什么时候用</th></tr>
+          <tr><td>自动基准（benchmark）</td><td>便宜、可复现、覆盖广</td><td>饱和、数据污染、模板/答案抽取敏感</td><td>看能力上限与版本粗筛</td></tr>
+          <tr><td>LLM 评委</td><td>便宜、可扩展到开放式任务</td><td>位置、长度、自我偏好、格式偏好</td><td>大量候选的排序与回归</td></tr>
+          <tr><td>人工盲评</td><td>贵、慢、标注者之间有分歧</td><td>样本小、量表漂移、疲劳</td><td>关键结论与评委校准</td></tr>
+          <tr><td>Arena 众包偏好</td><td>真实用户分布、成对比较</td><td>风格压过实质、投票者不专业</td><td>聊天体验的总体感知</td></tr>
+        </table>
+        <p>四类信号各有各的盲区。可信的做法是：至少两类交叉验证，说清每类测的是什么，最后附上不确定度。</p>
+        <div class="co co-pitfall"><span class="co-tag">常见坑</span><p>把不同论文表格里的数字直接排名。它们的 prompt 模板、少样本数、答案抽取规则、采样温度、测试集版本可能全不一样——那些数字根本不在同一把尺子上。</p></div>
+
+        <h2>基准测试：一个会过期的温度计</h2>
+        <p>几乎每个公开基准都有自己的生命周期：刚提出时很难，模型进步后分数挤到高位、区分度消失（<strong>饱和</strong>），接着测试题从网页、代码库、论坛流进训练语料（<strong>污染</strong>），最后被更难的版本取代。MMLU 后来出现更难的同族版本、数学基准从小学题走向竞赛题，都是这条曲线在起作用。看到某个榜上「接近满分」时，第一反应应该是「这个基准是不是到头了」，而不是「模型已经全能」。</p>
+        <p>测基座模型还有一条路径：直接用<strong>困惑度</strong>（模型对真实文本有多「惊讶」，下一课细讲）或给选项算对数似然。同一道题，用「给 A/B 选项算概率」和「让模型自由生成再抽答案」可能得到不同的分数；生成式还要规定温度、最大长度、停止条件和答案解析规则。少样本示例给几个、怎么排、要不要加思维链提示，都会改变结果。</p>
+        <details class="reveal">
+          <summary>先猜一猜：同一个模型、同一套题，只换 prompt 模板和答案抽取规则，分数会差多少？</summary>
+          <p>不是小数点后一位的差别，而是常常<strong>足以让排行榜上相邻几名互换</strong>。所以跨来源的分数只能当线索；要比较两个模型，必须用同一套协议重跑。协议不是形式主义，它和模型一样是评测结果的一部分。</p>
+        </details>
+        <div class="co co-note"><span class="co-tag">协议清单</span><p>一份可复现的评测至少要写清：测试集版本、prompt 原文、少样本示例、解码参数、答案抽取与评分脚本。缺任何一项，别人都没法判断差异来自模型还是来自流程。</p></div>
+
+        <h2>污染：模型可能「见过题」</h2>
+        <p>训练语料通常来自整个互联网，而测试集也来自互联网。原题、改写、答案解析、甚至别人讨论这道题的帖子，都可能被爬进训练集。后果不是「模型会背答案」这么简单：它只要见过题目的思路或答案模式，分数就会虚高，而虚高的那部分<strong>不代表泛化能力</strong>。</p>
+        <p>检测污染有几种手段：对训练语料做 n-gram 重叠过滤、用嵌入向量做近邻检索、按时间切分（只用训练截止之后发布的题）、保留从未公开的私有集，以及在训练语料里埋 canary 字符串看模型会不会复述。最实用的一招是<strong>改写鲁棒性</strong>：把同一道题同义改写或换掉数字，如果分数大幅下降，说明原始分数里有相当一部分来自「见过」。</p>
+        <p>下面这个演示把「污染」量化成一个简单模型：真实能力固定，训练集里混进一部分原题；再对比原题版、同义改写版和真正留出集上的分数。拖动滑块看虚高如何出现、又如何被改写测试抓出来：</p>
+
+        <div class="widget" id="w2">
+          <div class="w-head"><span class="w-label">交互 · 污染与改写检测</span><span class="w-note">拖动滑块 · 固定真实能力 60% 的示意模型</span></div>
+          <div class="w-body"></div>
+          <div class="w-foot">怎么读：<b>原始版与留出集的差距 = 污染造成的虚高</b>；改写后分数回落到留出集附近，说明掉分来自记忆而不是能力。</div>
+        </div>
+
+        <details class="reveal">
+          <summary>先猜一猜：如果训练集里只是出现了题目的「解题思路」而不是原题，n-gram 重叠过滤能抓住吗？</summary>
+          <p>抓不住。n-gram 检测只对近似逐字复制有效；模型从题解里学到方法后分数也会涨，但文本重叠可能很低。<strong>所以「过滤后没有重叠」不等于没有污染</strong>，还要靠时间切分、私有集和改写测试。</p>
+        </details>
+        <div class="co co-warn"><span class="co-tag">警惕</span><p>看到公开榜上的高分，先问三件事：训练数据截止到什么时候？测试集有没有被过滤？有没有在私有留出集上复现？三问答不上来，这个分数只能当宣传看。</p></div>
+
+        <h2>统计：1% 的差距算不算数</h2>
+        <p>测试集是从「所有可能的题」里抽出来的一小把样本，所以测得的正确率本身有抽样误差。若真实正确率是 \(p\)、题数是 \(n\)，观测值的标准误约为：</p>
+        \[ \mathrm{SE}(\hat p)=\sqrt{\frac{p(1-p)}{n}} \]
+        <p>在 \(p=70\%\) 附近，500 道题的标准误约 2 个百分点，95% 置信区间约 ±4 个百分点；3000 道题才缩到约 ±1.6 个百分点。比较两个模型时，差值的标准误更大（按独立比例算是两个方差之和开根号），而现实里两个模型往往在<strong>同一套题</strong>上作答——这时应该用配对检验（McNemar）：真正有信息的是「一个对一个错」的不一致题，两个都对的题并不帮助区分。</p>
+        \[ \mathrm{SE}(\hat p_B-\hat p_A)\approx\sqrt{\frac{p_A(1-p_A)}{n}+\frac{p_B(1-p_B)}{n}} \]
+        <p>还有一层：统计显著不等于值得上线。把 68% 提到 70% 需要上万道题才能看清（下面演示会算给你看），而产品真正关心的是「这 2 个百分点在真实流量上换来多少采纳、多少投诉」。评测报告要同时回答「有没有差」和「差得值不值」。</p>
+
+        <div class="widget" id="w1">
+          <div class="w-head"><span class="w-label">交互 · 置信区间与最小可分辨差异</span><span class="w-note">拖动题数 n 与观测差值 · 固定基准准确率 68%</span></div>
+          <div class="w-body"></div>
+          <div class="w-foot">怎么读：曲线是「观测差值的抽样分布」，红线部分落在 0 以下就说明<strong>这个差值还没跑赢噪声</strong>；n 越大曲线越窄，两模型越容易分出高下。</div>
+        </div>
+
+        <details class="reveal">
+          <summary>先猜一猜：把题数从 500 加到 5000，能分辨的最小差异缩小几倍？</summary>
+          <p>不是 10 倍，而是 \(\sqrt{10}\approx3.2\) 倍——标准误只按 \(1/\sqrt{n}\) 缩小。想让分辨率翻倍，题量要变成 4 倍。这就是为什么「再加一万道题」换来的置信度提升常常让人失望，也是为什么配对设计（同一套题、同一批 prompt）比单纯堆题量更划算。</p>
+        </details>
+        <div class="co co-math"><span class="co-tag">读法</span><p>看到「模型 A 比 B 高 1.2 分」时，先找两样东西：测试题数 \(n\) 和置信区间。如果区间跨过 0，这 1.2 分在统计上和 0 没有区别。若报告只给点估计不给区间，就自己用上面的公式粗估一下。</p></div>
+        <p>另外要防<strong>测试集过拟合</strong>：在同一个公开测试集上反复调 prompt、选 checkpoint、挑种子，等于把它变成了验证集。最终结论需要保留一个从未参与任何决策的私有集，或者至少定期更换测试题。</p>
+
+        <h2>评委与 Arena：把「更好」变成成对比较</h2>
+        <p>让人或模型直接打 1–10 分很不稳：量表会漂，宽严会变。更可靠的是<strong>成对比较</strong>：「这两个回答哪个更好？」Bradley–Terry 模型把这种偏好写成 \(P(A\succ B)=\sigma(r_A-r_B)\)，Arena 则用真实用户投票，再用 Elo 或同族评分把胜率换算成一个分数。听起来很自然，但投票者看的是<strong>呈现出来的回答</strong>，不只是能力。</p>
+        <p>LLM 评委的偏见已经被反复观察到：<strong>位置偏见</strong>（偏爱先出现或后出现的那一个，取决于 prompt）、<strong>长度偏见</strong>（更长常被当成更认真）、<strong>自我偏好</strong>（偏爱同家族模型的文风）、<strong>格式偏好</strong>（列表、加粗、分点看起来更权威）。缓解办法并不神秘：交换 A/B 顺序各评一次取平均、给明确的评分细则和参考答案、隐藏模型身份、用人工小样本校准评委，并允许「平局」。</p>
+        <p>下面的演示把 Arena 的困境做得极端一点：两个模型的<strong>真实能力完全相同</strong>，只是 A 的回答更长、更自信，投票者对这种风格有一个 logit 优势。看表观 Elo 如何被风格推高：</p>
+
+        <div class="widget" id="w3">
+          <div class="w-head"><span class="w-label">交互 · Arena 的风格溢价</span><span class="w-note">拖动风格优势 · 2000 票固定种子模拟</span></div>
+          <div class="w-body"></div>
+          <div class="w-foot">怎么读：<b>真实能力差恒为 0，表观 Elo 却随风格优势线性上升</b>。Arena 测的是「在这种投票规则下谁更讨喜」，不是纯净的能力刻度。</div>
+        </div>
+
+        <table class="tbl">
+          <tr><th>偏见</th><th>表现</th><th>对策</th></tr>
+          <tr><td>位置</td><td>同一对答案换顺序，胜负翻转</td><td>A/B 交换各评一次，取一致或平均</td></tr>
+          <tr><td>长度</td><td>更长、更分点的回答得分更高</td><td>控制长度；或对长度做回归校正</td></tr>
+          <tr><td>自我偏好</td><td>同家族模型互评分数偏高</td><td>跨家族评委；用人工标签校准</td></tr>
+          <tr><td>格式/语气</td><td>自信、权威口吻压过准确性</td><td>盲评、统一格式、先看事实再评表达</td></tr>
+        </table>
+        <div class="co co-pitfall"><span class="co-tag">常见坑</span><p>用模型自己当评委给自己的输出打分，还把结果当成独立证据。自我偏好会让分数系统性偏高；至少要换一个家族的评委，并用一小批人工标注检查一致性。</p></div>
+
+        <h2>把评测组合成实验设计</h2>
+        <p>方法选完，还要决定「怎么组合」。不同场景的瓶颈不同：通用助手怕开放式体验退化，代码任务靠可执行测试，数学靠最终答案验证，长文 RAG 怕检索漏召回，安全上线则必须同时看攻击成功率与过度拒绝率。没有放之四海皆准的权重，只有与决策相关的证据组合。</p>
+        <p>点选一个场景，看一套示意性的评测组合应该长什么样：</p>
+
+        <div class="widget" id="w4">
+          <div class="w-head"><span class="w-label">交互 · 评测组合选择器</span><span class="w-note">切换场景 · 权重为示意，不是行业标准</span></div>
+          <div class="w-body"></div>
+          <div class="w-foot">怎么读：<b>越接近上线决策，私有留出集与在线 A/B 的权重越高</b>；公开基准只负责粗筛和看上限。</div>
+        </div>
+
+        <p>一份能说服人的评测报告通常包含：测试集来源与 n、完整协议、置信区间或配对检验结果、污染检查、分场景切片、失败样例，以及与基线的配对差值。安全评测要单独成段：只报「攻击成功率下降」而不报「过度拒绝率上升」，很容易把模型训成什么都不答的胆小鬼。</p>
+        <div class="co co-idea"><span class="co-tag">切片思维</span><p>总分是平均值，切片才是体检报告。按任务类型、语言、输入长度、难度、是否含工具调用分组后，经常能看到「平均没变，但某一类崩了」——这比总分有用得多。</p></div>
+
+        <h2>生产实践：把评测做成回路</h2>
+        <p>真实团队不会每次发版都重造一套评测，而是维护三层资产。<strong>第一层是单元测试</strong>：固定若干 prompt，断言行为（必须拒答、必须输出 JSON、必须引用来源），跑得快，挡低级回归。<strong>第二层是回归集</strong>：从真实流量分层抽样出的 golden set，通常几百条起步，版本之间做配对比较；它需要定期换血，否则模型会「背测试集」。<strong>第三层是能力基准</strong>：公开或自建的难基准，用来看能力上限和方向，不直接决定上线。</p>
+        <p>上线阶段靠 A/B 实验：主指标看任务成功率、采纳率或留存；护栏指标看延迟 p95、单次成本、拒答率、投诉与安全事件。先根据最小可检测效应算出样本量和实验时长，再看结果，不要中途反复偷看；实验结束后把 bad case 回流成新的回归样本。所有 prompt、模型版本、工具 schema 都要版本化，出问题能一键回滚。</p>
+        <div class="co co-prod"><span class="co-tag">生产实践</span><p>最常见的翻车是「离线涨 2 分、线上没变化」：要么离线数据分布和真实流量不一致，要么质量涨了但延迟/成本把收益吃掉。评测回路必须把<strong>质量、成本、延迟、安全</strong>放在同一张表上。</p></div>
+
+        <div class="recap">
+          <h3>要点回顾</h3>
+          <ul>
+            <li>评测的产出是证据组合，不是单个分数；自动基准、LLM 评委、人工盲评、Arena 各有盲区。</li>
+            <li>基准会饱和、会被污染；比较必须在同一协议下重跑，写清 prompt、少样本、解码与答案抽取。</li>
+            <li>污染检测靠 n-gram 过滤、时间切分、私有留出集，最实用的是同义改写后的掉分幅度。</li>
+            <li>抽样误差按 1/√n 缩小；两模型比较优先用配对检验，报告置信区间而不是只报点估计。</li>
+            <li>成对比较比绝对打分稳，但评委有位置、长度、自我、格式偏见；换序双评和人工校准是基本操作。</li>
+            <li>生产评测 = 单元测试 + 会生长的 golden set + A/B 实验 + 版本回滚；统计显著还要过「产品值得」这一关。</li>
+          </ul>
+        </div>
+
+        <div class="quiz" id="qm501">
+          <div class="w-head"><span class="w-label">自测 · 3 题</span></div>
+          <div class="w-body"></div>
+        </div>
+
+      </article>
+      <aside class="lt-toc" id="lt-toc"></aside>
+    </div>
+    <nav class="lt-pager" id="lt-pager"></nav>
+  </main>
+</div>
+<script src="../assets/katex/katex.min.js"></script>
+<script src="../assets/katex/auto-render.min.js"></script>
+<script src="../assets/course.js"></script>
+<script>
+/* ============ w1 置信区间与最小可分辨差异 ============ */
+LT.widget('w1', function (root) {
+  var body = root.querySelector('.w-body');
+  var P1 = 0.68, N = 500, DIFF = 2.0;   // 百分点
+  var sN = LT.range({ label: '每个模型的测试题数 n', min: 100, max: 4000, step: 50, value: 500, fmt: function (v) { return LT.fmt(v, 0); }, oninput: function (v) { N = v; draw(); } });
+  var sD = LT.range({ label: '观测差值（百分点）', min: 0, max: 8, step: 0.1, value: 2, fmt: function (v) { return v.toFixed(1); }, oninput: function (v) { DIFF = v; draw(); } });
+  body.appendChild(sN.el); body.appendChild(sD.el);
+  var chartHost = LT.h('div'); body.appendChild(chartHost);
+  var readout = LT.h('div', { class: 'small', style: { marginTop: '6px' } }); body.appendChild(readout);
+  var ch = LT.chart(chartHost, { h: 230, xr: [-12, 12], yr: [0, 1.18], xlabel: 'B − A（百分点）', ylabel: '相对密度' });
+
+  function draw() {
+    var d = DIFF / 100;
+    var p2 = Math.min(0.99, P1 + d);
+    var se = Math.sqrt(P1 * (1 - P1) / N + p2 * (1 - p2) / N) * 100; // 百分点
+    var lo = DIFF - 1.96 * se, hi = DIFF + 1.96 * se;
+    ch.clear();
+    ch.axes({ xticks: 6, yticks: 4, xfmt: function (v) { return v.toFixed(0); }, yfmt: function (v) { return v.toFixed(1); } });
+    var pts = [], neg = [];
+    for (var x = -12; x <= 12.0001; x += 0.15) {
+      var y = Math.exp(-0.5 * Math.pow((x - DIFF) / se, 2));
+      pts.push([x, y]);
+      if (x <= 0) neg.push([x, y]);
+    }
+    ch.area(pts, { color: LT.C.blue, alpha: 0.18 });
+    if (neg.length > 1) ch.area(neg, { color: LT.C.red, alpha: 0.30 });
+    ch.line(pts, { color: LT.C.blue, width: 2 });
+    ch.vline(0, { color: LT.C.red, width: 1.4, dash: [4, 3] });
+    ch.vline(DIFF, { color: LT.C.cyan, width: 1.2, dash: [2, 3] });
+    ch.text(0, 1.12, '0：无差异', { color: LT.C.red, size: 11, dx: 4, dy: 0 });
+    ch.text(DIFF, 1.03, '观测 Δ', { color: LT.C.cyan, size: 11, dx: 4, dy: -14 });
+    var sig = (DIFF > 0) && (lo > 0);
+    readout.innerHTML = '差值标准误 SE = <b>' + se.toFixed(2) + '</b> 百分点；95% CI = <b>[' + lo.toFixed(2) + ', ' + hi.toFixed(2) + ']</b> 百分点 → ' +
+      '<b style="color:' + (sig ? 'var(--ok)' : 'var(--bad)') + '">' + (sig ? '在 5% 水平上显著' : '尚不能排除「真差值 = 0」') + '</b>。' +
+      '若要把 1 个百分点看清，这种准确率下每组约需 <b>1.67 万题</b>（独立比例口径，95%）；配对检验所需题数会少很多，取决于两模型在多少题上不一致。';
+  }
+  ch.setRedraw(draw);
+});
+
+/* ============ w2 污染与改写检测 ============ */
+LT.widget('w2', function (root) {
+  var body = root.querySelector('.w-body');
+  var TRUE = 0.60, F = 0.35, MEM = 0.90;
+  var sF = LT.range({ label: '训练集里出现原题的比例', min: 0, max: 1, step: 0.02, value: 0.35, fmt: function (v) { return Math.round(v * 100) + '%'; }, oninput: function (v) { F = v; draw(); } });
+  var sM = LT.range({ label: '见过题时的答对率', min: 0.5, max: 1, step: 0.02, value: 0.9, fmt: function (v) { return Math.round(v * 100) + '%'; }, oninput: function (v) { MEM = v; draw(); } });
+  body.appendChild(sF.el); body.appendChild(sM.el);
+  var chartHost = LT.h('div'); body.appendChild(chartHost);
+  var legendHost = LT.h('div'); body.appendChild(legendHost);
+  LT.legend(legendHost, [{ color: LT.C.red, label: '原题基准' }, { color: LT.C.amber, label: '同义改写版' }, { color: LT.C.green, label: '真正留出集' }]);
+  var readout = LT.h('div', { class: 'small', style: { marginTop: '6px' } }); body.appendChild(readout);
+  var ch = LT.chart(chartHost, { h: 230, xr: [0, 1], yr: [55, 102], xlabel: '训练集里出现原题的比例', ylabel: '报告准确率 %' });
+
+  function orig(f) { return (TRUE + f * MEM * (1 - TRUE)) * 100; }
+  function para(f) { return (TRUE + f * MEM * (1 - TRUE) * 0.25) * 100; }
+  function held() { return TRUE * 100; }
+  function draw() {
+    ch.clear();
+    ch.axes({ xticks: 5, yticks: 4, xfmt: function (v) { return Math.round(v * 100) + '%'; }, yfmt: function (v) { return v.toFixed(0); } });
+    var a = [], b = [], c = [];
+    for (var f = 0; f <= 1.0001; f += 0.02) {
+      a.push([f, orig(f)]); b.push([f, para(f)]); c.push([f, held()]);
+    }
+    ch.line(a, { color: LT.C.red, width: 2.4 });
+    ch.line(b, { color: LT.C.amber, width: 2.2 });
+    ch.line(c, { color: LT.C.green, width: 2, dash: [5, 4] });
+    ch.vline(F, { color: LT.C.cyan, width: 1.2, dash: [3, 3] });
+    ch.dot(F, orig(F), { color: LT.C.red, r: 4.5, ring: '#fff' });
+    ch.dot(F, para(F), { color: LT.C.amber, r: 4.5, ring: '#fff' });
+    ch.dot(F, held(), { color: LT.C.green, r: 4.5, ring: '#fff' });
+    readout.innerHTML = '当前：报告 <b style="color:var(--bad)">' + orig(F).toFixed(1) + '%</b>，同义改写后 <b style="color:var(--warn)">' + para(F).toFixed(1) + '%</b>，真实留出集 <b style="color:var(--ok)">' + held().toFixed(1) + '%</b>。' +
+      '虚高约 <b>' + (orig(F) - held()).toFixed(1) + '</b> 个百分点；改写掉的 <b>' + (orig(F) - para(F)).toFixed(1) + '</b> 个百分点就是能被「换句话问」抓出来的记忆成分。';
+  }
+  ch.setRedraw(draw);
+});
+
+/* ============ w3 Arena 的风格溢价 ============ */
+LT.widget('w3', function (root) {
+  var body = root.querySelector('.w-body');
+  var S = 0.6, VOTES = 2000;
+  var sS = LT.range({ label: '评委对「更长更自信」的 logit 优势 s', min: 0, max: 1.2, step: 0.05, value: 0.6, fmt: function (v) { return v.toFixed(2); }, oninput: function (v) { S = v; draw(); } });
+  body.appendChild(sS.el);
+  var chartHost = LT.h('div'); body.appendChild(chartHost);
+  var readout = LT.h('div', { class: 'small', style: { marginTop: '6px' } }); body.appendChild(readout);
+  var ch = LT.chart(chartHost, { h: 230, xr: [0, 1.2], yr: [0, 225], xlabel: '风格优势 s（logit）', ylabel: 'Arena 表观 Elo 差' });
+
+  function sig(x) { return 1 / (1 + Math.exp(-x)); }
+  function eloOf(w) { w = LT.clamp(w, 0.001, 0.999); return 400 * Math.log10(w / (1 - w)); }
+  function draw() {
+    var p = sig(S), rnd = LT.rng(20260705), wins = 0;
+    for (var i = 0; i < VOTES; i++) if (rnd() < p) wins++;
+    var w = wins / VOTES;
+    var se = Math.sqrt(w * (1 - w) / VOTES);
+    var elo = eloOf(w), lo = eloOf(w - 1.96 * se), hi = eloOf(w + 1.96 * se);
+    ch.clear();
+    ch.axes({ xticks: 6, yticks: 5, xfmt: function (v) { return v.toFixed(1); }, yfmt: function (v) { return v.toFixed(0); } });
+    ch.hline(0, { color: LT.C.green, width: 1.4, dash: [5, 4], label: '真实能力差 = 0' });
+    var pts = [];
+    for (var s = 0; s <= 1.2001; s += 0.04) pts.push([s, 400 * s / Math.LN10]);
+    ch.line(pts, { color: LT.C.blue, width: 2, dash: [4, 3] });
+    ch.line([[S, lo], [S, hi]], { color: LT.C.amber, width: 3 });
+    ch.dot(S, elo, { color: LT.C.amber, r: 5, ring: '#fff' });
+    ch.text(S, hi, '95% CI', { color: LT.C.amber, size: 11, dx: 5, dy: 2 });
+    readout.innerHTML = '真实能力：<b>A = B（0 Elo）</b>；但 A 的回答风格占优 s = ' + S.toFixed(2) + ' ⇒ A 胜率 <b>' + (w * 100).toFixed(1) + '%</b>（2000 票，±' + (1.96 * se * 100).toFixed(1) + 'pp）⇒ 表观 Elo 领先 <b style="color:var(--hue)">+' + elo.toFixed(0) + '</b>（95% CI ' + lo.toFixed(0) + ' ~ ' + hi.toFixed(0) + '）。';
+  }
+  ch.setRedraw(draw);
+});
+
+/* ============ w4 评测组合选择器 ============ */
+LT.widget('w4', function (root) {
+  var body = root.querySelector('.w-body');
+  var METHODS = ['公开基准', '私有 golden set', 'LLM 评委', '人工盲评', '在线 A/B'];
+  var CASES = [
+    { name: '通用助手', w: [15, 35, 20, 10, 20], note: '开放式体验最重：golden set 覆盖真实对话，LLM 评委做大规模回归，人工盲评校准评委。' },
+    { name: '代码生成', w: [20, 45, 10, 5, 20], note: '可执行单测是金标准：把仓库真实任务放进 golden set，用测试通过率做配对比较。' },
+    { name: '数学推理', w: [25, 45, 10, 0, 20], note: '答案可验证：最终答案匹配最可靠；公开难基准看上限，防题目泄漏。' },
+    { name: '长文 RAG', w: [10, 45, 20, 5, 20], note: '检索质量是第一瓶颈：golden set 按问题类型分层，评委检查引用是否支持结论。' },
+    { name: '安全上线', w: [10, 30, 15, 25, 20], note: '攻防成对看：攻击成功率与过度拒绝率同时报；人工复核红队样本，红队集不进训练。' }
+  ];
+  var cur = 0;
+  var seg = LT.seg(CASES.map(function (c) { return c.name; }), { onchange: function (v, i) { cur = i; show(); } });
+  body.appendChild(seg.el);
+  var host = LT.h('div', { style: { marginTop: '10px' } }); body.appendChild(host);
+  function show() {
+    var cs = CASES[cur];
+    host.innerHTML = '';
+    var hb = LT.h('div', { class: 'hbars' });
+    cs.w.forEach(function (val, i) {
+      hb.appendChild(LT.h('div', { class: 'hb' },
+        LT.h('span', null, METHODS[i]),
+        LT.h('i', { style: { width: val + '%' } }),
+        LT.h('b', null, val + '%')));
+    });
+    host.appendChild(hb);
+    host.appendChild(LT.h('p', { class: 'small', style: { margin: '8px 0 0' } }, cs.note));
+  }
+  show();
+});
+
+/* ============ 自测 ============ */
+LT.quiz('qm501', { questions: [
+  { q: '两个模型在同一套 800 题的测试集上得分 71% 与 70%，为什么不能直接宣布前者更好？',
+    opts: ['测试集一旦超过 500 题就没有意义', '1 个百分点的差值可能完全落在抽样误差内，需要看置信区间或配对检验', '只要用了准确率，任何比较都不成立'],
+    a: 1,
+    why: '800 题、70% 附近时单模型标准误约 1.6 个百分点，差值标准误更大；95% 区间通常会跨过 0。正确做法是报告区间，并用同一套题的配对检验（只看一个对一个错的题）提高灵敏度。' },
+  { q: '把测试题同义改写（答案不变）后，某模型分数从 82% 掉到 63%，最可能说明什么？',
+    opts: ['模型不理解同义词，但原分数是真实能力', '原分数里有相当一部分来自见过原题或近似题，污染造成了虚高', '改写后的题更难，掉分与污染无关'],
+    a: 1,
+    why: '同义改写保留能力要求、只破坏表面记忆。如果掉分幅度接近真实留出集与原题的差距，说明原来的高分主要靠记忆匹配，而不是泛化。' },
+  { q: 'Arena 上 A 的 Elo 明显高于 B，但人工盲评显示两者能力相同，最可能的原因是什么？',
+    opts: ['Elo 公式算错了', '投票者偏爱更长、更自信、格式更漂亮的回答，风格溢价被算进了评分', 'B 的模型参数更少'],
+    a: 1,
+    why: 'Arena 的票投给呈现出来的回答。长度、格式、自信语气都会提高胜率，再被换算成 Elo。要分离能力与风格，需要盲评、控制长度或做风格回归。' }
+]});
+</script>
+</body>
+</html>

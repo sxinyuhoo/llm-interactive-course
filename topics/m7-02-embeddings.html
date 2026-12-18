@@ -1,0 +1,326 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>嵌入与检索模型 · LLM 全景互动课程</title>
+<script>try{if(localStorage.getItem('lt.theme')==='light')document.documentElement.dataset.theme='light'}catch(e){}</script>
+<link rel="stylesheet" href="../assets/katex/katex.min.css">
+<link rel="stylesheet" href="../assets/course.css">
+</head>
+<body data-topic="m7-02" data-module="7">
+<div class="lt-shell">
+  <aside class="lt-sidebar" id="lt-sidebar"></aside>
+  <div class="lt-sidebar-scrim" id="lt-scrim"></div>
+  <main class="lt-main">
+    <header class="lt-topbar" id="lt-topbar"></header>
+    <div class="lt-body">
+      <article class="lt-article" id="lt-article">
+
+        <div class="hero">
+          <div class="hero-band">
+            <div class="hero-kicker">模块 7 · 应用层 LLM · 第 37 课</div>
+            <h1>嵌入与检索模型</h1>
+            <div class="hero-sub">把"意思像不像"变成"方向近不近"——搜索、RAG、聚类、去重，全都站在这块地基上。</div>
+            <div class="hero-en">Embeddings &amp; Retrieval Models · 对比学习、双塔召回与两阶段检索</div>
+          </div>
+          <div class="hero-body">
+            <div class="co co-intuition"><span class="co-tag">一句话直觉</span><p><strong>嵌入（embedding）</strong>是一段文本的定长向量。训练得当时，语义相近的文本，向量方向也相近；于是"找相关资料"就变成"在地图上找最近的钉子"。</p></div>
+            <div class="co co-note"><span class="co-tag">前置知识</span><p><a href="m1-04-architectures.html">《模型家族》</a>里的 encoder-only 结构，以及 <a href="m1-02-transformer.html">《Transformer 架构》</a>的注意力。下一课 <a href="m7-03-rag.html">《RAG》</a>会直接拿本课的检索器当零件。</p></div>
+            <div class="co co-analogy"><span class="co-tag">打个比方</span><p>像把每句话钉在一张巨大的地图上：意思近的钉在一起。查资料时，先看问题落在哪片区域，再把附近的钉子拔出来——不需要逐字比对关键词。</p></div>
+          </div>
+        </div>
+
+        <h2>意义变成几何：嵌入到底在做什么</h2>
+        <p>生成模型输出的是下一个 token 的概率，嵌入模型输出的却是一个向量：把任意长度的文本压成固定维度的一串数（常见 384、768、1024、1536 维）。这串数本身没有可读含义，但它满足一个关键性质：<strong>语义相近的文本，向量在空间里的方向也相近</strong>。"如何退款"和"退款怎么操作"字面不同，向量却应该靠得很近；"如何退款"和"如何开发票"字面很像，向量反而应该分开——这就是它比关键词匹配强的地方。</p>
+        <p>一旦有了这个性质，很多任务都变成同一种几何问题：搜索与 RAG 是"找最近的邻居"，聚类是"看哪些点抱团"，去重是"找距离几乎为零的点对"，分类是"看它离哪类质心最近"，推荐是"看用户向量和物品向量的夹角"。所以嵌入模型不像一个大模型那样"会说话"，它是整个应用层的地基件：不显眼，但抽掉就全塌。</p>
+        <p>嵌入也不只用于文本。图片、音频、用户行为都能嵌入；多模态模型（见 <a href="m6-01-multimodal.html">《多模态模型》</a>）甚至把图文映射到同一个空间，让"一张猫的图"和"一只猫"这句话方向接近。本课以文本为主，但机制是通用的。</p>
+
+        <h2>一句话怎么变成一个向量</h2>
+        <p>做法通常是一个 encoder-only 的 Transformer（BERT 这一类）：文本先分词、查嵌入、过若干层双向注意力，得到每个 token 一个上下文向量。问题是，一句话有十几个 token，而检索需要<em>一个</em>向量，于是要做<strong>池化（pooling）</strong>：</p>
+        <ul>
+          <li><strong>CLS 池化</strong>：取序列开头那个特殊 token 的向量，让它通过注意力"汇总"整句。BERT 系常用。</li>
+          <li><strong>均值池化</strong>：把所有 token 向量按维度平均。简单、稳，句向量模型里很常见。</li>
+          <li><strong>末 token 池化</strong>：取最后一个 token，常见于 decoder-only 改造成的嵌入模型（如 E5-Mistral 一类）。</li>
+        </ul>
+        <p>池化之后通常还会做 L2 归一化，把向量长度拉成 1。这样余弦相似度就等于点积，索引与计算都更省事。现代嵌入模型还会区分<strong>查询（query）与段落（passage）</strong>：给查询加"为这个问题找相关段落："之类的前缀，给段落加"这是一段可能相关的资料："，让两侧的分布对齐。这种指令式嵌入（instruction-tuned embedding）在多语言、跨领域场景里往往比"一个模型打天下"更准。</p>
+        <p>维度不是越高越好。维度高，表达能力强，但存储和计算线性上涨：100 万条 768 维的 float32 向量约占 3 GB，1536 维就翻倍。Matryoshka 表示学习（Matryoshka Representation Learning）训练出的向量支持"截断"——取前 256 维也能用，精度略降、成本大降，适合先粗排再精排。</p>
+
+        <h2>对比学习：正对拉近，负对推远</h2>
+        <p>嵌入模型的核心训练方式是<strong>对比学习（contrastive learning）</strong>。准备数据时，把"应该相似"的两段文本配成正对（positive pair），比如一个问题与能回答它的段落、同一句话的两种改写、一张图与它的说明；把"不该相似"的配成负对（negative pair）。训练目标就一句话：<strong>正对在向量空间里拉近，负对推远</strong>。</p>
+        <p>最常用的损失是 InfoNCE：对一个正对，把批内其他样本都当成负例，做一次 softmax，让正例的概率尽量大：</p>
+        \[ \mathcal{L} = -\log \frac{e^{s^{+}/\tau}}{e^{s^{+}/\tau}+\sum_{j} e^{s_j^{-}/\tau}} \]
+        <p>其中 \(s\) 是相似度（通常是余弦），\(\tau\) 是温度。读法：<strong>温度越低，softmax 越尖锐，模型越盯着"最难的那几个负例"</strong>；温度太高，所有负例都被平均对待，学到的边界会糊。批越大，负例越多，通常效果越好——这也是为什么嵌入训练特别吃大 batch 与跨卡负例。</p>
+        <p>负例的质量比数量更关键。随机采到的负例往往"太简单"：一看就不相关，模型早就把它们推远了，梯度接近零。<strong>难负例（hard negative）</strong>是那些字面很像、语义却不同的段落（比如问"退款到账时间"，检索到"退款申请流程"）。它们靠近边界，能提供有效的梯度。但难负例也可能是<em>假负例</em>——其实相关、只是标注没写——把关不严会把模型教坏。所以工业界的做法通常是：先用基础模型召回候选，再用规则或更强模型筛出"像但不相关"的样本，人工抽检后再进训练。</p>
+        <div class="co co-math"><span class="co-tag">数学时刻（可跳过）</span><p>InfoNCE 的梯度对每个负例的权重正比于它的 softmax 概率。也就是说，<b>模型当前认为"最像正例"的那个负例，会获得最大的推力</b>。温度 \(\tau\) 控制这个聚焦程度：\(\tau\to 0\) 时几乎只推最难负例，训练更激进也更容易被假负例带偏；\(\tau\) 适中时梯度更平滑。</p></div>
+
+        <h2>余弦、点积与归一化</h2>
+        <p>两个向量像不像，最常用的度量是<strong>余弦相似度（cosine similarity）</strong>：</p>
+        \[ \cos(\mathbf{a},\mathbf{b}) = \frac{\mathbf{a}\cdot\mathbf{b}}{\|\mathbf{a}\|\,\|\mathbf{b}\|} \]
+        <p>它只看夹角，不看长度：方向一致就是 1，垂直是 0，相反是 −1。另一种是<strong>点积（dot product）</strong>，同时受夹角和长度影响。如果向量都做过 L2 归一化，二者完全等价；如果没有归一化，点积会偏爱"长向量"——某些模型里长度编码了置信度或词频，这时点积可能是有意为之，但也很容易变成偏差来源。工程上第一条纪律就是：<strong>索引、查询、评测三处必须用同一种度量和同一套归一化</strong>。</p>
+        <details class="reveal">
+          <summary>先猜一猜：两个向量的余弦相似度很高，它们的欧氏距离一定很近吗？</summary>
+          <p>不一定。余弦只看方向：一个长度 1、一个长度 100，方向相同，余弦是 1，但欧氏距离是 99。反过来，两个很短但方向相反的向量，欧氏距离可能很小，余弦却是 −1。所以"余弦近"和"距离近"是两件事。做索引时选哪种度量，要和训练时一致；混用会让召回结果悄悄变差，而且很难从日志里看出来。</p>
+        </details>
+        <p>下面这张"语义地图"里，每个点是一个词的 2D 示意向量。点两个点，看它们的余弦与连线：</p>
+
+        <div class="widget" id="w1">
+          <div class="w-head"><span class="w-label">交互 · 嵌入相似度游乐场</span><span class="w-note">点两个点比较 · 坐标是示意，余弦是真实计算</span></div>
+          <div class="w-body"></div>
+          <div class="w-foot">怎么读：<strong>连线越接近同向，余弦越高</strong>；注意"猫"和"狗"方向接近，"猫"和"汽车"几乎垂直——语义关系被压成了角度。</div>
+        </div>
+
+        <h2>两阶段检索：召回要快，精排要准</h2>
+        <p>真实检索系统很少只用一种模型，而是把"快"和"准"拆成两段。</p>
+        <p><strong>第一阶段：召回（recall），用 bi-encoder（双塔）。</strong>文档先离线编码成向量、建好索引；查询来了只编码一次，然后在索引里找最近邻。查询和文档在编码时互相看不见，所以文档向量可以预计算、缓存、建 ANN 索引——这是它能扫百万级文档的原因。代价是"交互"缺失：模型没法针对具体问题逐字比对文档。</p>
+        <p><strong>第二阶段：精排（rerank），用 cross-encoder（交叉塔）。</strong>把"查询 + 候选文档"拼成一个序列，一起送进模型，让它直接输出相关性分数。它能看见词与词之间的交互，准得多；但每对候选都要跑一次前向，没法预计算，所以只能对召回出来的 top-N（常见 50–200 条）做。这就是检索的漏斗：<strong>bi-encoder 负责"别漏"，cross-encoder 负责"排对"</strong>。</p>
+        <p>下面用同一批文档对比两种排序。切换模式，看精排如何把真正回答问题的段落顶上来：</p>
+
+        <div class="widget" id="w2">
+          <div class="w-head"><span class="w-label">交互 · 召回 → 精排两阶段</span><span class="w-note">切换模式 · 观察排名箭头</span></div>
+          <div class="w-body"></div>
+          <div class="w-foot">怎么读：<strong>精排只重排召回出来的候选</strong>；如果正确答案根本没进候选池，再强的 cross-encoder 也救不回来——召回是天花板。</div>
+        </div>
+
+        <p>温度与难负例的关系，值得单独玩一下。下面固定一组相似度，只调 InfoNCE 的温度：</p>
+
+        <div class="widget" id="w3">
+          <div class="w-head"><span class="w-label">交互 · InfoNCE 温度实验室</span><span class="w-note">拖动 τ · 看正例概率与难负例的梯度份额</span></div>
+          <div class="w-body"></div>
+          <div class="w-foot">怎么读：<strong>τ 小 → 分布尖锐 → 难负例主导梯度</strong>；τ 大 → 所有负例平均用力，边界变糊。难负例是信号，也是假负例风险的来源。</div>
+        </div>
+
+        <h2>向量索引：HNSW 为什么快</h2>
+        <p>有了向量，最直接的检索是暴力扫描：拿查询向量和库里每一条算余弦，取 top-k。100 万条 768 维，一次查询就是 7.68 亿次乘加——单机还能勉强扛，上到亿级就不行了。于是有了<strong>近似最近邻（approximate nearest neighbor, ANN）</strong>索引：牺牲一点点召回率，换几个数量级的速度。</p>
+        <p>最常用的是 <strong>HNSW（分层可导航小世界图）</strong>。想象把点组织成多层：最上层很稀疏，像高速公路，只连接"离得远但跨度大"的点；越往下越密，底层是完整的近邻图。查询从顶层入口出发，每一步走向"离查询更近的邻居"，走到局部最近就下降一层，在更密的图里继续找，最后在底层做一次小范围搜索。这样每次只需要访问少量节点，而不是全库。</p>
+        <p>另一个家族是 <strong>IVF（倒排文件）</strong>：先用 k-means 把向量聚成若干簇，查询时只扫最近的 <code>nprobe</code> 个簇。它比 HNSW 省内存、构建快，但召回对簇数敏感。选择时看三件事：数据规模、内存预算、能接受的召回损失。所有 ANN 索引都有两个旋钮——HNSW 的 <code>efSearch</code>、IVF 的 <code>nprobe</code>——调大更准更慢，调小更快更漏。</p>
+
+        <div class="widget" id="w4">
+          <div class="w-head"><span class="w-label">交互 · HNSW 分层搜索</span><span class="w-note">点「下一步」跟一次查询走完四层</span></div>
+          <div class="w-body"></div>
+          <div class="w-foot">怎么读：<strong>上层负责"快速靠近"，下层负责"精细找邻居"</strong>；这就是用少量跳数换掉全库扫描的直觉。</div>
+        </div>
+
+        <h2>生产实践：领域、语言与维度</h2>
+        <p>嵌入模型最大的坑不是调参，而是<strong>领域偏移</strong>。一个在通用网页上训练的模型，到了医疗、法律、工业日志上，可能把"心梗"和"心肌梗死"判得不够近，却把两个都有"患者"字样的句子判得很近。解决办法通常不是硬调，而是：用领域数据做对比学习微调、构造领域难负例、或者在检索层加 BM25 做混合（见下一课）。</p>
+        <p>第二类坑是<strong>语言与模态</strong>。多语言模型能把中文 query 和英文文档对齐，但小语种、代码、表格往往表现参差；多模态嵌入则要考虑图片分辨率、OCR 质量。上线前一定要用<em>你自己的</em>查询-文档对做评测，而不是只看公开榜单。</p>
+        <p>第三类是<strong>运维一致性</strong>：换了嵌入模型，旧索引必须全量重建，否则查询和文档在两个不同的空间里，余弦分数毫无意义；归一化方式、维度截断、query/passage 前缀也要一起换。建议把"嵌入模型版本 + 归一化方式 + 索引参数"写进索引的元数据，查询时校验，版本不匹配直接拒绝，而不是悄悄返回一堆垃圾结果。</p>
+        <table class="tbl">
+          <tr><th>场景</th><th>推荐做法</th><th>原因</th></tr>
+          <tr><td>百万级文档、低延迟</td><td>bi-encoder + HNSW，top-50 再 cross-encoder 精排</td><td>召回可预计算，精排只处理少量候选</td></tr>
+          <tr><td>关键词/编号/代码检索</td><td>向量 + BM25 混合</td><td>嵌入对精确 token 不敏感，BM25 补这一块</td></tr>
+          <tr><td>内存吃紧</td><td>Matryoshka 截断维度，或 IVF-PQ 量化</td><td>用少量精度换数倍存储下降</td></tr>
+          <tr><td>多语言/跨模态</td><td>专用多语言或多模态嵌入，查询侧加指令前缀</td><td>单语模型的对齐能力有限</td></tr>
+        </table>
+        <div class="co co-pitfall"><span class="co-tag">常见坑</span><p>离线评测 recall@10 很高，上线却"搜不到"——先查三件事：查询和文档是否用了同一个模型版本、是否都做了归一化、评测集是不是从同一批文档里构造的。三者任一不一致，离线分数都会虚高。</p></div>
+        <div class="co co-prod"><span class="co-tag">生产实践</span><p>一个成熟的检索团队会把指标拆成两层：<b>召回层看 recall@k</b>（正确答案在不在候选里），<b>精排层看 nDCG@10 / MRR</b>（排得够不够前）。只看最终答案准确率，出了问题时根本分不清是召回漏了还是精排排错了。</p></div>
+
+        <div class="recap">
+          <h3>要点回顾</h3>
+          <ul>
+            <li>嵌入把变长文本压成定长向量；语义相近 ≈ 方向相近，检索变成最近邻问题。</li>
+            <li>句子向量靠池化（CLS/均值/末 token）+ 归一化；查询与段落常加不同指令前缀。</li>
+            <li>对比学习用 InfoNCE：正对拉近、负对推远；温度控制聚焦，难负例提供有效梯度，但假负例会教坏模型。</li>
+            <li>余弦只看方向、点积看长度；归一化后二者等价，三处度量必须一致。</li>
+            <li>两阶段检索：bi-encoder 快而可预计算，负责召回；cross-encoder 准而慢，负责精排。召回是天花板。</li>
+            <li>HNSW/IVF 用少量召回损失换速度；efSearch/nprobe 是精度与延迟的旋钮。</li>
+            <li>上线前用自家数据评测，并锁定模型版本、归一化与索引参数。</li>
+          </ul>
+        </div>
+
+        <div class="quiz" id="q1">
+          <div class="w-head"><span class="w-label">自测 · 3 题</span></div>
+          <div class="w-body"></div>
+        </div>
+
+      </article>
+      <aside class="lt-toc" id="lt-toc"></aside>
+    </div>
+    <nav class="lt-pager" id="lt-pager"></nav>
+  </main>
+</div>
+<script src="../assets/katex/katex.min.js"></script>
+<script src="../assets/katex/auto-render.min.js"></script>
+<script src="../assets/course.js"></script>
+<script>
+/* ============ w1 嵌入相似度游乐场 ============ */
+LT.widget('w1', function (root) {
+  var body = root.querySelector('.w-body');
+  var PTS = [
+    { w: '猫', x: 0.9, y: 1.5 }, { w: '狗', x: 1.15, y: 1.35 },
+    { w: '汽车', x: -1.5, y: 0.9 }, { w: '飞机', x: -1.3, y: 1.3 },
+    { w: '编程', x: 1.5, y: -0.9 }, { w: '代码', x: 1.65, y: -1.1 },
+    { w: '下雨', x: -0.55, y: -1.6 }, { w: '暴雨', x: -0.3, y: -1.8 }
+  ];
+  var A = 0, B = 1, next = 0;
+  var host = LT.h('div'); body.appendChild(host);
+  var readout = LT.h('div', { class: 'small', style: { marginTop: '8px' } }); body.appendChild(readout);
+  var tip = LT.h('div', { class: 'small muted', style: { marginTop: '4px' } }, '点击任意两个点比较；点同一个点可取消选择。'); body.appendChild(tip);
+  var reset = LT.btn('重置：猫 vs 狗', function () { A = 0; B = 1; next = 0; draw(); }, { sm: true });
+  body.appendChild(reset);
+  var textCol = LT.cssvar('--text') || '#e5e7eb';
+  var text2 = LT.cssvar('--text-2') || '#aaa';
+  var ch = LT.chart(host, { h: 330, xr: [-2, 2], yr: [-2, 2], xlabel: '维度 1（示意）', ylabel: '维度 2（示意）' });
+  function v(i) { return [PTS[i].x, PTS[i].y]; }
+  function draw() {
+    ch.clear(); ch.axes({ xticks: 4, yticks: 4 });
+    if (A != null) ch.line([[0, 0], v(A)], { color: LT.C.cyan, width: 1.2, dash: [4, 4], alpha: 0.55 });
+    if (B != null) ch.line([[0, 0], v(B)], { color: LT.C.amber, width: 1.2, dash: [4, 4], alpha: 0.55 });
+    if (A != null && B != null) ch.line([v(A), v(B)], { color: LT.C.violet, width: 2.6 });
+    PTS.forEach(function (p, i) {
+      var sel = i === A || i === B;
+      ch.dot(p.x, p.y, { r: sel ? 7 : 4.5, color: sel ? (i === A ? LT.C.cyan : LT.C.amber) : LT.C.slate, ring: sel ? '#ffffff' : null });
+      ch.text(p.x, p.y, p.w, { dx: 9, dy: -8, size: 12, color: sel ? textCol : text2 });
+    });
+    if (A == null || B == null || A === B) {
+      readout.innerHTML = '请选择两个不同的点。';
+      return;
+    }
+    var ca = LT.cosine(v(A), v(B));
+    var va = v(A), vb = v(B);
+    var dot = va[0] * vb[0] + va[1] * vb[1];
+    var na = Math.sqrt(va[0] * va[0] + va[1] * va[1]);
+    var nb = Math.sqrt(vb[0] * vb[0] + vb[1] * vb[1]);
+    var ang = Math.acos(LT.clamp(ca, -1, 1)) * 180 / Math.PI;
+    var verdict = ca > 0.8 ? '几乎同义（方向高度一致）' : ca > 0.5 ? '明显相关' : ca > 0.1 ? '弱相关' : ca > -0.1 ? '基本无关（接近垂直）' : '方向相反';
+    var tops = PTS.map(function (p, i) { return { i: i, c: LT.cosine(v(A), v(i)) }; }).filter(function (o) { return o.i !== A; }).sort(function (a, b) { return b.c - a.c; }).slice(0, 3);
+    readout.innerHTML = '「' + PTS[A].w + '」vs「' + PTS[B].w + '」：余弦 <b style="color:var(--hue)">' + ca.toFixed(3) + '</b>，点积 ' + dot.toFixed(2) +
+      '，夹角 ' + ang.toFixed(1) + '° → <b>' + verdict + '</b>。两向量长度分别为 ' + na.toFixed(2) + ' / ' + nb.toFixed(2) + '。' +
+      '<br><span class="muted">与「' + PTS[A].w + '」最接近的三项：' + tops.map(function (o) { return PTS[o.i].w + '（' + o.c.toFixed(2) + '）'; }).join('、') + '。</span>';
+  }
+  ch.cv.style.cursor = 'pointer';
+  ch.cv.addEventListener('click', function (e) {
+    var r = ch.cv.getBoundingClientRect();
+    var mx = e.clientX - r.left, my = e.clientY - r.top;
+    var best = -1, bd = 26;
+    PTS.forEach(function (p, i) {
+      var dx = ch.X(p.x) - mx, dy = ch.Y(p.y) - my, d = Math.sqrt(dx * dx + dy * dy);
+      if (d < bd) { bd = d; best = i; }
+    });
+    if (best < 0) return;
+    if (next === 0) {
+      A = best; if (B === A) B = null; next = 1;
+    } else {
+      B = best; if (A === B) A = null; next = 0;
+    }
+    draw();
+  });
+  ch.setRedraw(draw);
+});
+
+/* ============ w2 召回 → 精排 ============ */
+LT.widget('w2', function (root) {
+  var body = root.querySelector('.w-body');
+  var DOCS = [
+    { t: '退款一般 3–5 个工作日原路退回。', bi: 0.82, cross: 0.96 },
+    { t: '退款申请入口在订单详情页。', bi: 0.80, cross: 0.71 },
+    { t: '信用卡退款可能延迟到下一账单周期。', bi: 0.76, cross: 0.89 },
+    { t: '优惠券退款不返还现金。', bi: 0.71, cross: 0.42 },
+    { t: '退款失败请检查支付账户状态。', bi: 0.69, cross: 0.66 },
+    { t: '客服电话 400-000-0000。', bi: 0.45, cross: 0.12 },
+    { t: '如何取消未支付订单。', bi: 0.63, cross: 0.30 },
+    { t: '发票开具流程说明。', bi: 0.40, cross: 0.08 }
+  ];
+  var mode = 0;
+  var seg = LT.seg(['只看召回（bi-encoder）', '召回 + 精排（cross-encoder）'], { onchange: function (v, i) { mode = i; render(); } });
+  body.appendChild(seg.el);
+  var host = LT.h('div', { style: { marginTop: '10px' } }); body.appendChild(host);
+  var readout = LT.h('div', { class: 'small muted', style: { marginTop: '8px' } }); body.appendChild(readout);
+  function render() {
+    var pool = DOCS.map(function (d, i) { return { d: d, i: i }; }).sort(function (a, b) { return b.d.bi - a.d.bi; }).slice(0, 6);
+    var biRank = {};
+    pool.forEach(function (o, r) { biRank[o.i] = r; });
+    var list = pool.slice();
+    if (mode === 1) list.sort(function (a, b) { return b.d.cross - a.d.cross; });
+    host.innerHTML = '';
+    var wrap = LT.h('div', { class: 'hbars' });
+    list.forEach(function (o, r) {
+      var score = mode === 0 ? o.d.bi : o.d.cross;
+      var oldR = biRank[o.i];
+      var move = '';
+      if (mode === 1) {
+        if (r < oldR) move = ' <span style="color:var(--ok)">↑' + (oldR - r) + '</span>';
+        else if (r > oldR) move = ' <span style="color:var(--bad)">↓' + (r - oldR) + '</span>';
+        else move = ' <span class="muted">—</span>';
+      }
+      var row = LT.h('div', { class: 'hb' },
+        LT.h('span', { class: 'small' }, '#' + (r + 1) + ' ', LT.h('span', { html: move }), ' ' + o.d.t.slice(0, 14) + (o.d.t.length > 14 ? '…' : '')),
+        LT.h('i', { style: { width: (score * 100).toFixed(1) + '%', background: r === 0 ? 'var(--hue)' : '' } }),
+        LT.h('b', null, score.toFixed(2)));
+      wrap.appendChild(row);
+    });
+    host.appendChild(wrap);
+    readout.innerHTML = mode === 0
+      ? '召回阶段：按 bi-encoder 余弦取 top-6。它快，但查询和文档互不可见，容易把"字面像"的段落排前面。'
+      : '精排阶段：只对这 6 条候选做 query+doc 联合前向，按 cross-encoder 分数重排。慢，但能纠正召回的排序错误。';
+  }
+  render();
+});
+
+/* ============ w3 InfoNCE 温度 ============ */
+LT.widget('w3', function (root) {
+  var body = root.querySelector('.w-body');
+  var SIMS = [
+    { s: 0.82, lab: '正例', kind: 'pos' },
+    { s: 0.71, lab: '难负例', kind: 'hard' },
+    { s: 0.35, lab: '负例 2', kind: 'neg' },
+    { s: 0.22, lab: '负例 3', kind: 'neg' },
+    { s: 0.10, lab: '负例 4', kind: 'neg' },
+    { s: -0.05, lab: '负例 5', kind: 'neg' },
+    { s: -0.20, lab: '负例 6', kind: 'neg' },
+    { s: -0.40, lab: '负例 7', kind: 'neg' }
+  ];
+  var tau = 0.07;
+  var sT = LT.range({ label: '温度 τ', min: 0.02, max: 0.5, step: 0.01, value: 0.07, fmt: function (v) { return v.toFixed(2); }, oninput: function (v) { tau = v; draw(); } });
+  body.appendChild(sT.el);
+  var host = LT.h('div'); body.appendChild(host);
+  var readout = LT.h('div', { class: 'small', style: { marginTop: '8px' } }); body.appendChild(readout);
+  var ch = LT.chart(host, { h: 250, xr: [0, 8], yr: [0, 1], xlabel: '负例 / 正例（每根柱=一个候选的 softmax 概率）', ylabel: '概率' });
+  function draw() {
+    var scaled = SIMS.map(function (o) { return o.s / tau; });
+    var mx = Math.max.apply(null, scaled);
+    var ex = scaled.map(function (x) { return Math.exp(x - mx); });
+    var sum = LT.sum(ex);
+    var probs = ex.map(function (e) { return e / sum; });
+    var ppos = probs[0], loss = -Math.log(ppos + 1e-12);
+    ch.clear(); ch.axes({ xticks: 4, yticks: 5 });
+    var bars = probs.map(function (p, i) {
+      var col = SIMS[i].kind === 'pos' ? LT.C.green : SIMS[i].kind === 'hard' ? LT.C.red : LT.C.slate;
+      return { x0: i + 0.15, x1: i + 0.85, v: p, color: col, alpha: 0.88 };
+    });
+    ch.bars(bars);
+    probs.forEach(function (p, i) { ch.text(i + 0.5, p + 0.03, (p * 100).toFixed(1) + '%', { align: 'center', size: 10.5, color: SIMS[i].kind === 'pos' ? LT.C.green : SIMS[i].kind === 'hard' ? LT.C.red : LT.C.slate }); });
+    readout.innerHTML = '正例概率 <b style="color:var(--hue)">' + (ppos * 100).toFixed(2) + '%</b>，loss = <b>' + loss.toFixed(3) + '</b>；' +
+      '难负例拿到 ' + (probs[1] * 100).toFixed(2) + '% 的概率，它对梯度的份额约 <b>' + (probs[1] * 100).toFixed(2) + '%</b>。' +
+      (tau < 0.09 ? ' τ 偏小：几乎只推最难负例，学得猛，但假负例的伤害也大。' : tau > 0.22 ? ' τ 偏大：负例被平均对待，边界偏糊。' : ' τ 适中：难负例仍是主力，但不至于一家独大。');
+  }
+  ch.setRedraw(draw);
+});
+
+/* ============ w4 HNSW 步进 ============ */
+(function () {
+  function flow(list) {
+    return list.map(function (x, i) { return (i ? '<span class="muted"> → </span>' : '') + '<span class="pill">' + x + '</span>'; }).join('');
+  }
+  LT.stepper('w4', {
+    steps: [
+      { label: '① 建图：多层"高速公路"', html: '<p>把向量建成一张分层图：顶层节点少、边跨度大，像高速公路；越往下节点越密、边越短；底层包含全部节点。</p><p class="mono small">' + flow(['顶层：8 个节点', '中层：64 个', '底层：全部 100 万']) + '</p><p class="small muted">每个节点只连少量近邻，所以内存远小于全连接。</p>' },
+      { label: '② 顶层贪心：先快速靠近', render: function (st) { st.innerHTML = '<p>查询从顶层的一个入口点出发，检查它的邻居，走向离查询更近的那个；重复，直到局部最近。</p><p class="small muted">这一层跳数很少，但每跳跨度大——先把"大致区域"锁定。</p>'; } },
+      { label: '③ 逐层下降：范围越缩越小', render: function (st) { st.innerHTML = '<p>把上一层的落点当作下一层的入口，重复贪心。层越往下，邻居越密，搜索越精细。</p><p class="mono small">' + flow(['顶层落点', '中层入口', '底层入口']) + '</p><p class="small muted">就像先坐高铁到城市，再换地铁到街区，最后步行到门牌号。</p>'; } },
+      { label: '④ 底层 beam search：凑齐 top-k', render: function (st) { st.innerHTML = '<p>在底层维护一个大小为 <code>efSearch</code> 的候选池，不断扩展最近候选的邻居，直到候选池稳定，取前 k 个返回。</p><p class="small muted"><code>efSearch</code> 调大：更准、更慢；调小：更快、可能漏。它是 HNSW 最重要的召回/延迟旋钮。</p>'; } }
+    ]
+  });
+})();
+
+/* ============ 自测 ============ */
+LT.quiz('q1', { questions: [
+  { q: '为什么大规模检索通常先用 bi-encoder 召回，再用 cross-encoder 精排？', opts: ['因为 cross-encoder 不够准，只配做辅助', 'bi-encoder 的文档向量可预计算、能建索引；cross-encoder 准但要逐对前向，只能处理少量候选', '因为 bi-encoder 能看见查询和文档的交互'], a: 1,
+    why: 'bi-encoder 查询与文档分开编码，文档向量可以离线算好并建 ANN 索引，所以快；cross-encoder 把两者拼在一起看，准但无法预计算，只能对召回出的 top-N 做。顺序不能反：召回漏了，精排救不回来。' },
+  { q: '训练嵌入模型时，加入"难负例"的主要作用是？', opts: ['增加数据量，防止过拟合', '提供靠近决策边界的有效梯度，让模型学会区分"像但不相关"的文本', '让正例更靠近原点'], a: 1,
+    why: '随机负例通常离正例很远，梯度接近零；难负例字面相似、语义不同，正处在边界上，能给出大得多的学习信号。但难负例若其实是相关的（假负例），会把模型教坏，所以需要筛选与抽检。' },
+  { q: '两个向量余弦相似度为 1，下列哪项一定成立？', opts: ['它们的欧氏距离为 0', '它们方向相同，但长度可能差很多', '它们每一个维度的值都相等'], a: 1,
+    why: '余弦只归一化掉长度、保留方向。方向相同即余弦为 1，但长度可以相差任意倍，欧氏距离也可能很大。做索引和阈值判断时，必须明确用的是余弦还是距离，并与训练时保持一致。' }
+]});
+</script>
+</body>
+</html>

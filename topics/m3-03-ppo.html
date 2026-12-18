@@ -1,0 +1,292 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PPO · LLM 全景互动课程</title>
+<script>try{if(localStorage.getItem('lt.theme')==='light')document.documentElement.dataset.theme='light'}catch(e){}</script>
+<link rel="stylesheet" href="../assets/katex/katex.min.css">
+<link rel="stylesheet" href="../assets/course.css">
+</head>
+<body data-topic="m3-03" data-module="3">
+<div class="lt-shell">
+  <aside class="lt-sidebar" id="lt-sidebar"></aside>
+  <div class="lt-sidebar-scrim" id="lt-scrim"></div>
+  <main class="lt-main">
+    <header class="lt-topbar" id="lt-topbar"></header>
+    <div class="lt-body">
+      <article class="lt-article" id="lt-article">
+
+        <div class="hero">
+          <div class="hero-band">
+            <div class="hero-kicker">模块 3 · 对齐与 RLHF · 第 20 课</div>
+            <h1>PPO：RLHF 的主力算法</h1>
+            <div class="hero-sub">小步、多次、别跑偏——让策略在"敢更新"和"别崩掉"之间走钢丝。</div>
+            <div class="hero-en">Proximal Policy Optimization · 训练过 InstructGPT 与初代 ChatGPT 的算法</div>
+          </div>
+          <div class="hero-body">
+            <div class="co co-intuition"><span class="co-tag">一句话直觉</span><p>策略梯度的问题是"一步走歪就崩"。PPO 的对策极其简单：<strong>把每个动作的概率变化率裁剪在 ±20% 以内</strong>——好的动作最多往上加两成，坏的最多往下减两成，想更贪？不管了。</p></div>
+            <div class="co co-note"><span class="co-tag">前置知识</span><p><a href="m2-05-pg.html">《策略梯度》</a>（优势、方差）+ <a href="m3-02-rlhf.html">《RLHF 三阶段》</a>（KL 弹簧）。本课是这两条线的交汇点。</p></div>
+            <div class="co co-analogy"><span class="co-tag">打个比方</span><p>像给投资顾问设"单日调仓上限"：允许他看完全天行情再调仓（一批数据多轮更新），但每支股票单日仓位变动不许超过 ±20%——市场看错一天也不会爆仓。</p></div>
+          </div>
+        </div>
+
+        <h2>问题回顾：走一步大棋，还是走一万步小棋？</h2>
+        <p>策略梯度（REINFORCE）只用一次数据做一次更新：采集一批轨迹 → 算梯度 → 更新 → <strong>数据作废，重新采样</strong>。这就是"走一步棋"——样本效率极低。但如果<b>反复用同一批数据更新多轮</b>，策略很快就离"数据来时的那个自己"太远：梯度是拿旧策略算的，新策略上早就不成立了（重要性采样偏差），继续硬更新就会崩。</p>
+        <p>PPO（Schulman 等，2017）的答案是"走小步、走多次"：允许重复利用同一批 rollout 做几轮更新，但每一轮都<strong>对照旧策略检查步子大小</strong>——用概率比 \( r_t(\theta)=\dfrac{\pi_\theta(a_t\mid s_t)}{\pi_{\theta_{\mathrm{old}}}(a_t\mid s_t)} \) 衡量"这个动作的概率变了几倍"，然后裁剪它。</p>
+
+        <h2>核心装置：概率比与裁剪</h2>
+        \[ \mathcal{L}^{\mathrm{clip}}(\theta)=\mathbb{E}_t\Bigl[\min\bigl(r_t(\theta)A_t,\ \mathrm{clip}(r_t(\theta),\,1-\epsilon,\,1+\epsilon)\,A_t\bigr)\Bigr] \]
+        <p>读法：两个候选项取较小者——一项是"不裁剪的原始收益"，一项是"先把概率比卡进 \( [1-\epsilon, 1+\epsilon] \) 再算收益"。取 min 的效果：</p>
+        <ul>
+          <li><strong>优势 \( A&gt;0 \)（好动作）</strong>：我们想提高它的概率。比值的收益随 \( r \) 增长——但一旦 \( r&gt;1+\epsilon \)，被 clip 的那项变成常数，<strong>min 取到常数项，梯度变 0</strong>：不再继续推。</li>
+          <li><strong>优势 \( A&lt;0 \)（坏动作）</strong>：想压低概率。\( r&lt;1-\epsilon \) 后同样被截断，不再继续压。</li>
+          <li><strong>落在 \( [1-\epsilon,1+\epsilon] \) 之内</strong>：正常更新，照常吃梯度。</li>
+        </ul>
+        <div class="co co-note"><span class="co-tag">一个反直觉点</span><p>clip 是<b>非对称生效</b>的：它只在"想更贪"的方向上截断（好动作继续加码 / 坏动作继续压），但反方向依旧畅通——一个好动作的概率如果被别的更新顺手压低了，PPO 不阻止它回来。这也是它"保守但不僵死"的原因。</p></div>
+        <p>亲手拽三个旋钮：比值 \( r \)、优势 \( A \)、裁剪窗 \( \epsilon \)——观察目标函数与梯度何时熄火：</p>
+
+        <div class="widget" id="w1">
+          <div class="w-head"><span class="w-label">交互 · 裁剪目标实验室</span><span class="w-note">拖动 3 个滑块 · 实线=裁剪后 虚线=未裁剪</span></div>
+          <div class="w-body"></div>
+          <div class="w-foot">怎么读：<b>观察"熄火区"的位置</b>——当实线变成水平线，说明这侧已经被 clip 截停；下方四种情形方块会实时高亮当前状态。</div>
+        </div>
+
+        <details class="reveal">
+          <summary>先猜一猜：ε 从 0.2 调大（比如 0.5）或调小（0.05），分别会发生什么？</summary>
+          <p>ε 大：允许一步走得更远，数据能榨得更狠，但每步风险大——训练容易震荡甚至崩。ε 小：步子碎而稳，但一批数据能做的有效更新变少，学习变慢。0.2 这个默认值是大量实验折出来的"甜区"：<strong>能复用数据 2-4 轮，又不失控</strong>。</p>
+        </details>
+
+        <h2>完整目标：裁剪项只是三块之一</h2>
+        <p>PPO 实际最小化的目标是"负收益 + 价值误差 − 熵奖励"：</p>
+        \[ \mathcal{L}=\underbrace{-\mathcal{L}^{\mathrm{clip}}}_{\text{策略项}}+\ c_1\underbrace{\bigl(V_\phi(s_t)-\hat R_t\bigr)^2}_{\text{critic 回归}}+\ c_2\underbrace{\bigl[-\mathcal{H}(\pi_\theta)\bigr]}_{\text{熵奖励}} \]
+        <p>三块各司其职：策略项在主攻；critic 项训练那个"猜剩余价值"的价值网络（优势计算靠它）；熵项给探索留一口气，防策略过早锁死成一个动作。在 RLHF 里还会再加一项"对参考模型的 KL 惩罚"（见<a href="m3-02-rlhf.html">《RLHF》</a>）。</p>
+        <div class="co co-math"><span class="co-tag">数学时刻（可跳过）</span><p>PPO 家族其实有两个变体：<b>PPO-Clip</b>（本课主角，直接裁概率比）和 PPO-Penalty（把 KL 放进损失做软约束）。RLHF 主流实现走 Clip；KL 则以"每 token 惩罚"的形式单独进奖励。别被两份教程的两套写法绕晕：<b>它们都是 PPO</b>，区别只在"约束怎么加"。</p></div>
+
+        <h2>一次 RLHF-PPO 迭代的全过程</h2>
+        <p>把上一课的三阶段流拿到"一次迭代"的粒度，走一遍你在真实训练日志里会看到的循环：</p>
+
+        <div class="widget" id="w2">
+          <div class="w-head"><span class="w-label">交互 · 一次迭代的解剖</span><span class="w-note">点「下一步」逐步走</span></div>
+          <div class="w-body"></div>
+          <div class="w-foot">怎么读：<b>每一步都有可监视的观测量</b>（奖励分、KL、clip fraction）——训练不健康时，异常会先在某个观测量上冒头。</div>
+        </div>
+
+        <h2>优势怎么来：GAE 的一个拇指法则</h2>
+        <p>PPO 需要每条轨迹上每个位置的优势 \( A_t \)——"这个 token 比平均好多少"。最准的算法是 GAE（广义优势估计）：把若干步的 TD 误差 \( \delta_t = r_t+\gamma V_{t+1}-V_t \) 按 \( (\gamma\lambda) \) 衰减求和：</p>
+        \[ A_t^{\mathrm{GAE}}=\sum_{l\ge 0}(\gamma\lambda)^l\,\delta_{t+l} \]
+        <p>旋钮 \( \lambda \) 在两端之间插值：\( \lambda=0 \) 只看一步（偏差大、方差小），\( \lambda=1 \) 变成完整蒙特卡洛回报（无偏、方差大）。RLHF 实践常用 \( \lambda\approx0.95 \)。亲手算一条小轨迹：</p>
+
+        <div class="widget" id="w3">
+          <div class="w-head"><span class="w-label">交互 · GAE 计算器</span><span class="w-note">拖动 γ、λ · 表格实时重算</span></div>
+          <div class="w-body"></div>
+          <div class="w-foot">怎么读：<b>看首步优势 A₀ 随 λ 从"单步 TD"滑向"整段回报"</b>；δ 列就是 critic 要学习的误差信号。</div>
+        </div>
+
+        <h2>四个模型同驻显存：PPO 的成本真相</h2>
+        <p>RLHF-PPO 的昂贵不在算法，在<b>驻留</b>：训练时同时活着四份模型——策略（要更新）、参考（只为算 KL，不动）、奖励模型（打分，不动）、critic（要更新）。DPO/GRPO 一类新方法的流行，很大程度就是在砍这份账单：</p>
+
+        <div class="widget" id="w4">
+          <div class="w-head"><span class="w-label">交互 · 显存账单对比</span><span class="w-note">切换方案看构成</span></div>
+          <div class="w-body"></div>
+          <div class="w-foot">怎么读：<b>参考与奖励模型虽不训练，但必须可前向</b>；critic 是个完整尺寸的第二模型——这就是"去掉 critic"在工程上如此诱人的原因。</div>
+        </div>
+
+        <h2>生产实践：超参与诊断清单</h2>
+        <table class="tbl">
+          <tr><th>参数</th><th>常用值</th><th>作用与踩坑</th></tr>
+          <tr><td>clip range ε</td><td>0.2（0.1-0.3）</td><td>调小更稳但学得慢；别和"KL 惩罚"重复设紧</td></tr>
+          <tr><td>KL 系数 β</td><td>0.01-0.1（可自适应）</td><td>自适应版更常用：KL 高→加罚，KL 低→减罚</td></tr>
+          <tr><td>批大小 / 小批</td><td>rollout 512-4096 条；小批 64</td><td>一批数据更新 1-4 个 epoch，再多就明显跑偏</td></tr>
+          <tr><td>优势归一化</td><td>批内标准化</td><td>不做的话步长随奖励尺度漂移</td></tr>
+          <tr><td>critic 学习率</td><td>策略的 1-10 倍</td><td>critic 跟不上，优势全是噪声</td></tr>
+        </table>
+        <div class="co co-prod"><span class="co-tag">生产实践</span><p>训练日志里盯四个数：<b>平均奖励</b>（该涨）、<b>KL</b>（该平稳，别爆发）、<b>clip fraction</b>（0.1-0.3 健康；长期接近 0 = 更新能力被浪费；长期很高 = 步子太大）、<b>critic 损失</b>（该收敛，别渐涨）。KL 爆了的标准处置：回滚检查点、增大 KL 罚、把学习率砍半，然后继续。</p></div>
+        <div class="co co-pitfall"><span class="co-tag">常见坑</span><p>奖励上升、人工抽查却变差？"代理奖励"被过优化了（reward hacking）——得上人工抽检、增加 KL 约束、或换更强的奖励模型。<b>指标好 ≠ 产品好，RLHF 的头号教案。</b></p></div>
+
+        <div class="recap">
+          <h3>要点回顾</h3>
+          <ul>
+            <li>PPO = 策略梯度 + 概率比裁剪：允许一批数据多轮更新，但每个动作的概率变化率被卡在 ±ε。</li>
+            <li>目标的 min 结构：想更贪的方向被截停（梯度 0），反向畅通——保守但不僵死。</li>
+            <li>完整目标 = 负裁剪收益 + critic 回归 + 熵奖励（RLHF 另加 KL 惩罚）。</li>
+            <li>优势用 GAE：δ 的 γλ 衰减和；λ∈[0,1] 在偏差与方差之间插值，常用 0.95。</li>
+            <li>成本核心是四个模型同驻显存——DPO/GRPO 等方法的工程动机大多源于此。</li>
+            <li>诊断四件套：奖励、KL、clip fraction、critic 损失。</li>
+          </ul>
+        </div>
+
+        <div class="quiz" id="q1">
+          <div class="w-head"><span class="w-label">自测 · 3 题</span></div>
+          <div class="w-body"></div>
+        </div>
+
+      </article>
+      <aside class="lt-toc" id="lt-toc"></aside>
+    </div>
+    <nav class="lt-pager" id="lt-pager"></nav>
+  </main>
+</div>
+<script src="../assets/katex/katex.min.js"></script>
+<script src="../assets/katex/auto-render.min.js"></script>
+<script src="../assets/course.js"></script>
+<script>
+/* ============ w1 裁剪目标实验室 ============ */
+LT.widget('w1', function (root) {
+  var body = root.querySelector('.w-body');
+  var eps = 0.2, A = 1.0, rCur = 1.2;
+  var sEps = LT.range({ label: '裁剪窗 ε', min: 0.05, max: 0.4, step: 0.01, value: 0.2, fmt: function (v) { return v.toFixed(2); }, oninput: function (v) { eps = v; draw(); } });
+  var sA = LT.range({ label: '优势 A', min: -1, max: 1, step: 0.05, value: 1, fmt: function (v) { return v.toFixed(2); }, oninput: function (v) { A = v; draw(); } });
+  var sR = LT.range({ label: '当前概率比 r', min: 0, max: 2, step: 0.01, value: 1.2, fmt: function (v) { return v.toFixed(2); }, oninput: function (v) { rCur = v; draw(); } });
+  body.appendChild(sEps.el); body.appendChild(sA.el); body.appendChild(sR.el);
+  var cases = LT.h('div', { class: 'cardgrid', style: { marginTop: '6px', gridTemplateColumns: 'repeat(2, minmax(0,1fr))' } }); body.appendChild(cases);
+  var caseBoxes = [];
+  [['A>0，r<1−ε', '好动作但被压低 → 正常往上修'], ['A>0，r>1+ε', '好动作已加够码 → 截停'],
+   ['A<0，r>1+ε', '坏动作但已被推高 → 正常往下压'], ['A<0，r<1−ε', '坏动作已压够 → 截停']].forEach(function (c) {
+    var card = LT.h('div', { class: 'card', style: { padding: '10px 12px' } }, LT.h('h4', { style: { fontSize: '13px', margin: '0 0 3px' } }, c[0]), LT.h('p', { style: { fontSize: '12px' } }, c[1]));
+    caseBoxes.push(card); cases.appendChild(card);
+  });
+  var readout = LT.h('div', { class: 'small', style: { marginTop: '8px' } }); body.appendChild(readout);
+  var chartHost = LT.h('div'); body.insertBefore(chartHost, sEps.el);
+  var ch = LT.chart(chartHost, { h: 250, xr: [0, 2], yr: [-2.15, 2.15], xlabel: '概率比 r = π_new/π_old', ylabel: '目标项' });
+  function objClip(r) { var c = LT.clamp(r, 1 - eps, 1 + eps); return Math.min(r * A, c * A); }
+  function objRaw(r) { return r * A; }
+  function draw() {
+    ch.clear(); ch.axes({ xticks: 4, yticks: 4 });
+    // 裁剪窗背景
+    ch.bars([{ x0: 1 - eps, x1: 1 + eps, v: 2.12, color: LT.C.green, alpha: .07 }, { x0: 1 - eps, x1: 1 + eps, v: -2.12, color: LT.C.green, alpha: .07 }]);
+    var raw = [], clip = [];
+    for (var r = 0; r <= 2.0001; r += 0.02) { raw.push([r, objRaw(r)]); clip.push([r, objClip(r)]); }
+    ch.line(raw, { color: LT.C.slate, width: 1.5, dash: [5, 4], alpha: .85 });
+    ch.line(clip, { color: LT.C.blue, width: 2.6 });
+    ch.text(1.78, objRaw(1.78), '未裁剪（虚线）', { color: LT.C.slate, align: 'right', dx: -4, dy: A >= 0 ? 16 : -8 });
+    ch.text(1.78, objClip(1.78), '裁剪后（实线）', { color: LT.C.blue, align: 'right', dx: -4, dy: A >= 0 ? -8 : 16 });
+    ch.dot(rCur, objClip(rCur), { color: LT.C.amber, r: 5, ring: '#fff' });
+    ch.vline(1 - eps, { dash: [3, 3], color: LT.C.green }); ch.vline(1 + eps, { dash: [3, 3], color: LT.C.green });
+    ch.hline(0, { color: LT.cssvar('--border'), width: 1 });
+    var gradOn, label;
+    if (A > 0.02) {
+      if (rCur > 1 + eps) { gradOn = false; label = '已截停（梯度=0）：好动作的加码到头了'; }
+      else { gradOn = true; label = '梯度畅通：还在按 A 的方向修'; }
+    } else if (A < -0.02) {
+      if (rCur < 1 - eps) { gradOn = false; label = '已截停（梯度=0）：坏动作的压低到头了'; }
+      else { gradOn = true; label = '梯度畅通：还在往下压'; }
+    } else { gradOn = false; label = 'A≈0：动作没有好坏倾向，梯度本来就接近 0'; }
+    // 四种情形高亮
+    var active = -1;
+    if (A > 0.02 && rCur < 1 - eps) active = 0; else if (A > 0.02 && rCur > 1 + eps) active = 1;
+    else if (A < -0.02 && rCur > 1 + eps) active = 2; else if (A < -0.02 && rCur < 1 - eps) active = 3;
+    caseBoxes.forEach(function (c, i) {
+      c.style.borderColor = i === active ? 'var(--hue)' : 'var(--border)';
+      c.style.background = i === active ? 'color-mix(in srgb, var(--hue) 12%, transparent)' : '';
+    });
+    readout.innerHTML = '当前：r = <span class="mono">' + rCur.toFixed(2) + '</span>，A = <span class="mono">' + A.toFixed(2) + '</span>，ε = <span class="mono">' + eps.toFixed(2) + '</span> → ' +
+      '<b style="color:' + (gradOn ? 'var(--ok)' : 'var(--bad)') + '">' + label + '</b>';
+  }
+  ch.setRedraw(draw);
+});
+
+/* ============ w2 一次迭代的解剖 ============ */
+(function () {
+  function flow(list) {
+    return list.map(function (x, i) { return (i ? '<span class="muted"> → </span>' : '') + '<span class="pill">' + x + '</span>'; }).join('');
+  }
+  LT.stepper('w2', {
+    steps: [
+      { label: '① 采样一批 prompt', html: '<p>从指令池（如 512 条）随机取一批 prompt。数据的多样性决定了这批更新"见过多少世界"。</p><p class="mono small">' + flow(['prompt ×512', 'π_old 待命']) + '</p>' },
+      { label: '② 用旧策略生成 rollout', render: function (st) { st.innerHTML = '<p>用当前策略（此刻先冻结为 π_old）为每条 prompt 生成回答。采样温度略高于 0——RLHF 需要多样性来探索。</p><p class="small muted">产物：512 条 (prompt, response, logprob_old) 记录。</p>'; } },
+      { label: '③ 打分：奖励模型 + KL 罚', render: function (st) { st.innerHTML = '<p>每条回答喂给奖励模型得总分 r；再逐 token 扣 KL 罚 \\( \\beta\\cdot\\log(\\pi/\\pi_{\\mathrm{ref}}) \\)，防止跑离参考模型太远。</p><p class="mono small">' + flow(['奖励模型 r', '−β·KL', '= 实际回报']) + '</p>'; } },
+      { label: '④ 算优势（GAE）', render: function (st) { st.innerHTML = '<p>critic 给出每步价值估计，GAE 把 TD 误差加权求和成优势 A_t；批内标准化，防止步长随奖励尺度漂移。</p><p class="small muted">这一步的所有量都用 π_old 的记录算——冻结点定死。</p>'; } },
+      { label: '⑤ 小批多轮更新（clip 生效）', render: function (st) { st.innerHTML = '<p>把 512 条切成小批，重复跑 1-4 个 epoch：每轮用当前 π_θ 重算概率比 r_t，被 clip 截停的样本"停止贡献梯度"，其余照常。</p><p class="small muted">观察量：clip fraction——被截停样本的比例（健康区间 0.1-0.3）。</p>'; } },
+      { label: '⑥ 护栏检查，进入下一轮', render: function (st) { st.innerHTML = '<p>看 KL 是否平稳、奖励是否健康上升；均正常则 π_old ← π_θ，回到 ①。异常则触发回滚或加罚——训练是"闭环控制"，不是一次性的。</p><p class="mono small">' + flow(['检查 KL', '滚动更新', '回到 ①']) + '</p>'; } }
+    ]
+  });
+})();
+
+/* ============ w3 GAE 计算器 ============ */
+LT.widget('w3', function (root) {
+  var body = root.querySelector('.w-body');
+  var REW = [0, 0, 0, 1, 0];        // t=0..3 中间奖励，t=4 终局
+  var VAL = [0.30, 0.45, 0.60, 0.80, 0]; // V(s_t)，V(s_4)=0（终局）
+  var gamma = 0.99, lam = 0.95;
+  var sG = LT.range({ label: '折扣 γ', min: 0.8, max: 1, step: 0.01, value: 0.99, fmt: function (v) { return v.toFixed(2); }, oninput: function (v) { gamma = v; calc(); } });
+  var sL = LT.range({ label: 'GAE λ', min: 0, max: 1, step: 0.05, value: 0.95, fmt: function (v) { return v.toFixed(2); }, oninput: function (v) { lam = v; calc(); } });
+  body.appendChild(sG.el); body.appendChild(sL.el);
+  var host = LT.h('div'); body.appendChild(host);
+  var readout = LT.h('div', { class: 'small muted', style: { marginTop: '8px' } }); body.appendChild(readout);
+  function calc() {
+    var T = 4, delta = [], adv = new Array(T).fill(0);
+    for (var t = 0; t < T; t++) delta.push(REW[t] + gamma * VAL[t + 1] - VAL[t]);
+    for (var t2 = T - 1; t2 >= 0; t2--) {
+      var s = 0, w = 1;
+      for (var l = 0; t2 + l < T; l++) { s += w * delta[t2 + l]; w *= gamma * lam; }
+      adv[t2] = s;
+    }
+    var html = '<table class="tbl"><tr><th>步 t</th><th class="num">奖励 r</th><th class="num">V(sₜ)</th><th class="num">δₜ = r+γV′−V</th><th class="num">优势 Aₜ</th></tr>';
+    for (var i = 0; i < T; i++) {
+      html += '<tr><td>' + i + '</td><td class="num">' + REW[i].toFixed(2) + '</td><td class="num">' + VAL[i].toFixed(2) + '</td><td class="num">' + delta[i].toFixed(3) + '</td><td class="num"><b>' + adv[i].toFixed(3) + '</b></td></tr>';
+    }
+    html += '</table>';
+    host.innerHTML = html;
+    var mc = 0; // λ=1 的整段回报（除 γ 折扣外的近似对照）
+    for (var t3 = 0; t3 < T; t3++) mc += Math.pow(gamma, t3) * REW[t3];
+    readout.innerHTML = 'A₀ = <b style="color:var(--hue)">' + adv[0].toFixed(3) + '</b> ｜ λ→0：只信一步（=δ₀），偏差大方差小；λ→1：接近整段回报（≈' + (mc - VAL[0]).toFixed(3) + '−V₀ 起算），无偏但方差大。RLHF 常用 0.95 折中。';
+  }
+  calc();
+});
+
+/* ============ w4 显存账单对比 ============ */
+LT.widget('w4', function (root) {
+  var body = root.querySelector('.w-body');
+  // 以 7B 模型、fp16 权重 + AdamW 训练态为口径（示意量级：权重14G、梯度14G、优化器56G，激活粗略计入）
+  var MODEL_W = 14, OPT = 56, GRAD = 14, ACT = 6; // GB
+  var modes = [
+    { name: 'PPO（四模型俱全）', items: [
+      { k: '策略 π（训练中）', v: MODEL_W + OPT + GRAD + ACT },
+      { k: '参考 π_ref（仅前向）', v: MODEL_W },
+      { k: '奖励模型 RM（仅前向）', v: MODEL_W },
+      { k: 'critic V（训练中）', v: MODEL_W + OPT + GRAD }
+    ]},
+    { name: 'PPO 去 critic → GRPO 式', items: [
+      { k: '策略 π（训练中）', v: MODEL_W + OPT + GRAD + ACT },
+      { k: '参考 π_ref（仅前向）', v: MODEL_W },
+      { k: '奖励模型 RM（仅前向）', v: MODEL_W }
+    ]},
+    { name: 'DPO（两模型）', items: [
+      { k: '策略 π（训练中）', v: MODEL_W + OPT + GRAD + ACT },
+      { k: '参考 π_ref（仅前向）', v: MODEL_W }
+    ]}
+  ];
+  var seg = LT.seg(modes.map(function (m) { return m.name.split('（')[0]; }), { onchange: function (v, i) { show(i); } });
+  body.appendChild(seg.el);
+  var host = LT.h('div', { style: { marginTop: '10px' } }); body.appendChild(host);
+  var full = modes[0].items.reduce(function (a, b) { return a + b.v; }, 0);
+  function show(i) {
+    var m = modes[i], tot = m.items.reduce(function (a, b) { return a + b.v; }, 0);
+    host.innerHTML = '';
+    var hb = LT.h('div', { class: 'hbars' });
+    m.items.forEach(function (it) {
+      hb.appendChild(LT.h('div', { class: 'hb' },
+        LT.h('span', { class: 'small' }, it.k),
+        LT.h('i', { style: { width: (it.v / full * 100).toFixed(1) + '%' } }),
+        LT.h('b', null, it.v + ' GB')));
+    });
+    host.appendChild(hb);
+    host.appendChild(LT.h('p', { class: 'small', style: { margin: '8px 0 0' } }, '本方案合计 ≈ <b style="color:var(--hue)">' + tot + ' GB</b>' +
+      (tot < full ? '，比四模型方案省 <b>' + (full - tot) + ' GB（' + Math.round((1 - tot / full) * 100) + '%）</b>' : '') + '。'));
+  }
+  show(0);
+});
+
+/* ============ 自测 ============ */
+LT.quiz('q1', { questions: [
+  { q: '优势 A>0（好动作）时，什么条件下这个样本的梯度被 clip 截停？', opts: ['r < 1−ε', 'r > 1+ε', '任意 r，只要 A>0 都截停'], a: 1,
+    why: 'A>0 想提高概率（推大 r）。r 超过 1+ε 后，clip 项成为常数，min 取常数项——目标对 r 的梯度为 0，继续推没有任何收益。反向（r 被压低）不截停，这是非对称设计。' },
+  { q: 'RLHF-PPO 里为什么参考模型 π_ref 不参与训练？', opts: ['参考模型太大训不动', '它只是 KL 惩罚的"锚点"，冻结才能给出稳定的距离度量', '它只在推理时用'], a: 1,
+    why: 'KL(π‖π_ref) 衡量"跑离起点的距离"。参照系必须冻结，否则距离没有意义——就像"位移"必须有固定原点。' },
+  { q: '训练日志里 clip fraction 长期接近 0，最可能意味着？', opts: ['训练极其健康', '更新能力被浪费：策略几乎每次都在裁剪窗内，或许 ε 设太宽或学习率太小', 'reward 被黑'], a: 1,
+    why: 'clip fraction 健康区间约 0.1-0.3：说明"多数样本正常、少数被截停"。长期趋 0 说明裁剪几乎从不生效——太多更新预算没花出去。' }
+]});
+</script>
+</body>
+</html>

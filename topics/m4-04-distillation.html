@@ -1,0 +1,310 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>知识蒸馏 · LLM 全景互动课程</title>
+<script>try{if(localStorage.getItem('lt.theme')==='light')document.documentElement.dataset.theme='light'}catch(e){}</script>
+<link rel="stylesheet" href="../assets/katex/katex.min.css">
+<link rel="stylesheet" href="../assets/course.css">
+</head>
+<body data-topic="m4-04" data-module="4">
+<div class="lt-shell">
+  <aside class="lt-sidebar" id="lt-sidebar"></aside>
+  <div class="lt-sidebar-scrim" id="lt-scrim"></div>
+  <main class="lt-main">
+    <header class="lt-topbar" id="lt-topbar"></header>
+    <div class="lt-body">
+      <article class="lt-article" id="lt-article">
+
+        <div class="hero">
+          <div class="hero-band">
+            <div class="hero-kicker">模块 4 · 推理与部署 · 第 30 课</div>
+            <h1>知识蒸馏</h1>
+            <div class="hero-sub">老师给的不是一个对错标签，而是“所有选项各有多少可能”——这份暗知识才是要学的东西。</div>
+            <div class="hero-en">Knowledge Distillation · 软标签、KL 方向与 on-policy 蒸馏</div>
+          </div>
+          <div class="hero-body">
+            <div class="co co-intuition"><span class="co-tag">一句话直觉</span><p>硬标签只说“这是猫”；老师的软分布还会说“有点像狗、有一点点像狐狸、完全不像车”。<strong>这份“像谁、有多像”的相对关系，就是暗知识</strong>。让学生模仿整张分布，比只背一个答案学到的多得多。</p></div>
+            <div class="co co-note"><span class="co-tag">前置知识</span><p><a href="m1-09-sft.html">《监督微调 SFT》</a>（用示范数据教行为）+ <a href="m3-06-rlvr.html">《RLVR》</a>（可验证奖励）。蒸馏既可以发生在 SFT 阶段，也可以用来迁移推理能力。</p></div>
+            <div class="co co-analogy"><span class="co-tag">打个比方</span><p>像老厨师带徒弟：如果只告诉徒弟“这道菜是红烧肉”，徒弟只知道一个名字；如果让他尝一口，并告诉他“七分像红烧肉、两分像东坡肉、一分像糖醋排骨”，他就理解了调味之间的谱系。软标签就是那口“尝味道”。</p></div>
+          </div>
+        </div>
+
+        <h2>软标签：一张概率表里藏着类别间的关系</h2>
+        <p>普通分类训练用的是 one-hot 标签：猫=1，其余全 0。老师的输出却是一整张分布：猫 0.83、狗 0.11、狐 0.04、车 0.001……这些非零的小概率不是噪声，而是<strong>老师对“相似性”的判断</strong>。学生如果只学 one-hot，会把“狗”和“车”一视同仁地压下去；如果学软分布，它会知道“狗”应该比“车”更接近“猫”。</p>
+        <p>Hinton 等人在 2015 年把这件事写成了标准配方：用带温度 \(T\) 的 softmax 把老师的 logits 软化，让学生同时拟合软目标与真实标签：</p>
+        \[ \mathcal{L}=\alpha\cdot \mathrm{CE}\bigl(y,\,p_s\bigr)+(1-\alpha)\cdot T^2\cdot \mathrm{KL}\bigl(p_t^{T}\,\|\,p_s^{T}\bigr) \]
+        <p>其中 \(p_t^T=\mathrm{softmax}(z_t/T)\) 是老师的软目标，\(p_s^T\) 是学生在同一温度下的预测。\(T^2\) 是为了在改变温度时保持梯度量级大致不变；\(\alpha\) 平衡“学真标签”和“学老师”。</p>
+
+        <div class="widget" id="w1">
+          <div class="w-head"><span class="w-label">交互 · 软标签实验室</span><span class="w-note">拖温度 T · 训练两个学生对比</span></div>
+          <div class="w-body"></div>
+          <div class="w-foot">怎么读：<b>硬标签学生最后变成一根独苗（猫≈100%）</b>；软标签学生学到的是一条有坡度的曲线——狗、狐仍然保留合理概率。温度越高，老师目标越平，学生学到的“相似性”越分散。</div>
+        </div>
+
+        <details class="reveal">
+          <summary>先猜一猜：温度 T 越高，学生学到的“知识”越多吗？</summary>
+          <p>不是。温度只是把老师的分布<strong>摊平</strong>，让原本被大 logit 掩盖的小概率露出来。T 太低，软目标和 one-hot 差不多，暗知识没露头；T 太高，分布接近均匀，连“猫最重要”这个主信号都被稀释。常用 T 在 2-4 之间（视觉任务常见 2-5，语言模型视 logits 尺度而定），要按验证集调。</p>
+        </details>
+
+        <h2>温度：把暗知识从分布的尾巴里挤出来</h2>
+        <p>为什么需要温度？因为老师往往“太自信”：最大 logit 比第二名高很多时，softmax 之后第二名只有千分之几，软目标和 one-hot 几乎没差别，学生学不到相似性。除以 \(T\) 之后，logit 差距缩小，尾巴被抬起来，<strong>类别之间的相对关系变得可见</strong>。</p>
+        <p>温度也不是越高越好。\(T\to\infty\) 时所有类别趋于均匀，学生只能学到“大家都一样”，主次信息丢光。所以温度是一个“显影液浓度”：太低看不清暗部，太高整张照片发灰。实践中常把软目标损失与硬标签损失混着用，硬标签负责“别跑偏”，软目标负责“学关系”。</p>
+        <div class="co co-math"><span class="co-tag">尺度提醒</span><p>不同模型的 logits 尺度差很多：同样叫“T=3”，在一个模型上可能刚好，在另一个模型上可能已经把分布摊成均匀。做蒸馏时先画一下老师在不同 T 下的分布，再定温度，别直接抄论文里的数字。</p></div>
+
+        <h2>三种蒸馏语言模型的做法</h2>
+        <p>到了 LLM 时代，“蒸馏”这个词覆盖了三条很不一样的管线：</p>
+        <ul>
+          <li><strong>词表级 logits 蒸馏：</strong>在每个位置对齐老师和学生的下一 token 分布，做 KL。信号最丰富，但要求同一 tokenizer、能拿到老师 logits，存储与计算都贵。</li>
+          <li><strong>序列级蒸馏：</strong>让老师生成回答，学生拿这些文本做 SFT。只需要文本，不需要老师的内部概率，工程上最简单、扩展性最好；DeepSeek-R1 蒸馏小模型、Gemma 系列从更大教师蒸馏，走的都是这类路线（具体配方各有权重与筛选）。</li>
+          <li><strong>思维链蒸馏：</strong>老师不只给答案，还给完整的推理过程，学生学“怎么想”。这是把大模型推理能力迁移到小模型的主要手段；风险是老师的错误步骤也会被一起学走。</li>
+        </ul>
+        <p>三条路线可以叠加：先用序列级数据打底，再用 logits 蒸馏精修，最后用 CoT 数据补推理。选择哪条，取决于你手里有什么（老师 logits？老师生成预算？）、学生有多小、以及目标是“像老师”还是“会做题”。</p>
+
+        <div class="widget" id="w3">
+          <div class="w-head"><span class="w-label">交互 · 蒸馏管线对比</span><span class="w-note">点「下一步」逐条看</span></div>
+          <div class="w-body"></div>
+          <div class="w-foot">怎么读：<b>四条路线的“信息量 / 成本 / 风险”各不相同</b>。没有哪条绝对最好，只有和你的数据、算力、目标匹配不匹配。</div>
+        </div>
+
+        <h2>KL 的方向：前向覆盖，反向锁定</h2>
+        <p>KL 散度不对称：\(\mathrm{KL}(p\|q)\neq \mathrm{KL}(q\|p)\)。这个不对称在蒸馏里不是数学细节，而是<strong>两种完全不同的学习性格</strong>。</p>
+        <ul>
+          <li><strong>前向 KL：\(\mathrm{KL}(p_t\|p_s)=\sum_x p_t\log\frac{p_t}{p_s}\)</strong>，期望在老师分布上取。只要老师认为某处有概率（\(p_t&gt;0\)），学生就不能把那里设成 0，否则 \(\log\) 爆炸。结果是学生<strong>尽量覆盖老师的全部峰</strong>（mode-covering），宁可把概率铺宽一点，也不漏掉任何老师认为可能的地方。</li>
+          <li><strong>反向 KL：\(\mathrm{KL}(p_s\|p_t)=\sum_x p_s\log\frac{p_s}{p_t}\)</strong>，期望在学生分布上取。学生只对自己有概率的地方负责：它可以<strong>忽略老师的某些峰</strong>，但绝不能在自己有概率、老师几乎为 0 的地方乱放概率。结果是学生倾向于<strong>锁定一个峰</strong>（mode-seeking），放弃它覆盖不了的部分。</li>
+        </ul>
+        <p>标准 Hinton 蒸馏用的是前向 KL（老师当目标）。但在生成式语言模型里，老师的分布有很长的尾巴，学生容量有限，前向 KL 会逼学生去覆盖那些它根本学不会的低概率区域，反而把主峰学糊。一些 LLM 蒸馏工作（如 MiniLLM）因此改用反向 KL，让学生专注于老师的高概率模式。代价是学生可能只学到老师的一部分能力——这正是“覆盖”与“锁定”的取舍。</p>
+
+        <div class="widget" id="w2">
+          <div class="w-head"><span class="w-label">交互 · 前向 KL vs 反向 KL</span><span class="w-note">切换方向 · 点「训练 100 步」</span></div>
+          <div class="w-body"></div>
+          <div class="w-foot">怎么读：<b>老师是两个峰，学生只能用一个高斯去拟合</b>。前向 KL 会把学生拉宽、盖住两个峰（中间也铺了概率）；反向 KL 会收缩到其中一个峰、放弃另一个。示意实验，学生模型被刻意限制成单峰，才能看清方向差异。</div>
+        </div>
+
+        <h2>on-policy 蒸馏：让学生自己犯错再纠正</h2>
+        <p>序列级蒸馏有个隐蔽的问题：训练时学生看到的是<strong>老师写的前缀</strong>（teacher forcing），推理时看到的却是<strong>自己写的前缀</strong>。一旦学生写错一步，后面的上下文就进入了一个训练时从没见过的状态，错误会像滚雪球一样放大。这就是<strong>暴露偏差（exposure bias）</strong>。</p>
+        <p><strong>on-policy 蒸馏</strong>换了个做法：让学生自己生成轨迹，再让老师在这些“学生自己走出来的状态”上给每个位置打分布，学生就地纠正。这样训练分布和推理分布对齐，学生学会的不只是“在正确前缀下怎么接”，还有“写歪了怎么拉回来”。GKD 等工作系统研究了这条路线，发现 on-policy 数据配合前向 KL 或广义 JSD，效果明显优于纯 off-policy。</p>
+        <p>代价是贵：学生每生成一段，老师都要完整前向一遍；而且老师在学生写出的奇怪前缀上可能也不确定，给出的信号未必可靠。所以工程上会在“on-policy 的比例、序列长度、老师调用次数”之间折中，常见做法是混合使用老师生成数据与学生生成数据。</p>
+        <p>换个角度看，on-policy 蒸馏其实站在监督学习和强化学习的交界：它不像 RL 那样只用标量奖励，而是拿到老师逐位置的完整分布；又不像普通 SFT 那样只模仿固定轨迹，而是让学生自己探索状态。也正因为如此，它常被用来做“RL 之后的能力固化”——先把探索到的好行为用 on-policy 数据教给学生，再决定要不要继续跑 RL。</p>
+
+        <div class="widget" id="w4">
+          <div class="w-head"><span class="w-label">交互 · 暴露偏差的复利</span><span class="w-note">拖动每步正确率 · 看 20 步后还剩多少</span></div>
+          <div class="w-body"></div>
+          <div class="w-foot">怎么读：<b>每步 95% 看起来很高，连续 20 步全对的概率只剩三成多</b>。off-policy 训练只见过“全对前缀”这条线，推理时却要面对这些越走越偏的状态；on-policy 蒸馏就是要把训练拉到偏掉的状态上去。</div>
+        </div>
+
+        <h2>生产实践：蒸馏什么时候有用、什么时候到顶</h2>
+        <p>蒸馏最直接的用途是<strong>降本</strong>：把大模型的能力压进小模型，换更低的延迟、更小的显存、更便宜的单次调用。它也是“能力迁移”的手段：把推理模型的长 CoT 教给小模型，让小模型在没有 RL 的情况下获得类似的问题拆解习惯。</p>
+        <p>要把它和另外两种压缩手段分开看：<strong>量化</strong>是保留同一套参数、用更少的比特存；<strong>剪枝</strong>是删掉一部分权重或结构；<strong>蒸馏</strong>则是换一个更小的学生模型，用老师的输出重新训练。三者可以叠加：先蒸馏出小模型，再量化到 4 比特，部署成本还能继续降。</p>
+        <p>但它有明确的上限。第一是<strong>容量差</strong>：学生太小，老师的分布再丰富也装不下；第二是<strong>教师噪声</strong>：老师写错的步骤、过度自信的软目标都会被学走；第三是<strong>分布覆盖</strong>：训练数据没覆盖的领域，学生不会因为“像老师”就自动会。最后还有成本：on-policy 蒸馏要反复调用老师，token 账单可能比想象中高。</p>
+
+        <div class="co co-prod"><span class="co-tag">生产实践</span><p>做 LLM 蒸馏时先问三个问题：<b>老师是谁、学生多大、目标是什么</b>。追求“像老师”就用 logits 蒸馏 + 前向 KL；追求“会做题”就用 CoT 数据 + 结果筛选；追求“便宜可用”就序列级 SFT 打底。上线前别只看“和老师的一致率”，要看下游任务、长尾输入和安全性——学生可能完美模仿老师的缺点。</p></div>
+        <div class="co co-pitfall"><span class="co-tag">常见坑</span><p>用 one-hot 数据做“蒸馏”只是普通 SFT，别把两者混为一谈；温度抄了论文却没看自己模型的 logits 尺度；on-policy 比例调得太高，老师在被学生带偏的前缀上给出噪声，反而把学生教坏。还有一个法务坑：老师的输出可能受使用条款限制，商用前要确认许可。</p></div>
+
+        <div class="recap">
+          <h3>要点回顾</h3>
+          <ul>
+            <li>软标签携带“类别相似性”的暗知识，比 one-hot 多得多；蒸馏就是让学生拟合整张分布。</li>
+            <li>温度把老师分布摊平、露出尾巴；太低学不到关系，太高连主次都丢了，常用 T≈2-4。</li>
+            <li>LLM 蒸馏三条路：词表级 logits、序列级 SFT、思维链蒸馏；可叠加使用。</li>
+            <li>前向 KL(teacher‖student) 是 mode-covering，逼学生覆盖所有峰；反向 KL 是 mode-seeking，允许放弃覆盖不了的峰。</li>
+            <li>on-policy 蒸馏让学生在自己的状态上接受老师纠正，缓解暴露偏差，但老师调用成本高。</li>
+            <li>蒸馏的上限受学生容量、教师噪声与数据覆盖约束；别把“像老师”当成“比老师强”。</li>
+          </ul>
+        </div>
+
+        <div class="quiz" id="q1">
+          <div class="w-head"><span class="w-label">自测 · 4 题</span></div>
+          <div class="w-body"></div>
+        </div>
+
+      </article>
+      <aside class="lt-toc" id="lt-toc"></aside>
+    </div>
+    <nav class="lt-pager" id="lt-pager"></nav>
+  </main>
+</div>
+<script src="../assets/katex/katex.min.js"></script>
+<script src="../assets/katex/auto-render.min.js"></script>
+<script src="../assets/course.js"></script>
+<script>
+/* ============ w1 软标签实验室 ============ */
+LT.widget('w1', function (root) {
+  var body = root.querySelector('.w-body');
+  var TOK = ['猫', '狗', '狐', '车', '树', '鱼', '鸟', '杯'];
+  var TEACHER = [4.0, 2.0, 1.0, -1.0, -1.5, -2.0, -2.5, -3.0];
+  var INIT = [0.8, 0.6, 0.4, -0.3, -0.6, -0.8, -1.0, -1.2];
+  var T = 3;
+  var zHard = INIT.slice(), zSoft = INIT.slice(), trained = 0;
+  var sT = LT.range({ label: '温度 T', min: 1, max: 6, step: 0.5, value: T, fmt: function (v) { return v.toFixed(1); }, oninput: function (v) { T = v; reset(); } });
+  body.appendChild(sT.el);
+  var btnRow = LT.h('div', { class: 'flexrow', style: { marginTop: '8px' } });
+  btnRow.appendChild(LT.btn('训练 400 步', function () { train(400); }, { kind: 'primary' }));
+  btnRow.appendChild(LT.btn('重置', function () { reset(); }));
+  body.appendChild(btnRow);
+  var host = LT.h('div', { style: { display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0,1fr))', gap: '12px', marginTop: '10px' } });
+  body.appendChild(host);
+  var readout = LT.h('div', { class: 'small', style: { marginTop: '8px', lineHeight: '1.7' } });
+  body.appendChild(readout);
+
+  function train(iters) {
+    for (var it = 0; it < iters; it++) {
+      var pH = LT.softmax(zHard, 1);
+      for (var i = 0; i < 8; i++) zHard[i] -= 1.2 * (pH[i] - (i === 0 ? 1 : 0));
+      var pT = LT.softmax(TEACHER, T), pS = LT.softmax(zSoft, 1);
+      for (var j = 0; j < 8; j++) zSoft[j] -= 1.2 * (pS[j] - pT[j]);
+    }
+    trained += iters;
+    draw();
+  }
+  function reset() { zHard = INIT.slice(); zSoft = INIT.slice(); trained = 0; draw(); }
+  function panel(title, color, probs) {
+    var col = LT.h('div');
+    col.appendChild(LT.h('div', { class: 'small', style: { fontWeight: '600', marginBottom: '6px' } }, title));
+    var hb = LT.h('div', { class: 'hbars' });
+    var mx = Math.max.apply(null, probs);
+    for (var i = 0; i < 8; i++) {
+      hb.appendChild(LT.h('div', { class: 'hb' },
+        LT.h('span', { class: 'small' }, TOK[i]),
+        LT.h('i', { style: { width: (probs[i] / mx * 100).toFixed(1) + '%', background: color } }),
+        LT.h('b', { class: 'small' }, (probs[i] * 100).toFixed(0) + '%')));
+    }
+    col.appendChild(hb);
+    return col;
+  }
+  function draw() {
+    var pT = LT.softmax(TEACHER, T), pHard = LT.softmax(zHard, 1), pSoft = LT.softmax(zSoft, 1);
+    host.innerHTML = '';
+    host.appendChild(panel('老师软目标（T=' + T.toFixed(1) + '）', LT.C.amber, pT));
+    host.appendChild(panel('硬标签学生（one-hot）', LT.C.slate, pHard));
+    host.appendChild(panel('软标签学生', LT.C.green, pSoft));
+    var klH = 0, klS = 0;
+    for (var i = 0; i < 8; i++) {
+      klH += pT[i] * Math.log(pT[i] / Math.max(1e-9, pHard[i]));
+      klS += pT[i] * Math.log(pT[i] / Math.max(1e-9, pSoft[i]));
+    }
+    readout.innerHTML = '训练 <b>' + trained + '</b> 步 ｜ 与老师软目标的 KL：硬标签学生 <b>' + klH.toFixed(2) + '</b>，软标签学生 <b style="color:var(--hue)">' + klS.toFixed(2) + '</b>' +
+      '<br>硬标签只学“猫=1”，狗/狐被无差别压到 0；软标签学到的是<b>有坡度的相似性</b>。温度越高，老师目标越平，学生学到的分布也越平——这就是“暗知识”的显影过程。';
+  }
+  draw();
+});
+
+/* ============ w2 前向 KL vs 反向 KL ============ */
+LT.widget('w2', function (root) {
+  var body = root.querySelector('.w-body');
+  var N = 200, X = [], dx = 8 / (N - 1);
+  for (var i = 0; i < N; i++) X.push(-4 + i * dx);
+  function gauss(x, m, s) { return Math.exp(-0.5 * Math.pow((x - m) / s, 2)) / (s * Math.sqrt(2 * Math.PI)); }
+  var p0 = [], ps = 0;
+  X.forEach(function (x) { var v = 0.6 * gauss(x, -2.2, 0.45) + 0.4 * gauss(x, 2.2, 0.45); p0.push(v); ps += v; });
+  var P = p0.map(function (v) { return v / ps; });
+  var mu = -1.5, sigma = 1.2, steps = 0, dir = 0;
+  var seg = LT.seg(['前向 KL（覆盖）', '反向 KL（锁定）'], { onchange: function (v) { dir = v; reset(); } });
+  body.appendChild(seg.el);
+  var btnRow = LT.h('div', { class: 'flexrow', style: { marginTop: '8px' } });
+  btnRow.appendChild(LT.btn('训练 100 步', function () { train(100); }, { kind: 'primary' }));
+  btnRow.appendChild(LT.btn('重置', function () { reset(); }));
+  body.appendChild(btnRow);
+  var chartHost = LT.h('div', { style: { marginTop: '8px' } });
+  body.appendChild(chartHost);
+  var legendHost = LT.h('div'); body.appendChild(legendHost);
+  LT.legend(legendHost, [{ color: LT.C.amber, label: '老师分布（双峰）' }, { color: LT.C.cyan, label: '学生（单峰高斯）' }]);
+  var readout = LT.h('div', { class: 'small', style: { marginTop: '6px', lineHeight: '1.7' } });
+  body.appendChild(readout);
+  var ch = LT.chart(chartHost, { h: 240, xr: [-4, 4], yr: [0, 1.0], xlabel: 'x', ylabel: '密度' });
+
+  function student(m, s) {
+    var q = X.map(function (x) { return gauss(x, m, s); });
+    var z = q.reduce(function (a, b) { return a + b; }, 0) || 1e-12;
+    return q.map(function (v) { return v / z; });
+  }
+  function lossF(m, s) { var q = student(m, s), L = 0; for (var i = 0; i < N; i++) L += P[i] * Math.log((P[i] + 1e-12) / (q[i] + 1e-12)); return L * dx; }
+  function lossR(m, s) { var q = student(m, s), L = 0; for (var j = 0; j < N; j++) if (q[j] > 1e-12) L += q[j] * Math.log(q[j] / (P[j] + 1e-12)); return L * dx; }
+  function loss(m, s) { return dir === 0 ? lossF(m, s) : lossR(m, s); }
+  function train(iters) {
+    var lrMu = 1.0, lrS = 2.0, h = 0.01;
+    for (var it = 0; it < iters; it++) {
+      var sg = Math.exp(Math.log(sigma));
+      var gm = (loss(mu + h, sg) - loss(mu - h, sg)) / (2 * h);
+      var gs = (loss(mu, Math.exp(Math.log(sg) + h)) - loss(mu, Math.exp(Math.log(sg) - h))) / (2 * h);
+      mu -= lrMu * gm;
+      sigma = Math.exp(Math.log(sigma) - lrS * gs);
+      sigma = Math.max(0.22, Math.min(2.4, sigma));
+      mu = Math.max(-3.4, Math.min(3.4, mu));
+    }
+    steps += iters;
+    draw();
+  }
+  function reset() { mu = -1.5; sigma = 1.2; steps = 0; draw(); }
+  function draw() {
+    var q = student(mu, sigma);
+    ch.clear();
+    ch.axes({ xticks: 4, yticks: 4, xfmt: function (v) { return v.toFixed(0); }, yfmt: function (v) { return v.toFixed(1); } });
+    var tp = X.map(function (x, i) { return [x, P[i]]; });
+    ch.area(tp, { color: LT.C.amber, alpha: 0.22 });
+    ch.line(tp, { color: LT.C.amber, width: 2 });
+    var sp = X.map(function (x, i2) { return [x, q[i2]]; });
+    ch.line(sp, { color: LT.C.cyan, width: 2.6 });
+    ch.vline(-2.2, { dash: [3, 3], color: LT.C.slate }); ch.vline(2.2, { dash: [3, 3], color: LT.C.slate });
+    readout.innerHTML = (dir === 0 ? '<b>前向 KL</b>：学生被推向“覆盖两个峰”' : '<b>反向 KL</b>：学生被推向“锁定一个峰”') +
+      ' ｜ 训练 ' + steps + ' 步 ｜ μ = <b>' + mu.toFixed(2) + '</b>，σ = <b>' + sigma.toFixed(2) + '</b> ｜ 损失 = ' + loss(mu, sigma).toExponential(2) +
+      '<br>' + (dir === 0 ? '学生变宽、居中，代价是中间区域也铺了概率（老师那里其实接近 0）。' : '学生收缩到左侧峰，放弃右侧峰——它不为“自己没有概率的地方”负责。');
+  }
+  ch.setRedraw(draw);
+});
+
+/* ============ w3 蒸馏管线对比 ============ */
+(function () {
+  function flow(list) {
+    return list.map(function (x, i) { return (i ? '<span class="muted"> → </span>' : '') + '<span class="pill">' + x + '</span>'; }).join('');
+  }
+  LT.stepper('w3', {
+    steps: [
+      { label: '① 词表级 logits 蒸馏', html: '<p>在每个 token 位置对齐老师和学生的下一 token 分布，最小化 KL。信号最丰富——每个位置都有整张词表的信息，而不只是一个“正确答案”。</p><p class="small muted">限制：必须同一 tokenizer；要能拿到老师的 logits；存储和传输成本高。适合“同家族、同词表”的压缩。</p>' + '<p class="mono small">' + flow(['同一前缀', '老师 logits', '学生 logits', '逐位置 KL']) + '</p>' },
+      { label: '② 序列级蒸馏（SFT）', render: function (st) { st.innerHTML = '<p>让老师生成回答，学生把这些文本当作 SFT 数据。只需要文本，不需要老师的内部概率，可以离线批量生产，扩展性最好。</p><p class="small muted">这也是很多“蒸馏版小模型”的真实做法：本质是高质量合成数据的监督微调。缺点是只有“最终文本”这一层信号，学不到老师的犹豫与相似性。</p>'; } },
+      { label: '③ 思维链蒸馏', render: function (st) { st.innerHTML = '<p>老师不只给答案，还给完整的推理过程；学生学“怎么一步步想”。DeepSeek-R1 把长 CoT 蒸馏给 Qwen/Llama 小模型，就是这条路线。</p><p class="small muted">关键在筛选：只保留答案正确、过程通顺的轨迹。老师的错误步骤、绕圈、格式混乱都会被一起学走。</p><p class="mono small">' + flow(['题目', '老师长 CoT', '筛正确且通顺', '学生 SFT']) + '</p>'; } },
+      { label: '④ on-policy 蒸馏', render: function (st) { st.innerHTML = '<p>学生先自己生成轨迹，老师在这些“学生自己走出来的前缀”上给逐位置分布，学生就地纠正。训练分布与推理分布对齐，缓解暴露偏差。</p><p class="small muted">代价：每段学生轨迹都要老师前向一遍，token 成本高；老师在奇怪前缀上也可能不确定。常与 off-policy 数据混合使用。</p><p class="mono small">' + flow(['学生生成', '老师逐位置打分', '学生更新', '再生成']) + '</p>'; } }
+    ]
+  });
+})();
+
+/* ============ w4 暴露偏差 ============ */
+LT.widget('w4', function (root) {
+  var body = root.querySelector('.w-body');
+  var a = 0.95;
+  var sA = LT.range({ label: '每步正确率 a', min: 0.90, max: 0.999, step: 0.001, value: a, fmt: function (v) { return (v * 100).toFixed(1) + '%'; }, oninput: function (v) { a = v; draw(); } });
+  body.appendChild(sA.el);
+  var chartHost = LT.h('div', { style: { marginTop: '8px' } });
+  body.appendChild(chartHost);
+  var readout = LT.h('div', { class: 'small', style: { marginTop: '6px' } });
+  body.appendChild(readout);
+  var ch = LT.chart(chartHost, { h: 220, xr: [1, 20], yr: [0, 1.05], xlabel: '连续生成到第 t 个 token', ylabel: '前缀仍全对的概率' });
+  function draw() {
+    ch.clear();
+    ch.axes({ xticks: 4, yticks: 4, xfmt: function (v) { return String(Math.round(v)); }, yfmt: function (v) { return (v * 100).toFixed(0) + '%'; } });
+    var pts = [];
+    for (var t = 1; t <= 20; t++) pts.push([t, Math.pow(a, t)]);
+    ch.line(pts, { color: LT.C.violet, width: 2.6 });
+    ch.hline(1, { dash: [5, 4], color: LT.C.slate, label: 'off-policy 训练只见过这条线' });
+    ch.dot(20, Math.pow(a, 20), { color: LT.C.red, r: 5, ring: '#fff' });
+    readout.innerHTML = '每步 ' + (a * 100).toFixed(1) + '% 正确 → 连续 20 步仍全对的概率 ≈ <b style="color:var(--hue)">' + (Math.pow(a, 20) * 100).toFixed(1) + '%</b>。' +
+      '推理时一旦走到这些“偏掉”的前缀，off-policy 学生就没见过类似状态；on-policy 蒸馏相当于把这些状态也纳入训练。';
+  }
+  ch.setRedraw(draw);
+});
+
+/* ============ 自测 ============ */
+LT.quiz('q1', { questions: [
+  { q: '“暗知识（dark knowledge）”指的是什么？', opts: ['老师模型里没被激活的参数', '老师输出分布中非最大类别的相对概率，编码了类别之间的相似性', '训练数据里没有标注的样本'], a: 1,
+    why: '软分布里“狗 0.11、狐 0.04、车 0.001”这些非零小概率，表达了老师对相似度的判断。one-hot 把这些信息全丢了，软标签则把它传给学生。' },
+  { q: '前向 KL(teacher‖student) 与反向 KL(student‖teacher) 的行为差异是？', opts: ['前者 mode-covering（覆盖老师的峰），后者 mode-seeking（锁定一个峰）', '两者完全等价，只是写法不同', '前者只能用于图像，后者只能用于文本'], a: 0,
+    why: '前向 KL 的期望在老师分布上取，老师有概率的地方学生不能为 0，所以学生尽量覆盖所有峰；反向 KL 的期望在学生分布上取，学生可以忽略老师的某些峰，但绝不能在自己有概率、老师没有的地方乱放概率，因此倾向锁定一个峰。' },
+  { q: 'on-policy 蒸馏为什么通常比纯 off-policy 强？', opts: ['因为不需要老师模型', '因为学生在自己生成的状态上接受老师纠正，训练分布更接近推理分布，缓解暴露偏差', '因为它一定不需要任何数据'], a: 1,
+    why: 'off-policy 只用老师写的前缀训练，推理时学生一旦写错就进入没见过的状态；on-policy 让学生自己走、老师在其状态上给分布，等于把“走歪了怎么拉回来”也教了。代价是老师要对学生轨迹反复前向，成本高。' },
+  { q: '用温度 T 做软标签时，T 设得过高会怎样？', opts: ['老师分布趋于均匀，类别间的主次关系被稀释，学生学不到有用的信号', '学生一定会过拟合', '温度只影响推理速度，不影响分布'], a: 0,
+    why: 'T 越大，softmax 越平；T→∞ 时所有类别接近均匀，老师“猫最重要”的主信号也没了。温度要按模型 logits 尺度调，常用 2-4，不是越高越好。' }
+]});
+</script>
+</body>
+</html>

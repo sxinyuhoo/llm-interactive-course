@@ -1,0 +1,377 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>优化与稳定性 · LLM 全景互动课程</title>
+<script>try{if(localStorage.getItem('lt.theme')==='light')document.documentElement.dataset.theme='light'}catch(e){}</script>
+<link rel="stylesheet" href="../assets/katex/katex.min.css">
+<link rel="stylesheet" href="../assets/course.css">
+</head>
+<body data-topic="m1-07" data-module="1">
+<div class="lt-shell">
+  <aside class="lt-sidebar" id="lt-sidebar"></aside>
+  <div class="lt-sidebar-scrim" id="lt-scrim"></div>
+  <main class="lt-main">
+    <header class="lt-topbar" id="lt-topbar"></header>
+    <div class="lt-body">
+      <article class="lt-article" id="lt-article">
+
+        <div class="hero">
+          <div class="hero-band">
+            <div class="hero-kicker">模块 1 · LLM 训练管线 · 第 07 课</div>
+            <h1>优化与稳定性</h1>
+            <div class="hero-sub">让一个十亿参数的损失，在几万亿 token 上平稳下滑——不炸、不慢、不浪费。</div>
+            <div class="hero-en">Optimization &amp; Stability · AdamW / 学习率调度 / 精度 / 护栏</div>
+          </div>
+          <div class="hero-body">
+            <div class="co co-intuition"><span class="co-tag">一句话直觉</span><p>预训练那课把优化器写成了一行字。可要让损失在几个月里既<b>跌得动</b>又<b>不翻车</b>，是一整套手艺：给每个参数配一个自适应步长、给学习率安排一条先热身再减速的曲线、把数字精度降到刚好够用、再给整件事系上几道安全绳。</p></div>
+            <div class="co co-note"><span class="co-tag">前置知识</span><p><a href="m1-06-pretraining.html">《预训练》</a>给了 \\( C\approx6ND \\) 与「16 字节/参数」的账；本课拆开那 16 字节里的优化器，并讲它们怎么被调稳。</p></div>
+            <div class="co co-analogy"><span class="co-tag">打个比方</span><p>像开车下山：SGD 是死不认路的直线油门；Adam 会根据每段坡的陡峭程度<b>自动换挡</b>，再配一套「起步慢、中途稳、到站刹车」的速度表，才不会冲出护栏。</p></div>
+          </div>
+        </div>
+
+        <h2>为什么不是 SGD：AdamW 的自适应步长</h2>
+        <p>朴素 SGD 在这里很难用：不同参数的梯度尺度差得离谱，一个全局学习率要么对某些参数太慢、要么对另一些直接发散。Adam 给每个参数配了自己的步长，靠两个滑动平均：一阶动量 \\( m \\)（梯度的均值）和二阶动量 \\( v \\)（梯度平方的均值）：</p>
+        \[ m_t=\beta_1 m_{t-1}+(1-\beta_1)g_t,\qquad v_t=\beta_2 v_{t-1}+(1-\beta_2)g_t^2 \]
+        <p>然后用「动量 ÷ 梯度 RMS」做一次归一化，让梯度大的参数反而走小步：</p>
+        \[ \theta_t=\theta_{t-1}-\eta\left(\frac{\hat m_t}{\sqrt{\hat v_t}+\epsilon}+\lambda\theta_{t-1}\right) \]
+        <p>读法：\\( \hat m_t,\hat v_t \\) 是做了偏差修正（bias correction）的估计——头几步动量和方差还偏小，修正后步长才不至于被前几批数据带偏。</p>
+        <div class="co co-math"><span class="co-tag">数学时刻：那个 W</span><p>Adam 和 <strong>AdamW（Adam with decoupled weight decay）</strong>就差在权重衰减怎么加。老做法把 \\( \lambda\theta \\) 折进梯度里，会被 Adam 的 \\( \sqrt{\hat v} \\) 归一化悄悄缩放；AdamW 把它拎出来当独立的「往零拉一把」。LLM 的常见设置：\\( \beta_1=0.9 \\)、\\( \beta_2=0.95 \\)（比默认的 0.999 低，因为 LLM 梯度更吵）、\\( \lambda\approx0.1 \\)。</p></div>
+        <p>更省显存的新优化器也在冒头（Lion、Shampoo、Muon、Adam-mini 等）。其中 <strong>Muon</strong> 最能打：对每个权重矩阵，它把动量更新做几步廉价的正交化，让「每个方向都挪差不多的量」，而不是被少数主导方向淹没；它只存一份动量缓冲，优化器状态约为 Adam 的一半。剪枝器/输出层等位置仍用 AdamW。不过到今天，<strong>AdamW 仍是 LLM 训练的默认</strong>。</p>
+        <p>为什么要特意把 \\( \beta_2 \\) 调到 0.95（而不是默认的 0.999）？因为 LLM 的梯度又吵又漂，二阶动量若记忆太长（0.999 相当于抹平约上千步），对梯度尺度的反应就太迟钝；0.95 能让它跟得上变化，步长更灵活。此外峰值学习率也随模型变大一路往下调——太高是最常见的发散原因，太低则白烧算力。</p>
+
+        <h2>在损失曲面上赛跑：SGD / Momentum / Adam</h2>
+        <p>更新规则的差别，在一个看得见的曲面上最直观。下面三个优化器从同一点出发，跑在一块「窄峡谷」损失面上——横向陡 50 倍、纵向平缓。精英学习率各自调好，你拖一个倍数滑块就能一起放大，看看谁先冲到谷底、谁会先被放大到失控：</p>
+
+        <div class="widget" id="w1">
+          <div class="w-head"><span class="w-label">交互 · 优化器赛跑</span><span class="w-note">点「开始赛跑」 · 拖动学习率倍数 · 固定种子可复现</span></div>
+          <div class="w-body"></div>
+          <div class="w-foot">怎么读：<b>SGD 在陡壁间来回折返、沿谷底慢慢蹭</b>；Momentum 会冲过头但沿谷底积累速度更快；Adam 按每个方向自身的梯度尺度缩放，几乎直奔谷底。把倍数调大，最先崩的是步子最猛的那个。</div>
+        </div>
+
+        <p>这三条轨迹背后的逻辑，正好解释了为什么 LLM 默认用 Adam：真实损失面上，不同参数的梯度尺度可以差好几个数量级，而 Adam 的逐参数归一化天然抹平了这种差异。</p>
+
+        <h2>优化器的显存账单</h2>
+        <p>Adam 会为每个权重存 \\( m \\) 和 \\( v \\) 两份统计量，混合精度下再加一份 fp32 主权重。于是得到一个有用的心算：全参训练约<strong>16 字节/参数</strong>（bf16 权重 2 + bf16 梯度 2 + fp32 主权重 4 + 动量 4 + 方差 4），是 bf16 模型本身的约 8 倍——这还没算激活。切换看两种训练方式的差别：</p>
+
+        <div class="widget" id="w3">
+          <div class="w-head"><span class="w-label">交互 · 显存构成拆条</span><span class="w-note">拖动模型规模 · 切换全参 / LoRA</span></div>
+          <div class="w-body"></div>
+          <div class="w-foot">怎么读：<b>账单的大头是优化器状态（8 字节/参数）</b>，不是权重本身。LoRA/PEFT 把绝大多数参数冻住，只给那一小撮新参数配优化器状态——省的就是这 8 字节。</div>
+        </div>
+
+        <h2>学习率调度：两端都要护</h2>
+        <p>学习率不能全程恒定：训练开头 Adam 的 \\( v \\) 估计还很不可靠（几乎没见过梯度），一上来就用满步长容易发散；训练结尾又需要在谷底附近「刹车」，大步长只会来回弹跳。于是标准做法是<strong>开头短 warmup、结尾衰减</strong>：</p>
+        <details class="reveal">
+          <summary>先猜一猜：warmup 到底是给谁热身？</summary>
+          <p>不是给模型热身，是给<strong>优化器的统计量</strong>热身。第一个 batch 的梯度是「盲人摸象」，\\( v \\) 只有极少量样本，估计得离谱；如果此时就用峰值学习率，一步可能把权重推到很远。线性 warmup 让学习率从 0 慢慢爬到峰值，等 \\( m,v \\) 稳住了再放开跑。</p>
+        </details>
+        <p>收尾的衰减形状也有讲究：<strong>Cosine</strong> 平滑地从峰值余弦衰减到接近 0，是长期默认但必须事先知道总步数；<strong>WSD（warmup–stable–decay）</strong>先热身、再长段恒定、最后只在尾部快速衰减——好处是能在恒定段随时切分出新 run（换数据、换长度）而不必承诺固定总步数，正越来越流行。亲手编一条：</p>
+        <p>选哪个形状，取决于你能不能提前锁定训练时长：Cosine 必须事先知道总步数才能算出曲线；WSD 的恒定段给了「随时切分、换数据、延长训练」的自由，代价是尾段衰减更陡、更依赖最后那一下。无论选哪种，峰值学习率都要和批大小、总步数一起定，它们是一套联动参数。</p>
+
+        <div class="widget" id="w2">
+          <div class="w-head"><span class="w-label">交互 · 学习率调度编辑器</span><span class="w-note">拖动 warmup 与峰值 · 切换衰减形状</span></div>
+          <div class="w-body"></div>
+          <div class="w-foot">怎么读：<b>看曲线三条段落的配合</b>——warmup 爬升（防早期发散）、主段（真正学东西）、尾部衰减（把损失压实到谷底）。warmup 太短会早期尖峰，太长又白烧步数。</div>
+        </div>
+
+        <p>批大小和学习率得一起定。存在一个<strong>临界批大小（critical batch size）</strong>：批再大，每个样本带来的新梯度信息也变少，多出来的算力就浪费了；临界值会随损失下降而增大，所以很多 run 早段会把批逐渐升上去。放大批后梯度更不噪，能迈更大步——SGD 的经验是学习率随批线性放大，而 Adam 更接近「按平方根放大」。</p>
+
+        <h2>精度：为什么 bf16 成了默认</h2>
+        <p>全程用 32 位浮点是两倍的显存和带宽。混合精度（mixed precision）把吃算力的矩阵乘法放到 16 位，同时留一份 fp32 主权重给优化器做更新。选哪种 16 位格式，差别很大：</p>
+        <table class="tbl">
+          <tr><th>格式</th><th>动态范围</th><th>精度</th><th>说明</th></tr>
+          <tr><td>FP32</td><td>宽</td><td>高</td><td>主权重 / 优化器累加</td></tr>
+          <tr><td>FP16</td><td>窄（易溢出）</td><td>尾数更多</td><td>需要 loss scaling 防下溢</td></tr>
+          <tr><td>BF16</td><td>宽（= FP32 指数位）</td><td>尾数更少</td><td>无需 loss scaling，LLM 默认</td></tr>
+          <tr><td>FP8</td><td>窄</td><td>很低</td><td>Hopper/Blackwell，逐张量缩放，前沿训练在用</td></tr>
+        </table>
+        <details class="reveal">
+          <summary>先猜一猜：为什么 bf16 比 fp16「更稳」，明明它的精度还更低？</summary>
+          <p>因为稳定性不靠<strong>尾数</strong>，靠<strong>指数（动态范围）</strong>。bf16 保留了和 FP32 一样宽的指数位，数值几乎不会溢出/下溢；牺牲的那点尾数精度，梯度其实并不需要。而 fp16 指数窄，小梯度容易「冲成 0」，必须靠 <strong>loss scaling</strong>——反向传播前把损失放大若干倍，让小梯度别下溢，算完再缩回。</p>
+        </details>
+        <div class="co co-warn"><span class="co-tag">别混为一谈</span><p>这里说的是<b>训练时</b>的数值精度。把权重压到 int4/int8 的<b>推理量化</b>是另一码事（见<a href="m4-05-quantization.html">《量化与推理服务》</a>）。</p></div>
+
+        <h2>稳定性护栏与 loss spike 处置</h2>
+        <p>训练到几千步以后，某个坏数据分片或数值边界情况会突然让损失炸一下——这就是 <strong>loss spike</strong>。护栏的作用是让这种事不至于毁掉整趟 run：</p>
+        <ul>
+          <li><strong>梯度裁剪（gradient clipping）</strong>：每次更新前把全局梯度范数卡在上限（如 1.0），单个坏批就没法把权重甩飞。这是挡 spike 的第一道防线。</li>
+          <li><strong>初始化与残差缩放</strong>：把初值调好、残差支路输出乘以 \\( 1/\sqrt{2N} \\)，让激活不随着层数逐层放大，深堆叠在第 0 步就有界。</li>
+          <li><strong>Pre-Norm + RMSNorm</strong>：给每个子层的<b>输入</b>做归一化（而非输出），残差流才稳定——架构层面的另一半护栏。</li>
+          <li><strong>QK-norm</strong>：如果注意力 logits \\( q\cdot k \\) 无界增长，softmax 会饱和、训练发散；在点积之前对 query/key 做归一化就能压住。</li>
+          <li><strong>z-loss</strong>：对输出 softmax 归一化项的对数加一个极小惩罚（如 \\( 10^{-4}\log^2 Z \\)），防输出 logits 漂到极端值——晚训不稳的常见来源。</li>
+        </ul>
+        <p>这些护栏不是各自为战：梯度裁剪挡住突发的大更新，良好的初始化与归一化让残差流不逐层放大，QK-norm 与 z-loss 掐住数值最容易爆的两个点。成熟的做法是「多层设防」——任何一层单独用，都可能在最坏情况下失守。</p>
+        <p>真的爆了怎么办？亲手选一次：</p>
+
+        <div class="widget" id="w4">
+          <div class="w-head"><span class="w-label">交互 · loss spike 处置演练</span><span class="w-note">读曲线 · 选一个处置方案</span></div>
+          <div class="w-body"></div>
+          <div class="w-foot">怎么读：<b>spike 的标准处置是「别硬扛」</b>——回滚到 spike 前的 checkpoint，跳过那段坏数据再继续；或直接跳过这一批。硬冲往往把权重带到一个再也回不来的地方。</div>
+        </div>
+
+        <h2>生产实践：把步长放大到几千张卡</h2>
+        <p>单张 GPU 装不下前沿模型，于是优化步被摊到上千个设备上（并行的细节在<a href="m1-06-pretraining.html">《预训练》</a>）。和本课直接相关的是两件事：</p>
+        <p><strong>ZeRO / FSDP</strong> 把本课数的 16 字节/参数（优化器状态、梯度、权重）切在数据并行副本之间，让没有哪张卡要独自背全部。以 \\( \Psi \\) 个参数、bf16 权重与梯度各 2 字节、12 字节 fp32 优化器状态计：</p>
+        <table class="tbl">
+          <tr><th>阶段</th><th>切什么</th><th>每卡显存</th></tr>
+          <tr><td>普通数据并行</td><td>什么都不切</td><td>\\( 16\Psi \\)</td></tr>
+          <tr><td>ZeRO-1</td><td>优化器状态</td><td>\\( 4\Psi+12\Psi/N_d \\)</td></tr>
+          <tr><td>ZeRO-2</td><td>+ 梯度</td><td>\\( 2\Psi+14\Psi/N_d \\)</td></tr>
+          <tr><td>ZeRO-3</td><td>+ 权重本身</td><td>\\( 16\Psi/N_d \\)</td></tr>
+        </table>
+        <div class="co co-prod"><span class="co-tag">生产实践</span><p>生产 run 会<b>实时流式</b>盯四个量：梯度范数、损失、学习率、tokens/秒。<b>梯度范数缓慢抬头往往预告着一场 spike；损失平躺不动多半是数据管线坏了，不是学习问题。</b>监控和优化器一样，是训练的一部分。至于多卡怎么把步长「放大」——梯度平均等价于在一个超大全局批上走一步，所以全局批越大，学习率也可以相应放大。</p></div>
+        <div class="co co-pitfall"><span class="co-tag">常见坑</span><p>μP（最大更新参数化）是一类更彻底的思路：按理论给初值和学习率设定缩放，让在<b>小模型上</b>调好的超参能直接搬到<b>超大模型</b>上。这样你可以用便宜的小 run 调参，再一次性放大——省下的不是几个百分点，而是整轮网格搜索的算力。</p></div>
+
+        <div class="recap">
+          <h3>要点回顾</h3>
+          <ul>
+            <li>AdamW：逐参数自适应步长（一阶 + 二阶动量）+ 解耦权重衰减；常用 \\( \beta_1=0.9,\beta_2=0.95,\lambda\approx0.1 \\)，仍是 LLM 默认。</li>
+            <li>窄峡谷上：SGD 折返蹭、Momentum 冲过头但更快、Adam 直奔谷底——尺度归一化是关键。</li>
+            <li>显存心算：全参 ≈ 16 字节/参数（优化器状态占 8）；LoRA 冻结基座，只给一小撮新参数配优化器状态。</li>
+            <li>学习率调度：短 warmup（护优化器统计量）+ 衰减（压实谷底）；Cosine 需先知总步数，WSD 可随时切分。</li>
+            <li>精度：bf16 靠宽指数位稳，不用 loss scaling；fp16 需 loss scaling；FP8 在前沿。</li>
+            <li>护栏：梯度裁剪、残差缩放、Pre-Norm/RMSNorm、QK-norm、z-loss；spike 了就回滚 + 跳坏数据，别硬冲。</li>
+          </ul>
+        </div>
+
+        <div class="quiz" id="q1">
+          <div class="w-head"><span class="w-label">自测 · 3 题</span></div>
+          <div class="w-body"></div>
+        </div>
+
+      </article>
+      <aside class="lt-toc" id="lt-toc"></aside>
+    </div>
+    <nav class="lt-pager" id="lt-pager"></nav>
+  </main>
+</div>
+<script src="../assets/katex/katex.min.js"></script>
+<script src="../assets/katex/auto-render.min.js"></script>
+<script src="../assets/course.js"></script>
+<script>
+/* ============ w1 优化器赛跑 ============ */
+LT.widget('w1', function (root) {
+  var body = root.querySelector('.w-body');
+  var A = 100, B = 1, STEPS = 200, mul = 1, cur = 0, timer = null;
+  var BASE = { sgd: 0.015, mom: 0.0018, adam: 0.05 };
+  var xr0 = -1.25, xr1 = 1.25, yo0 = -0.35, yo1 = 1.25;
+  function loss(w) { return 0.5 * (A * w[0] * w[0] + B * w[1] * w[1]); }
+  function grad(w) { return [A * w[0], B * w[1]]; }
+  function sim(kind, lr) {
+    var w = [1, 1], m = [0, 0], v = [0, 0], t = 0, i, path = [];
+    for (i = 0; i <= STEPS; i++) {
+      path.push([w[0], w[1], loss(w)]);
+      var g = grad(w);
+      if (kind === 'sgd') { w = [w[0] - lr * g[0], w[1] - lr * g[1]]; }
+      else if (kind === 'mom') { m = [0.9 * m[0] + g[0], 0.9 * m[1] + g[1]]; w = [w[0] - lr * m[0], w[1] - lr * m[1]]; }
+      else {
+        t++;
+        m = [0.9 * m[0] + 0.1 * g[0], 0.9 * m[1] + 0.1 * g[1]];
+        v = [0.999 * v[0] + 0.001 * g[0] * g[0], 0.999 * v[1] + 0.001 * g[1] * g[1]];
+        var mh = [m[0] / (1 - Math.pow(0.9, t)), m[1] / (1 - Math.pow(0.9, t))];
+        var vh = [v[0] / (1 - Math.pow(0.999, t)), v[1] / (1 - Math.pow(0.999, t))];
+        w = [w[0] - lr * mh[0] / (Math.sqrt(vh[0]) + 1e-8), w[1] - lr * mh[1] / (Math.sqrt(vh[1]) + 1e-8)];
+      }
+    }
+    var reach = null;
+    for (i = 0; i <= STEPS; i++) { if (path[i][2] < 0.02) { reach = i; break; } }
+    return { path: path, reach: reach };
+  }
+  var host = LT.h('div'); body.appendChild(host);
+  var ctl = LT.h('div', { class: 'flexrow', style: { margin: '8px 0' } });
+  var playBtn = LT.btn('▶ 开始赛跑', togglePlay, { kind: 'primary' }); ctl.appendChild(playBtn);
+  var resetBtn = LT.btn('↺ 重置', function () { cur = 0; draw(); }); ctl.appendChild(resetBtn);
+  body.appendChild(ctl);
+  var sMul = LT.range({ label: '学习率倍数', min: 0.5, max: 3, step: 0.1, value: 1, fmt: function (v) { return '×' + v.toFixed(1); }, oninput: function (v) { mul = v; cur = 0; draw(); } });
+  body.appendChild(sMul.el);
+  var readout = LT.h('div', { class: 'small', style: { marginTop: '8px' } }); body.appendChild(readout);
+  var ch = LT.chart(host, { h: 300, xr: [xr0, xr1], yr: [yo0, yo1], xlabel: 'w₁（陡）', ylabel: 'w₂（平）' });
+  var sims;
+  function recompute() {
+    sims = { sgd: sim('sgd', BASE.sgd * mul), mom: sim('mom', BASE.mom * mul), adam: sim('adam', BASE.adam * mul) };
+  }
+  function heat() {
+    var cvs = ch.ctx, gx = 44, gy = 30, i, j;
+    var lo = Math.log(0.3), hi = Math.log(60);
+    for (i = 0; i < gx; i++) for (j = 0; j < gy; j++) {
+      var x0 = xr0 + (xr1 - xr0) * i / gx, x1 = xr0 + (xr1 - xr0) * (i + 1) / gx;
+      var ya = yo0 + (yo1 - yo0) * j / gy, yb = yo0 + (yo1 - yo0) * (j + 1) / gy;
+      var L = Math.log(loss([(x0 + x1) / 2, (ya + yb) / 2]) + 1e-3);
+      var a = Math.max(0, Math.min(1, (L - lo) / (hi - lo))) * 0.45;
+      cvs.fillStyle = 'rgba(139,147,255,' + a.toFixed(3) + ')';
+      var px = ch.X(x0), py = ch.Y(yb);
+      cvs.fillRect(px, py, ch.X(x1) - px + 1, ch.Y(ya) - py + 1);
+    }
+  }
+  function pathTrace(s, color) {
+    var pts = [], i;
+    for (i = 0; i <= cur; i++) pts.push([s.path[i][0], s.path[i][1]]);
+    ch.line(pts, { color: color, width: 1, alpha: 0.35 });
+    ch.dot(s.path[cur][0], s.path[cur][1], { color: color, r: 5, ring: '#fff' });
+  }
+  function draw() {
+    ch.clear(); heat(); ch.axes({ xticks: 4, yticks: 4 });
+    ch.dot(1, 1, { color: LT.C.slate, r: 4, ring: '#fff' });
+    ch.dot(0, 0, { color: LT.C.green, r: 4, ring: '#fff' });
+    ch.text(-1.05, -0.18, '○ 起点   × 最小', { color: LT.C.slate, size: 11 });
+    ch.dot(0, 0, { color: LT.C.green, r: 2 });
+    pathTrace(sims.sgd, LT.C.slate);
+    pathTrace(sims.mom, LT.C.amber);
+    pathTrace(sims.adam, LT.C.blue);
+    var f = { sgd: sims.sgd.path[cur][2], mom: sims.mom.path[cur][2], adam: sims.adam.path[cur][2] };
+    readout.innerHTML = '步 ' + cur + ' / ' + STEPS + ' ｜ 距最小损失：' +
+      '<b style="color:' + LT.C.slate + '">SGD ' + f.sgd.toFixed(3) + '</b> · ' +
+      '<b style="color:' + LT.C.amber + '">Momentum ' + f.mom.toFixed(3) + '</b> · ' +
+      '<b style="color:' + LT.C.blue + '">Adam ' + f.adam.toFixed(3) + '</b><br>' +
+      '到达「损失 < 0.02」的步数：SGD ' + (sims.sgd.reach == null ? '未达' : sims.sgd.reach) +
+      ' · Momentum ' + (sims.mom.reach == null ? '未达' : sims.mom.reach) +
+      ' · Adam ' + (sims.adam.reach == null ? '未达' : sims.adam.reach) + '。';
+  }
+  function togglePlay() {
+    if (timer) { clearInterval(timer); timer = null; playBtn.textContent = '▶ 继续'; return; }
+    if (cur >= STEPS) cur = 0;
+    playBtn.textContent = '⏸ 暂停';
+    timer = setInterval(function () { cur++; if (cur >= STEPS) { cur = STEPS; clearInterval(timer); timer = null; playBtn.textContent = '▶ 重播'; } draw(); }, 35);
+  }
+  recompute();
+  ch.setRedraw(function () { recompute(); draw(); });
+});
+
+/* ============ w2 学习率调度编辑器 ============ */
+LT.widget('w2', function (root) {
+  var body = root.querySelector('.w-body');
+  var warm = 0.06, lrExp = -4, shape = 0; // 0 cosine 1 linear 2 wsd
+  var seg = LT.seg(['Cosine', 'Linear', 'WSD'], { onchange: function (v, i) { shape = i; draw(); } });
+  body.appendChild(seg.el);
+  var sW = LT.range({ label: 'warmup 占比', min: 0, max: 0.3, step: 0.01, value: 0.06, fmt: function (v) { return (v * 100).toFixed(0) + '%'; }, oninput: function (v) { warm = v; draw(); } });
+  var sL = LT.range({ label: '峰值学习率 log₁₀', min: -5, max: -3, step: 0.05, value: -4, fmt: function (v) { return '10^' + v.toFixed(2); }, oninput: function (v) { lrExp = v; draw(); } });
+  body.appendChild(sW.el); body.appendChild(sL.el);
+  var host = LT.h('div', { style: { marginTop: '8px' } }); body.appendChild(host);
+  var readout = LT.h('div', { class: 'small', style: { marginTop: '8px' } }); body.appendChild(readout);
+  var ch = LT.chart(host, { h: 230, xr: [0, 1], yr: [0, 1.05], xlabel: '训练进度', ylabel: 'LR ÷ 峰值' });
+  function lrCurve(p) {
+    if (warm > 0 && p < warm) return p / warm;
+    var q = warm >= 1 ? 0 : (p - warm) / (1 - warm);
+    if (q > 1) q = 1;
+    if (shape === 0) return 0.5 * (1 + Math.cos(Math.PI * q));
+    if (shape === 1) return 1 - q;
+    return q < 0.85 ? 1 : (1 - (q - 0.85) / 0.15);
+  }
+  function draw() {
+    ch.clear(); ch.axes({ xticks: 5, yticks: 4, xfmt: function (v) { return (v * 100).toFixed(0) + '%'; }, yfmt: function (v) { return v.toFixed(2); } });
+    if (warm > 0) ch.bars([{ x0: 0, x1: warm, v: 1.02, color: LT.C.slate, alpha: 0.12 }]);
+    var pts = [], i;
+    for (i = 0; i <= 1.0001; i += 0.01) pts.push([i, lrCurve(i)]);
+    ch.line(pts, { color: LT.C.blue, width: 2.6 });
+    var peak = Math.pow(10, lrExp);
+    readout.innerHTML = '峰值学习率 ≈ <b style="color:var(--hue)">' + peak.toExponential(1) + '</b>（全程绝对值）；' +
+      'warmup 段 ' + (warm * 100).toFixed(0) + '% · 形状：' + ['Cosine', 'Linear', 'WSD'][shape] +
+      '。' + (warm === 0 ? '<b style="color:var(--bad)">没有 warmup——早期容易尖峰/发散</b>' :
+        (warm < 0.02 ? 'warmup 很短，早期仍偏险。' : 'warmup 长度合理。'));
+  }
+  ch.setRedraw(draw);
+});
+
+/* ============ w3 显存构成拆条 ============ */
+LT.widget('w3', function (root) {
+  var body = root.querySelector('.w-body');
+  var NB = 7, mode = 1; // 1 full, 0 lora
+  var seg = LT.seg(['全参微调', 'LoRA / PEFT'], { value: 1, onchange: function (v, i) { mode = (i === 0) ? 1 : 0; draw(); } });
+  body.appendChild(seg.el);
+  var s = LT.range({ label: '模型规模（十亿参数）', min: 1, max: 70, step: 1, value: 7, fmt: function (v) { return v + ' B'; }, oninput: function (v) { NB = v; draw(); } });
+  body.appendChild(s.el);
+  var host = LT.h('div', { style: { marginTop: '8px' } }); body.appendChild(host);
+  var readout = LT.h('div', { class: 'small', style: { marginTop: '8px' } }); body.appendChild(readout);
+  function draw() {
+    host.innerHTML = '';
+    var hb = LT.h('div', { class: 'hbars' });
+    if (mode) {
+      var full = 16 * NB;
+      [{ k: 'bf16 权重', v: 2 }, { k: 'bf16 梯度', v: 2 }, { k: 'Adam 动量', v: 4 }, { k: 'Adam 方差', v: 4 }, { k: 'fp32 主权重', v: 4 }].forEach(function (it) {
+        hb.appendChild(LT.h('div', { class: 'hb' }, LT.h('span', { class: 'small' }, it.k),
+          LT.h('i', { style: { width: (it.v / full * 100).toFixed(1) + '%' } }), LT.h('b', null, (it.v * NB).toFixed(1) + ' GB')));
+      });
+      host.appendChild(hb);
+      readout.innerHTML = '全参微调训练状态 ≈ <b style="color:var(--hue)">' + full.toFixed(0) + ' GB</b>（不含激活，约等于 bf16 模型的 8 倍）。';
+    } else {
+      var base = 2 * NB, adp = 0.005 * 16 * NB, tot = base + adp;
+      [{ k: '冻结基座（bf16，只读）', v: base }, { k: '可训练 adapter + 其优化器状态（~0.5%）', v: adp }].forEach(function (it) {
+        hb.appendChild(LT.h('div', { class: 'hb' }, LT.h('span', { class: 'small' }, it.k),
+          LT.h('i', { style: { width: (it.v / tot * 100).toFixed(1) + '%' } }), LT.h('b', null, it.v.toFixed(2) + ' GB')));
+      });
+      host.appendChild(hb);
+      readout.innerHTML = 'LoRA 训练状态 ≈ <b style="color:var(--hue)">' + tot.toFixed(1) + ' GB</b>；' +
+        '相比全参的 ' + (16 * NB).toFixed(0) + ' GB，省下约 <b>' + Math.round((1 - tot / (16 * NB)) * 100) + '%</b>——省的就是那 8 字节/参数的优化器状态。';
+    }
+  }
+  draw();
+});
+
+/* ============ w4 loss spike 处置演练 ============ */
+LT.widget('w4', function (root) {
+  var body = root.querySelector('.w-body');
+  var rnd = LT.rng(20260707);
+  var host = LT.h('div'); body.appendChild(host);
+  var ch = LT.chart(host, { h: 210, xr: [0, 1], yr: [1.4, 3.6], xlabel: '训练步（归一化）', ylabel: 'loss' });
+  function series() {
+    var pts = [], i, spike = 62;
+    for (i = 0; i <= 100; i++) {
+      var base = 2.9 - 1.4 * (i / 100); // 平稳下降
+      var noise = LT.gauss(rnd) * 0.02;
+      var v = base + noise;
+      if (i >= spike && i <= spike + 3) v += [0, 0.5, 0.9, 0.4][i - spike];
+      pts.push([i / 100, v]);
+    }
+    return pts;
+  }
+  var data = series();
+  ch.setRedraw(function () {
+    ch.clear(); ch.axes({ xticks: 5, yticks: 5, xfmt: function (v) { return (v * 100).toFixed(0) + '%'; }, yfmt: function (v) { return v.toFixed(1); } });
+    ch.vline(0.62, { dash: [3, 3], color: LT.C.red, label: 'spike' });
+    ch.line(data, { color: LT.C.blue, width: 2 });
+  });
+  var opts = [
+    { t: '什么都不做，损失会自己回落', ok: false, why: '多数 spike 确实会自己回落，但这一段的峰值已经把权重带偏；若附近又跟一次坏批，可能直接把 run 拖垮。赌运气不是处置。' },
+    { t: '回滚到 spike 前的 checkpoint，跳过错数据再继续', ok: true, why: '这就是标准处置：回滚到最后一个健康快照，跳过引发 spike 的那段（坏分片/坏批）后从该处继续。既保住前面的训练，又绕开坏点——配合梯度裁剪通常一次就恢复。' },
+    { t: '把学习率调大，靠更快的步子「越过」这个坏点', ok: false, why: 'spike 期间加大学习率等于在悬崖边踩油门——只会把权重推得更远，是最容易让 run 彻底报废的选择。' }
+  ];
+  var box = LT.h('div', { style: { marginTop: '10px' } });
+  options();
+  function options() {
+    box.innerHTML = '';
+    var wrap = LT.h('div', { class: 'flexrow', style: { flexWrap: 'wrap' } });
+    opts.forEach(function (o) {
+      var b = LT.btn(o.t, function () { reveal(o); }, { sm: true });
+      wrap.appendChild(b);
+    });
+    box.appendChild(wrap);
+    body.appendChild(box);
+  }
+  function reveal(o) {
+    var old = box.querySelector('.ws-note'); if (old) old.remove();
+    var n = LT.h('p', { class: 'ws-note small', style: { marginTop: '8px', color: o.ok ? 'var(--ok)' : 'var(--bad)' } },
+      (o.ok ? '✓ 正确处置：' : '✗ 这不太行：') + o.why);
+    box.appendChild(n);
+  }
+});
+
+/* ============ 自测 ============ */
+LT.quiz('q1', { questions: [
+  { q: '为什么训练开头必须加一段 warmup？',
+    opts: ['给显卡预热', '因为 Adam 的二阶动量 \\( v \\) 在最初几步样本太少、估计不可靠，用满学习率易发散', '为了让损失变得平滑好看'],
+    a: 1,
+    why: 'warmup 保护的是优化器统计量：一开始 \\( v \\) 只见过极少量梯度，估得离谱；此时用峰值学习率可能一步把权重推远。让学习率线性爬升，等 \\( m,v \\) 稳住再放开，就能躲开早期发散。' },
+  { q: 'bf16 的尾数精度比 fp16 更低，为什么反而成了 LLM 训练的默认？',
+    opts: ['它算得更快', '它保留 FP32 的指数位（宽动态范围），数值几乎不溢出/下溢，因而不用 loss scaling', '它的尾数其实更高'],
+    a: 1,
+    why: '稳定性主要靠动态范围而非尾数。bf16 的指数位与 FP32 等宽，能表示很宽的数量级，小梯度不会冲成 0，所以省去 loss scaling；牺牲的那点尾数精度，梯度并不需要。' },
+  { q: '训练中途触发一次 loss spike，最稳妥的处置是？',
+    opts: ['加大学习率冲过去', '忽略它，什么都不做', '回滚到 spike 前的 checkpoint，跳过错数据后继续（或直接跳过这一批）'],
+    a: 2,
+    why: 'spike 通常由坏数据分片或数值边界引起。标准处置是回滚到健康快照、跳过错数据再续训，既保住前面的训练又绕开坏点；加大学习率等于在悬崖边踩油门，最容易让整趟 run 报废。' }
+]});
+</script>
+</body>
+</html>

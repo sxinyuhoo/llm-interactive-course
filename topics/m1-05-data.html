@@ -1,0 +1,377 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>数据：清洗、去重与合成 · LLM 全景互动课程</title>
+<script>try{if(localStorage.getItem('lt.theme')==='light')document.documentElement.dataset.theme='light'}catch(e){}</script>
+<link rel="stylesheet" href="../assets/katex/katex.min.css">
+<link rel="stylesheet" href="../assets/course.css">
+</head>
+<body data-topic="m1-05" data-module="1">
+<div class="lt-shell">
+  <aside class="lt-sidebar" id="lt-sidebar"></aside>
+  <div class="lt-sidebar-scrim" id="lt-scrim"></div>
+  <main class="lt-main">
+    <header class="lt-topbar" id="lt-topbar"></header>
+    <div class="lt-body">
+      <article class="lt-article" id="lt-article">
+
+        <div class="hero">
+          <div class="hero-band">
+            <div class="hero-kicker">模块 1 · LLM 训练管线 · 第 05 课</div>
+            <h1>数据：清洗、去重与合成</h1>
+            <div class="hero-sub">预训练数据的工作，大部分是在「做减法」——删掉的字节，和留下的同样重要。</div>
+            <div class="hero-en">Data: Curation &amp; Synthetic · filter / dedup / mix / generate</div>
+          </div>
+          <div class="hero-body">
+            <div class="co co-intuition"><span class="co-tag">一句话直觉</span><p>架构已经收敛，同等规模的模型之间，强弱的差别越来越多来自<strong>它吃了什么</strong>。一个原始爬取里绝大部分是垃圾：模板、广告、重复页、乱码。把它变成训练词元，就是一连串过滤器——每一级都扔掉大部分，最后只剩个位数百分比。</p></div>
+            <div class="co co-note"><span class="co-tag">前置知识</span><p>会分词、损失、下一词预测（<a href="m1-01-basics.html">《构建块》</a>）就够。本课没有新模型，只有「怎么把数据准备好」。</p></div>
+            <div class="co co-analogy"><span class="co-tag">打个比方</span><p>像给一台精密机器备料：从矿山里挖出几吨矿石（原始爬取），先碎石分选（提取）、再按纯度筛（质量过滤）、去掉重复的（去重）、挑出危险杂质（安全），最后配一份精确的合金比例（配比）。<strong>好料的多少，直接决定成品的上限。</strong></p></div>
+          </div>
+        </div>
+
+        <h2>预训练数据：主要是「做减法」</h2>
+        <p>一个原始网页爬取（Common Crawl 是 PB 量级）里绝大多数是废料：导航栏、页脚、广告、垃圾外链、乱码、近重复页面。把它变成可用于训练的词元，是一条<strong>层层过滤</strong>的流水线，每一级都扔掉大部分输入。把「严格度」拉到最高，最后往往只剩原始量的百分之几——有些配方甚至低到约 1%。亲手拨一拨这条漏斗：</p>
+        <div class="widget" id="w1">
+          <div class="w-head"><span class="w-label">交互 · 预训练数据漏斗</span><span class="w-note">拖严格度 · 拖原始规模</span></div>
+          <div class="w-body"></div>
+          <div class="w-foot">怎么读：<b>每一级都在砍量级</b>——从 100% 一路掉到个位数百分比。严格度越高、留下的越少、但每词元的「信息密度」越高；底部把比例换算成粗略的词元量级（按 4 字节/词元粗估，示意）。</div>
+        </div>
+        <p>流水线各步各管一件事：</p>
+        <ul>
+          <li><strong>正文提取</strong>：从 HTML 里抠出干净的正文，丢掉导航 / 页脚样板，顺带做语言识别。</li>
+          <li><strong>质量过滤</strong>：杠杆最大的一步。早期用启发式（标点比例、停用词数等），现代流水线训一个分类器给「这页像不像高质量」打分。</li>
+          <li><strong>去重</strong>：全语料做精确 + 模糊去重（MinHash / LSH）。重复会浪费算力、诱发逐字背诵、扭曲分布——去掉它是最稳的提升之一。</li>
+          <li><strong>安全 / PII / 去污染</strong>：按政策剔掉有害内容、个人数据；再把与评测基准重叠的文本挖掉（精确、n-gram、嵌入相似度都要查），否则测出来的分数是「漏题」。</li>
+        </ul>
+        <details class="reveal">
+          <summary>先猜一猜：两份词元数完全相同的语料，一份严格去过重、一份没去重，训出来的模型会差很多吗？</summary>
+          <p>会，而且方向常常反直觉：<strong>去过重的那份通常更好</strong>。重复内容让模型把算力花在「反复看同一批文字」上，倾向于逐字记住它们，还会把域分布往少数被重复的页面上拉偏；如果重复的恰好是评测题，分数还会虚高到「漏题」。所以去重不是省事，而是在<strong>同样的算力预算下买到更多有效的多样性</strong>——这也是它被称为「最稳的提升之一」的原因。</p>
+        </details>
+        <div class="co co-idea"><span class="co-tag">一个观察</span><p><strong>你删掉的字节，和留下的同样重要。</strong>两份 token 数相同的语料，训出来的模型可以差很多——同等预算下，去重与质量过滤是已知最可靠的提升手段之一。很多团队说「我们不是缺数据，是缺好数据」，说的就是这件事。</p></div>
+
+        <h2>近重复检测：MinHash + LSH 的直觉</h2>
+        <p>精确重复用一个哈希就好找。贵的是<strong>近重复</strong>：同一篇文章换个标题、同一模板换个名字，散落在几十亿份文档里——两两比对根本不可能。标准武器是 <strong>MinHash + 局部敏感哈希（LSH）</strong>，三步走：</p>
+        <ul>
+          <li><strong>切片（shingle）</strong>：把每份文档表示成它所有重叠 n-gram 的集合（比如 5-gram）。于是「两份文档像不像」就变成两组集合的 <strong>Jaccard 相似度</strong>。</li>
+          <li><strong>签名（sign）</strong>：用 \\( k \\) 个随机哈希函数，各自只留下所有切片里<strong>最小的那个值</strong>。关键性质是——两份文档共享同一个最小值的概率，正好等于它们的 Jaccard 相似度。于是每份文档得到一串 \\( k \\) 个数的短签名。</li>
+          <li><strong>分桶（bucket）</strong>：把签名切成 \\( b \\) 个 band、每 band \\( r \\) 个数；两份文档只要有<strong>任意一个 band 完全一致</strong>，就判为候选重复，只对候选做进一步比对。绝大多数两两比较就此消失。</li>
+        </ul>
+        \[ J(A,B)=\frac{|A\cap B|}{|A\cup B|},\qquad P[\min_h A=\min_h B]=J(A,B) \]
+        <p>这两份文档到底算不算近重复？换换 n-gram 长度、换个对比对象，看数字怎么走：</p>
+        <div class="widget" id="w2">
+          <div class="w-head"><span class="w-label">交互 · MinHash 近重复检测</span><span class="w-note">拖 n-gram 长度 · 切换对比对象</span></div>
+          <div class="w-body"></div>
+          <div class="w-foot">怎么读：<b>两种文档只在个别字上有别</b>，Jaccard 应接近 1、签名大量命中；<b>无关文档</b>则 Jaccard 近 0、签名几乎不命中。n-gram 越长越「挑刺」，相似度会略降——这就是阈值那根 S 形曲线的来源。</div>
+        </div>
+        <p>为什么 S 形？「至少命中一个 band」的概率是 \\( 1-(1-J^{\,r})^{b} \\)：相似度远高于阈值 \\( (1/b)^{1/r} \\) 的几乎必被分到同一桶，远低于的几乎永不误分。比如 FineWeb 用了 112 个哈希分 14 个 band、每 band 8 个，目标锁定相似度约 75% 以上的文档。另有一种<strong>精确子串去重</strong>，用后缀数组找很长的重复片段，专门兜住 MinHash 漏掉的样板文本。</p>
+
+        <h2>质量分类器：正例去哪里找</h2>
+        <p>「高质量」不是天生的标签，得先造一个小的参照集，再让分类器去学：</p>
+        <ul>
+          <li><strong>分类器过滤</strong>：训一个便宜的文本分类器（常用 fastText 风格），正例取<strong>公认优质来源</strong>（维基、书籍、优质问答），负例取随机网页，然后把全量爬取里分数最高的留下。</li>
+          <li><strong>困惑度过滤</strong>：用一个小语言模型（在维基这类干净文本上训过）给每页打分，把它觉得「特别意外」的页面丢掉。</li>
+          <li><strong>启发式过滤</strong>：符号词比、重复行、停用词数等规则，作为第一道便宜的门槛。</li>
+        </ul>
+        <p>举个有名的例子：有团队让一个强模型给约 45 万页的人工/模型评分「有没有教育价值」，再用这些评分训一个小分类器，反过来过滤整个爬取——结果比几倍大的未过滤语料还好。<strong>「质量换数量」在这里是划算的买卖。</strong></p>
+        <div class="co co-warn"><span class="co-tag">一句话警醒</span><p>分类器也是一种偏见的放大器：正例选了什么，模型就更像什么。用「百科 + 书 + 优质问答」当正例，会系统性高估书面、正式的表达，压低口语、方言、少数语言。选正例，其实是在选模型的世界观。</p></div>
+
+        <h2>配比：一个设计决策，不是一个意外</h2>
+        <p>活下来的词元来自不同领域（网页、代码、书籍、数学、多语……），你决定模型各种看多少——按采样权重、有时还把高价值来源多训练几个 epoch。这个配比<strong>直接塑造能力</strong>：</p>
+        <div class="widget" id="w3">
+          <div class="w-head"><span class="w-label">交互 · 数据配比调参器</span><span class="w-note">拖各域权重 · 看组成与能力倾向</span></div>
+          <div class="w-body"></div>
+          <div class="w-foot">怎么读：<b>拖动任一域权，归一化后五个域的占比实时重算</b>；下方「能力天平」给出方向性直觉——重网页则广度与流畅好，重代码则（出乎意料地）通用推理也好，重书籍/数学则知识深度强。</div>
+        </div>
+        <p>配比里有三个每次大规模训练都会被问到的问题：</p>
+        <ul>
+          <li><strong>数据能重复几遍？</strong>优质来源是有限的，所以会被重复。经验结论：<strong>约 4 个 epoch 以内</strong>的重复几乎和新鲜数据一样好，再多，价值就迅速衰减。</li>
+          <li><strong>权重怎么定？</strong>除了手调，有方法（如 DoReMi）训一个小的代理模型，持续把权重往「它落后参考模型最远」的域上挪，再把这套权重用到大训练上。</li>
+          <li><strong>语言怎么平衡？</strong>按语料规模等比采样会饿死小语种。多语模型改用 \\( p_i\propto n_i^{\alpha} \\)（\\( \alpha \\) 常取 0.3 左右）——把低资源语言加权放大。</li>
+        </ul>
+        <p>还有一个反直觉但很稳的结论：<strong>大量加入代码，不只提升写代码，还提升通用推理和结构化输出</strong>——大概是代码逻辑严谨、长程、高度结构化。再加一招「课程学习」：把最优质的数据（数学、代码、精编指令）留到最后一段退火期，能明显抬高最终质量。这预告了下一课的缩放律结论——<strong>词元怎么花，和花多少同样重要</strong>。</p>
+
+        <h2>合成数据：造出爬不到的东西</h2>
+        <p>网页是有限的，而很多能力（分步推理、工具使用、冷门领域）的优质人类数据几乎不存在。于是实验室越来越多地<strong>用模型造训练数据</strong>，这已是预训练和后训练的重头：</p>
+        <ul>
+          <li><strong>从更强模型蒸馏</strong>：让前沿模型产出示范，再拿它 SFT 一个小模型。这是今天「小而能打」的模型最常见的做法。</li>
+          <li><strong>自指令 / 进化指令</strong>：从少量种子例子出发，反复让模型写新指令与答案，并逐步加难。</li>
+          <li><strong>推理轨迹</strong>：生成链条式思考，只保留<strong>终局答案可验证正确</strong>的那些（拒绝采样），用来「教会」推理。</li>
+          <li><strong>教科书式生成</strong>：刻意生成干净、讲解式的合成文本，训出远超自身体量的小模型。</li>
+          <li><strong>合成偏好</strong>：让 AI 判断两回答优劣，替代昂贵的人类两两标注（RLAIF）。</li>
+        </ul>
+        <p>但合成数据是把双刃剑。如果天真地反复「用模型自己的输出当下一代训练数据」，质量与多样性会逐代退化——分布的两端（稀有但重要的部分）最先消失，错误还会层层放大，这叫<strong>模型坍缩（model collapse）</strong>。亲手拉几代看看：</p>
+        <div class="widget" id="w4">
+          <div class="w-head"><span class="w-label">交互 · 合成数据坍缩演示</span><span class="w-note">拖「训练代数」看分布变尖</span></div>
+          <div class="w-body"></div>
+          <div class="w-foot">怎么读：<b>灰色是原始分布，彩色是当前代</b>。代数一多，稀有档位被采样到的次数越来越少、逐渐消失，分布向头部收缩、熵下降——这正是「不验证的合成数据」把语料越训越窄的过程。加上验证过滤、保留真实数据、用更强的老师，才能止损。</p>
+        </div>
+        <div class="co co-pitfall"><span class="co-tag">常见坑</span><p>合成数据<strong>可以放大智能，也会放大错误</strong>。有效的前提是<strong>每一步都带验证或过滤</strong>：验证（只留可判对错的）、混入真实数据、老师强于学生。<strong>合成数据在被过滤时才好用，被无条件信任时就有害。</strong></p></div>
+
+        <h2>生产实践：一个数据团队的日常</h2>
+        <p>把上面几件事合起来，现代数据工作其实分两半：<strong>把有限的网页重度提纯</strong>，以及<strong>造出网页里没有的东西</strong>。一个真实团队每天打交道的通常是这些：</p>
+        <table class="tbl">
+          <tr><th>环节</th><th>典型做法</th><th>盯什么</th></tr>
+          <tr><td>提取</td><td>从 HTML 抠正文、识别语言</td><td>正文找得全不全、样板清没清</td></tr>
+          <tr><td>质量过滤</td><td>分类器 + 困惑度 + 启发式三合一</td><td>正例选得对不对（决定世界观）</td></tr>
+          <tr><td>去重</td><td>精确子串 + MinHash/LSH 模糊去重</td><td>阈值、误伤率；去重几乎总在涨分</td></tr>
+          <tr><td>去污染</td><td>与评测基准做 n-gram / 嵌入比对</td><td>别让测试分数变成「漏题」</td></tr>
+          <tr><td>配比</td><td>域权重 + 重复 epoch 上限 + 退火期排序</td><td>域权重是设计决策，要 A/B 验证</td></tr>
+          <tr><td>合成</td><td>蒸馏 / 自指令 / 带回验的推理轨迹</td><td>验证过滤 + 保留真实数据混合</td></tr>
+        </table>
+        <p>数据要吃多少，也有一个公开的锚点：<strong>Chinchilla 结论</strong>认为，在给定算力下最优的配比大约是<strong>每参数约 20 个词元</strong>——这条经验反过来改变了整个领域「先把参数堆大」的旧习惯，把注意力拉回到「把数据用好、用够」。不过要记住：那是「给定算力」下的最优，不等于「越多越好」；数据的<strong>质量与配比</strong>常常比单纯堆量更能抬高上限。</p>
+        <div class="co co-prod"><span class="co-tag">生产实践</span><p>数据团队的日常更像<strong>实验管理</strong>：换一个过滤器、动一个域权重，就用一个固定的小规模对照训练去比。因为架构已经没什么可调，<strong>数据成了唯一还能持续榨出增益的地方</strong>。也正因如此，「数据泄露 / 评测污染」在这里是最容易被忽略、后果又最严重的一类 bug——分数掉了能查出来，分数虚高的漏题往往要到上线后才暴雷。</p></div>
+
+        <div class="recap">
+          <h3>要点回顾</h3>
+          <ul>
+            <li>同等规模下，模型强弱越来越多取决于数据；数据工作的大部分是「做减法」。</li>
+            <li>漏斗四步：正文提取 → 质量过滤 → 去重 → 安全/去污染，最后常常只剩个位数百分比（极严可达约 1%）。</li>
+            <li>近重复用 MinHash + LSH：切片 → 签名（共享最小值的概率 = Jaccard）→ 分桶，只比候选。</li>
+            <li>去重几乎总在涨分：省算力、抑制逐字背诵、纠正分布、避免评测污染。</li>
+            <li>质量分类器靠「正例选什么」定义，正例的选择 = 模型世界观的选择。</li>
+            <li>配比是设计决策：域权重、重复 epoch（约 4 以内）、退火期课程都会塑造能力；加代码能提升通用推理。</li>
+            <li>合成数据要带验证：否则会模型坍缩、分布漂移——混入真实数据、用更强老师、只留可判对错的。</li>
+            <li>Chinchilla 结论（约 20 词元/参数）是「给定算力下的最优」，不是「越多越好」。</li>
+          </ul>
+        </div>
+
+        <div class="quiz" id="q1">
+          <div class="w-head"><span class="w-label">自测 · 3 题</span></div>
+          <div class="w-body"></div>
+        </div>
+
+      </article>
+      <aside class="lt-toc" id="lt-toc"></aside>
+    </div>
+    <nav class="lt-pager" id="lt-pager"></nav>
+  </main>
+</div>
+<script src="../assets/katex/katex.min.js"></script>
+<script src="../assets/katex/auto-render.min.js"></script>
+<script src="../assets/course.js"></script>
+<script>
+/* ============ w1 预训练数据漏斗 ============ */
+LT.widget('w1', function (root) {
+  var body = root.querySelector('.w-body');
+  var STAGES = [
+    ['语言 / 正文提取', 0.72, 0.48],
+    ['质量过滤', 0.80, 0.16],
+    ['去重（精确 + 模糊）', 0.62, 0.42],
+    ['安全 / PII / 去污染', 0.95, 0.90]
+  ];
+  var t = 0.5, rawPB = 1;
+  var sT = LT.range({ label: '过滤严格度（宽松 ← → 激进）', min: 0, max: 1, step: 0.05, value: 0.5, fmt: function (v) { return v.toFixed(2); }, oninput: function (v) { t = v; draw(); } });
+  var sR = LT.range({ label: '原始抓取规模（PB，示意）', min: 0.5, max: 20, step: 0.5, value: 1, fmt: function (v) { return v.toFixed(1) + ' PB'; }, oninput: function (v) { rawPB = v; draw(); } });
+  body.appendChild(sT.el); body.appendChild(sR.el);
+  var host = LT.h('div', { style: { marginTop: '6px' } }); body.appendChild(host);
+  var readout = LT.h('div', { class: 'small', style: { marginTop: '8px' } }); body.appendChild(readout);
+  function draw() {
+    var run = 1, items = [], color = [LT.C.blue, LT.C.cyan, LT.C.violet, LT.C.green];
+    STAGES.forEach(function (st, i) {
+      var keep = st[1] + (st[2] - st[1]) * t;
+      run *= keep;
+      items.push({ name: st[0], keep: keep, run: run, color: color[i] });
+    });
+    host.innerHTML = '';
+    var hb = LT.h('div', { class: 'hbars' });
+    hb.appendChild(LT.h('div', { class: 'hb' },
+      LT.h('span', { class: 'small' }, '原始爬取'),
+      LT.h('i', { style: { width: '100%', background: 'color-mix(in srgb, var(--hue) 55%, transparent)' } }),
+      LT.h('b', null, '100%')));
+    items.forEach(function (it) {
+      hb.appendChild(LT.h('div', { class: 'hb' },
+        LT.h('span', { class: 'small' }, it.name + '（本步留 ' + Math.round(it.keep * 100) + '%）'),
+        LT.h('i', { style: { width: Math.max(1, it.run * 100).toFixed(1) + '%', background: 'color-mix(in srgb, ' + it.color + ' 62%, transparent)' } }),
+        LT.h('b', null, (it.run * 100).toFixed(1) + '%')));
+    });
+    host.appendChild(hb);
+    var yieldPct = run;
+    var rawTok = rawPB * 2.5e14;
+    var finalTok = rawTok * yieldPct;
+    readout.innerHTML = '最终留下 <b style="color:var(--hue)">' + (yieldPct * 100).toFixed(1) + '%</b> 的原始抓取。' +
+      '按原始 ' + rawPB.toFixed(1) + ' PB、4 字节/词元粗估：原始约 <b>' + (rawTok / 1e12).toFixed(1) + ' T</b> → 最终约 <b>' + (finalTok / 1e12).toFixed(1) + ' T</b> 词元。' +
+      '<span class="muted">（量级示意；严格配方可低到约 1% 甚至更少。）</span>';
+  }
+  draw();
+});
+
+/* ============ w2 MinHash 近重复检测 ============ */
+LT.widget('w2', function (root) {
+  var body = root.querySelector('.w-body');
+  var DOCS = [
+    '深度学习让模型学会写字深度学习真的很强大',
+    '深度学习让模型学会写字深度学习真的很厉害',
+    '今天食堂的饭菜特别好吃我吃了两碗饭'
+  ];
+  var K = 8, R = 2, B = 4;
+  var A = [], Bb = [];
+  var rr = LT.rng(777);
+  for (var i = 0; i < K; i++) { A.push(1 + Math.floor(rr() * 1000000)); Bb.push(Math.floor(rr() * 1000000)); }
+  var P = 2147483647;
+  function baseHash(str) { var h = 5381; for (var i = 0; i < str.length; i++) h = ((h << 5) + h + str.charCodeAt(i)) | 0; return (h >>> 0) % 65521; }
+  function hi(x, i) { return ((A[i] * x + Bb[i]) % P + P) % P; }
+  function shingles(text, n) {
+    var cps = Array.from(text), set = {};
+    for (var i = 0; i + n <= cps.length; i++) set[cps.slice(i, i + n).join('')] = 1;
+    return Object.keys(set);
+  }
+  function jaccard(a, b) {
+    var sa = {}, sb = {}, inter = 0;
+    a.forEach(function (x) { sa[x] = 1; }); b.forEach(function (x) { sb[x] = 1; });
+    Object.keys(sa).forEach(function (x) { if (sb[x]) inter++; });
+    var uni = Object.keys(sa).length + Object.keys(sb).length - inter;
+    return uni ? inter / uni : 0;
+  }
+  function signature(sh) { var sig = []; for (var i = 0; i < K; i++) { var m = Infinity; sh.forEach(function (s) { var v = hi(baseHash(s) + 1, i); if (v < m) m = v; }); sig.push(m); } return sig; }
+  function bandsMatch(a, b) { var m = []; for (var bi = 0; bi < B; bi++) { var ok = true; for (var j = 0; j < R; j++) { if (a[bi * R + j] !== b[bi * R + j]) { ok = false; break; } } m.push(ok); } return m; }
+  var n = 3, pair = 0;
+  var sN = LT.range({ label: 'n-gram 长度 n', min: 2, max: 5, step: 1, value: 3, fmt: function (v) { return String(v | 0); }, oninput: function (v) { n = v; draw(); } });
+  body.appendChild(sN.el);
+  var seg = LT.seg(['对比 A ↔ B（几乎一样）', '对比 A ↔ C（无关）'], { onchange: function (v, i) { pair = i; draw(); } });
+  body.appendChild(LT.h('div', { class: 'flexrow', style: { marginBottom: '8px' } }, seg.el));
+  var host = LT.h('div'); body.appendChild(host);
+  var readout = LT.h('div', { class: 'small', style: { marginTop: '8px' } }); body.appendChild(readout);
+  function draw() {
+    var sh = DOCS.map(function (d) { return shingles(d, n); });
+    var sig = sh.map(signature);
+    var idx = pair === 0 ? 1 : 2;
+    var J = jaccard(sh[0], sh[idx]);
+    var bm = bandsMatch(sig[0], sig[idx]);
+    var matched = bm.filter(Boolean).length;
+    var html = '';
+    var lbl = LT.h('p', { class: 'small muted' }, '三份文档：');
+    host.appendChild(lbl);
+    DOCS.forEach(function (d, i) {
+      var line = LT.h('div', { class: 'flexrow', style: { gap: '0' } });
+      LT.chips(line, [{ text: String.fromCharCode(65 + i) + '：' + d, cls: (i === idx || i === 0) ? 'tok-word' : 'tok-sub' }]);
+      host.appendChild(line);
+    });
+    var t = '<table class="tbl"><tr><th>文档</th>' + Array.from({ length: K }, function (_, i) { return '<th class="num">h' + i + '</th>'; }).join('') + '<th>命中 band</th></tr>';
+    [0, idx].forEach(function (di) {
+      var bd = bm.map(function (ok, bi) { return ok ? bi : null; }).filter(function (x) { return x !== null; });
+      t += '<tr><td>' + String.fromCharCode(65 + di) + '</td>' + sig[di].map(function (v, i) {
+        var inBand = bm.some(function (ok, bi) { return ok && i >= bi * R && i < (bi + 1) * R; });
+        return '<td class="num"' + (inBand ? ' style="color:var(--hue)"' : '') + '>' + (v % 10000) + '</td>';
+      }).join('') + '<td>' + (bd.length ? bd.join(', ') : '—') + '</td></tr>';
+    });
+    t += '</table>';
+    host.appendChild(LT.h('div', { html: t }));
+    readout.innerHTML = 'Jaccard 相似度 = <b style="color:var(--hue)">' + J.toFixed(3) + '</b> ｜ 命中 band 数 = <b>' + matched + ' / ' + B + '</b> → ' +
+      (matched > 0 ? '<b style="color:var(--ok)">判为候选近重复</b>，只需对候选做细比对。' : '<b style="color:var(--bad)">不像重复</b>，直接跳过两两比较。') +
+      '<span class="muted">（签名只取 8 位，这里显示末 4 位。）</span>';
+  }
+  draw();
+});
+
+/* ============ w3 数据配比调参器 ============ */
+LT.widget('w3', function (root) {
+  var body = root.querySelector('.w-body');
+  var DOM = [
+    { name: '网页文本', def: 55 },
+    { name: '代码', def: 18 },
+    { name: '书籍 / 学术', def: 12 },
+    { name: '数学 / STEM', def: 7 },
+    { name: '多语', def: 8 }
+  ];
+  var vals = DOM.map(function (d) { return d.def; });
+  var sliders = DOM.map(function (d, i) {
+    var s = LT.range({ label: d.name, min: 0, max: 80, step: 1, value: d.def, fmt: function (v) { return String(v | 0); }, oninput: function (v) { vals[i] = v; draw(); } });
+    body.appendChild(s.el); return s;
+  });
+  var host = LT.h('div'); body.appendChild(host);
+  var readout = LT.h('div', { class: 'small', style: { marginTop: '8px' } }); body.appendChild(readout);
+  function draw() {
+    var sum = vals.reduce(function (a, b) { return a + b; }, 0) || 1;
+    var p = vals.map(function (v) { return v / sum; });
+    host.innerHTML = '';
+    host.appendChild(LT.h('div', { class: 'small', style: { margin: '8px 0 0' } }, '归一化后的训练数据组成：'));
+    var vb = LT.h('div', { class: 'vbars' });
+    DOM.forEach(function (d, i) {
+      var col = LT.h('div', { class: 'vb' + (vals[i] === Math.max.apply(null, vals) ? ' hot' : '') });
+      col.appendChild(LT.h('i', { style: { height: Math.max(2, p[i] * 100).toFixed(1) + '%' } }));
+      col.appendChild(LT.h('span', null, d.name.slice(0, 4) + ' ' + Math.round(p[i] * 100) + '%'));
+      vb.appendChild(col);
+    });
+    host.appendChild(vb);
+    var caps = [
+      ['通用流畅 / 世界广度', p[0], LT.C.blue],
+      ['代码与结构化推理', p[1], LT.C.cyan],
+      ['知识深度（书 + 数学）', p[2] + p[3], LT.C.violet],
+      ['多语覆盖', p[4], LT.C.green]
+    ];
+    host.appendChild(LT.h('div', { class: 'small', style: { margin: '10px 0 0' } }, '能力天平（方向性直觉）：'));
+    var hb = LT.h('div', { class: 'hbars' });
+    var mx = Math.max.apply(null, caps.map(function (c) { return c[1]; })) || 1;
+    caps.forEach(function (c) {
+      hb.appendChild(LT.h('div', { class: 'hb' },
+        LT.h('span', { class: 'small' }, c[0]),
+        LT.h('i', { style: { width: Math.max(2, c[1] / mx * 100).toFixed(1) + '%', background: 'color-mix(in srgb, ' + c[2] + ' 62%, transparent)' } }),
+        LT.h('b', null, Math.round(c[1] * 100) + '%')));
+    });
+    host.appendChild(hb);
+    var top = DOM[vals.indexOf(Math.max.apply(null, vals))].name;
+    readout.innerHTML = '最重的域：<b style="color:var(--hue)">' + top + '</b>。' +
+      '<span class="muted">真实配方还叠加「重复 epoch 上限（约 4 以内）」和退火期排序；很多团队发现：适度加代码，通用推理也会一起涨。</span>';
+  }
+  draw();
+});
+
+/* ============ w4 合成数据坍缩演示 ============ */
+LT.widget('w4', function (root) {
+  var body = root.querySelector('.w-body');
+  var BASE = [0.35, 0.25, 0.15, 0.10, 0.07, 0.04, 0.025, 0.015];
+  var gen = 0, N = 200, GAMMA = 1.35;
+  var s = LT.range({ label: '训练代数', min: 0, max: 6, step: 1, value: 0, fmt: function (v) { return '第 ' + (v | 0) + ' 代'; }, oninput: function (v) { gen = v; draw(); } });
+  body.appendChild(s.el);
+  var host = LT.h('div', { style: { marginTop: '6px' } }); body.appendChild(host);
+  var readout = LT.h('div', { class: 'small', style: { marginTop: '8px' } }); body.appendChild(readout);
+  function entropy(p) { var h = 0; p.forEach(function (x) { if (x > 0) h -= x * Math.log(x); }); return h; }
+  function refit(dist, seed) {
+    var r = LT.rng(seed), cum = [], acc = 0;
+    dist.forEach(function (v) { acc += v; cum.push(acc); });
+    var hist = new Array(dist.length).fill(0);
+    for (var s2 = 0; s2 < N; s2++) {
+      var u = r(), bi = 0;
+      while (bi < cum.length - 1 && u > cum[bi]) bi++;
+      hist[bi]++;
+    }
+    // 重估分布后再做轻微「锐化」，代表函数逼近只能表示更窄的分布
+    var p = hist.map(function (c) { return c / N; });
+    p = p.map(function (x) { return Math.pow(x, GAMMA); });
+    var tot = p.reduce(function (a, b) { return a + b; }, 0) || 1;
+    return p.map(function (c) { return c / tot; });
+  }
+  function draw() {
+    var cur = BASE.slice();
+    for (var g = 1; g <= gen; g++) cur = refit(cur, 1000 + g);
+    host.innerHTML = '';
+    host.appendChild(LT.h('div', { class: 'small', style: { margin: '4px 0 0' } }, '分布（8 个「档位」：左 = 常见，右 = 稀有）'));
+    var vb = LT.h('div', { class: 'vbars' });
+    for (var i = 0; i < 8; i++) {
+      var col = LT.h('div', { class: 'vb' });
+      col.appendChild(LT.h('i', { style: { height: Math.max(2, cur[i] * 100 / 0.35).toFixed(1) + '%' } }));
+      col.appendChild(LT.h('span', null, Math.round(cur[i] * 100) + '%'));
+      vb.appendChild(col);
+    }
+    host.appendChild(vb);
+    readout.innerHTML = '原始分布熵 = <b>' + entropy(BASE).toFixed(3) + '</b> ｜ 当前熵 = <b style="color:' + (gen > 0 ? 'var(--warn)' : 'var(--hue)') + '">' + entropy(cur).toFixed(3) + '</b> ｜ 最稀有档位：' +
+      (BASE[7] * 100).toFixed(1) + '% → <b>' + (cur[7] * 100).toFixed(1) + '%</b>。' +
+      '<span class="muted">（示意：每代从当前分布抽 200 个样本重估、并轻微锐化，稀有档位最先被抽干。）</span>';
+  }
+  draw();
+});
+
+/* ============ 自测 ============ */
+LT.quiz('q1', { questions: [
+  { q: '为什么近重复去重（MinHash + LSH）对训练质量几乎总是正收益？', opts: ['因为重复会让文件更小', '因为重复浪费算力、诱发逐字背诵、扭曲数据分布，还可能污染评测；去掉它最稳', '因为 LSH 能压缩模型'], a: 1,
+    why: '重复内容让模型反复看同样的文本：算力被浪费、倾向于逐字记住、域分布被少数页带偏，而且如果重复的是评测题，分数会虚高。MinHash 用「切片 → 签名（共享最小值概率 = Jaccard）→ 分桶」把两两比对缩到只比候选，工程上可行，质量上可靠。' },
+  { q: '反复用「模型自己生成的输出」当下一代训练数据、且不做验证，最可能发生什么？', opts: ['模型越来越聪明', '模型坍缩：分布尾部消失、多样性下降、错误逐代放大', '词表越来越大'], a: 1,
+    why: '每一代都只从当前分布里抽样、再重估，稀有但重要的档位被采样到的次数越来越少，逐渐消失；错误也会层层放大，这就是模型坍缩。补救靠验证过滤、混入真实数据、用更强的老师——合成数据在被过滤时才好用。' },
+  { q: '质量分类器的正例，一般选什么？为什么这一步关键？', opts: ['随机网页；因为量大', '公认可信来源（维基、书籍、优质问答）；因为正例的选择决定了模型会偏向哪种表达与世界观', '模型自己生成的文本'], a: 1,
+    why: '分类器是「以正例为模板」地学，正例取什么，模型就更像什么。用百科 + 书 + 优质问答当正例，会系统高估书面正式表达、压低口语与少数语言。所以选正例其实是在选模型的世界观——这是数据管线里最需要人工把关的一步。' }
+]});
+</script>
+</body>
+</html>

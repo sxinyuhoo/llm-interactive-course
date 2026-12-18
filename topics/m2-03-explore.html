@@ -1,0 +1,371 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>探索与利用 · LLM 全景互动课程</title>
+<script>try{if(localStorage.getItem('lt.theme')==='light')document.documentElement.dataset.theme='light'}catch(e){}</script>
+<link rel="stylesheet" href="../assets/katex/katex.min.css">
+<link rel="stylesheet" href="../assets/course.css">
+</head>
+<body data-topic="m2-03" data-module="2">
+<div class="lt-shell">
+  <aside class="lt-sidebar" id="lt-sidebar"></aside>
+  <div class="lt-sidebar-scrim" id="lt-scrim"></div>
+  <main class="lt-main">
+    <header class="lt-topbar" id="lt-topbar"></header>
+    <div class="lt-body">
+      <article class="lt-article" id="lt-article">
+
+        <div class="hero">
+          <div class="hero-band">
+            <div class="hero-kicker">模块 2 · 强化学习基础 · 第 15 课</div>
+            <h1>探索与利用</h1>
+            <div class="hero-sub">一直选看起来最好的，还是偶尔试试没试过的？——探索的代价可以被量化。</div>
+            <div class="hero-en">Exploration vs Exploitation · 多臂老虎机、遗憾、UCB 与 Thompson 采样</div>
+          </div>
+          <div class="hero-body">
+            <div class="co co-intuition"><span class="co-tag">一句话直觉</span><p>你只知道自己试过的东西有多好。想找到更好的，就得<strong>故意去试那些「可能更好」的</strong>；但每试一次，都在放弃一次确定能拿的分。这个矛盾没有免费的解，只有记账方式不同的解。</p></div>
+            <div class="co co-note"><span class="co-tag">前置知识</span><p>上一课<a href="m2-02-mdp.html">《MDP》</a>里的策略与价值。本课先把状态拿掉，只留下「选哪个动作」这一个问题，把探索讲透。</p></div>
+            <div class="co co-analogy"><span class="co-tag">打个比方</span><p>楼下有两家面馆：一家你吃过十次，稳定 8 分；另一家没吃过，可能是 9 分，也可能是 5 分。<strong>一直吃老店是利用，去试新店是探索</strong>。试错的成本，就是你可能少吃一顿 8 分的面。</p></div>
+          </div>
+        </div>
+
+        <h2>一、多臂老虎机：把探索问题剥到最简</h2>
+        <p>想象面前有 \( K \) 台老虎机，每台的中奖概率不同，你不知道具体是多少。每次只能拉一台，拉完立刻知道这次中没中。目标是：在 \( T \) 次拉杆里，让总收益尽量高。</p>
+        <p>这就是<strong>多臂老虎机（multi-armed bandit）</strong>。它没有状态转移，动作也不改变世界——只有一个反复出现的选择：<strong>拉哪一台</strong>。正因为把其他因素都剥掉了，它成了研究「探索与利用」的标准实验台。</p>
+        <p>这个问题离你不远：A/B 测试选哪个版本、推荐系统推哪条内容、广告选哪个素材、甚至你今晚去哪家餐厅，都是它的变体。核心结构完全一样：</p>
+        <ul>
+          <li>每个动作有一个<strong>未知的真实均值</strong> \( \mu_a \)；</li>
+          <li>每次拉动得到带噪的奖励 \( r_t \)，它围绕 \( \mu_a \) 波动；</li>
+          <li>你只能通过拉动来学习 \( \mu_a \)，不拉就永远不知道。</li>
+        </ul>
+        <p>注意这里的「探索」不是随便乱试。真正有效的探索有一个方向：<strong>去试那些「有可能比现在最好还好」的动作</strong>。一个已经被证明很差的动作，再试就是浪费；一个从没试过的动作，才值得一次机会。</p>
+
+        <h2>二、遗憾：探索的代价怎么记账</h2>
+        <p>要比较策略好坏，需要一个统一的尺子。<strong>遗憾（regret）</strong>的定义很直接：如果从一开始就一直拉最好的那台，本来能拿多少；你实际拿了多少；差额就是遗憾。</p>
+        \[ \mathrm{Regret}(T)=T\mu^{*}-\sum_{t=1}^{T}\mu_{a_t} \]
+        <p>其中 \( \mu^{*}=\max_a \mu_a \) 是最优臂的真实均值。把它拆到每个臂上，会更直观：每拉一次次优臂 \( a \)，就损失一个<strong>间隔（gap）</strong> \( \Delta_a=\mu^{*}-\mu_a \)。</p>
+        \[ \mathbb{E}[\mathrm{Regret}(T)]=\sum_{a}\Delta_a\cdot\mathbb{E}[n_a(T)] \]
+        <p>\( n_a(T) \) 是臂 \( a \) 被拉的总次数。这个式子说明：<strong>遗憾 = 每个次优臂的「每次亏损」×「你错误地拉了多少次」</strong>。要压低遗憾，就得让次优臂被拉的次数长得慢。</p>
+        <p>于是策略好坏有了一个干净的判据：遗憾随 \( T \) 怎么长？</p>
+        <ul>
+          <li><strong>线性增长</strong>：每段时间都在固定比例地拉错臂，比如固定 \( \varepsilon \) 的随机探索。遗憾 \( \propto T \)，长期看很糟。</li>
+          <li><strong>对数增长</strong>：错的次数只随 \( \log T \) 增加。遗憾 \( \propto\log T \)，这是理论上可以做到的最好量级。</li>
+        </ul>
+        <div class="co co-math"><span class="co-tag">为什么 log T 是极限</span><p>要把一个间隔为 \( \Delta \) 的臂确认成「不如最优」，需要大约 \( 1/\Delta^2 \) 次采样来压住噪声。把所有次优臂的识别成本加起来，就得到 \( \sum_{a\ne *}(2\ln T)/\Delta_a \) 量级的遗憾。这是经典的下界结果：任何策略都无法做到比 \( \log T \) 更好（常数因子另说）。</p></div>
+        <p>下面这个实验室把三条策略和你自己放在同一张图上。先手动拉几把，再重播曲线，看「聪明地探索」和「随机地探索」的差距是怎样一点点拉开的：</p>
+
+        <div class="widget" id="w1">
+          <div class="w-head"><span class="w-label">交互 · 多臂老虎机实验室</span><span class="w-note">手动拉杆 · 重播 300 步 · 固定种子</span></div>
+          <div class="w-body"></div>
+          <div class="w-foot">怎么读：<b>横轴是拉杆次数，纵轴是累计遗憾，越低越好</b>。固定 ε 的曲线会持续向上爬；UCB 和 Thompson 会逐渐变平。你自己的线，取决于你先试了谁。</div>
+        </div>
+
+        <h2>三、四种策略：从瞎试到「乐观面对不确定性」</h2>
+        <p><strong>① ε-greedy：大部分时间贪心，偶尔掷骰子。</strong>以 \( 1-\varepsilon \) 的概率选当前估计最好的臂，以 \( \varepsilon \) 的概率随机选一个。它简单到可以手写，但固定 \( \varepsilon \) 意味着「永远有固定比例的时间在乱试」，遗憾线性增长。把 \( \varepsilon \) 改成随轮数衰减（如 \( \varepsilon_t\propto 1/t \)），才能压到对数级。</p>
+        <p><strong>② 乐观初始化：先把所有臂想得很好。</strong>把初始估值设得比任何真实奖励都高。于是每个没试过的臂看起来都「很有希望」，会自然被选中；试过一次、估值掉下来，就退位。它在确定性奖励下能保证每个臂至少试一次，是一种「不需要显式探索参数」的探索。</p>
+        <p><strong>③ UCB：给不确定性发奖金。</strong>不只看均值，而是看<strong>置信上界（upper confidence bound）</strong>：</p>
+        \[ \mathrm{UCB}_a(t)=\hat\mu_a+\sqrt{\frac{2\ln t}{n_a}} \]
+        <p>均值高，说明它现在看起来好；被试次数少，根号项大，说明「它可能比看上去更好，只是还没测准」。两项相加取最大——<strong>乐观地面对不确定性</strong>。这就是 UCB 的加号为什么不能换成减号：减号会惩罚不确定的臂，让 agent 永远只敢待在已知的舒适区。</p>
+        <details class="reveal">
+          <summary>先猜一猜：一个臂的估计均值不高，但只被试过 2 次；另一个均值略高，被试过 200 次。UCB 会选谁？</summary>
+          <p>很可能选前者。它的置信半径 \( \sqrt{2\ln t/2} \) 远大于后者的 \( \sqrt{2\ln t/200} \)，上界可能反超。「只试过两次」本身就是一种值得投资的信息——万一它其实是全场最好，只是运气差呢？这正是 UCB 的探索逻辑：<strong>不是奖励差的动作，而是「可能被低估」的动作值得再给机会</strong>。</p>
+        </details>
+        <p><strong>④ Thompson 采样：按「它是最好的」的概率来选。</strong>为每个臂维护一个后验分布（伯努利奖励用 Beta 分布），每轮从每个臂的后验里各抽一个样本，选样本最大的那个。均值高、方差小的臂经常被选中；不确定的臂偶尔会抽出很高的样本，从而获得探索机会。</p>
+        <p>它和 UCB 的哲学不同：UCB 是「乐观地取上界」，Thompson 是「按后验概率随机匹配」。两者都能做到对数遗憾；Thompson 在实践中往往更简单、更好调，因为它不需要手工设计置信宽度。</p>
+        <p>翻一翻下面六张卡，把四种策略和两个延伸概念放在一起记：</p>
+
+        <div class="widget" id="w3">
+          <div class="w-head"><span class="w-label">交互 · 探索策略卡</span><span class="w-note">点击翻面</span></div>
+          <div class="w-body"></div>
+          <div class="w-foot">怎么读：<b>ε-greedy 靠外部噪声探索，乐观初始化靠初值，UCB 靠置信上界，Thompson 靠后验采样</b>——四种机制，同一个目标：别太早下结论。</div>
+        </div>
+
+        <h2>四、对数遗憾：为什么探索的代价可以这么小</h2>
+        <p>第一次看到「遗憾只按 \( \log T \) 增长」会觉得反直觉：试得越多，不是应该错得越多吗？关键在于，<strong>试错次数不是均匀增长的</strong>。</p>
+        <p>想象两个臂：一个好，一个差，间隔 \( \Delta=0.3 \)。你大概试十几次就能确定谁好，之后不再碰差的那个。换成一个间隔只有 0.02 的臂，你需要几千次才能分辨——但每次拉错只亏 0.02，总亏损并不大。<strong>难分辨的臂，单次代价小；代价大的臂，容易分辨</strong>。两者相乘，总遗憾就被压到了对数级。</p>
+        <p>这也解释了一个实践中的直觉：真正昂贵的错误，往往不是「试了一个明显很差的选项」，而是「在一个看起来差不多、其实略差的选项上，反复犹豫了很久」。前者几次就能排除，后者会慢慢积累。</p>
+        <p>把这个结论翻译成工程语言：<strong>探索预算应该花在「不确定性高、且潜在收益大」的地方</strong>。已经被数据判死刑的方向，不要再投入；信息量已经很大的方向，也不必反复验证。</p>
+
+        <h2>五、从老虎机到 LLM：上下文、温度与多样性</h2>
+        <p>标准老虎机假设所有轮次面对的是同一个问题。现实里，每一轮都带着不同的<strong>上下文（context）</strong>：不同用户、不同 query、不同对话历史。这就是<strong>上下文老虎机（contextual bandit）</strong>——动作的收益同时取决于「选了什么」和「在什么情况下选」。</p>
+        <p>推荐系统就是它的放大版：上下文是用户画像与当前 query，动作是候选内容，奖励是点击、停留、购买。语言模型也一样：同一个回答策略，面对「写代码」和「写诗」的最优选择完全不同。下面这个小实验比较「全局最优」和「按上下文选」的差距：</p>
+
+        <div class="widget" id="w2">
+          <div class="w-head"><span class="w-label">交互 · 上下文老虎机</span><span class="w-note">切换策略看平均收益</span></div>
+          <div class="w-body"></div>
+          <div class="w-foot">怎么读：<b>忽略上下文，只能选一个「平均最好」的臂，在每个具体场景里都欠一点</b>；按上下文选，才能每个场景都拿到自己的最优。这个差额就是「个性化」的价值。</div>
+        </div>
+        <p>回到 LLM 的训练。语言模型里的「探索」有几个层次：</p>
+        <ul>
+          <li><strong>解码温度</strong>：温度越高，采样越分散，越可能说出不常见的词。但高温只是把分布拉平，它是「随机性」，不一定是「有方向的探索」。</li>
+          <li><strong>数据覆盖</strong>：SFT 数据里没出现过的解法，模型几乎不可能自己采样出来。数据多样性是探索的天花板。</li>
+          <li><strong>RL 的采样</strong>：GRPO 一类方法对同一个 prompt 采多条回答、用组内相对好坏算优势。多条回答之间的差异，就是探索发生的地方。</li>
+          <li><strong>KL 约束</strong>：RLHF 用 KL 把策略拴在参考模型附近，防止它跑偏。代价是<strong>探索半径被限制</strong>——模型很难发现参考模型完全不会的解法。</li>
+        </ul>
+        <div class="co co-pitfall"><span class="co-tag">常见坑</span><p>「RLHF 后模型变笨/变单一」不一定是奖励模型的问题。探索不足也会导致它：温度低、KL 紧、奖励又是同一个模型打的分，策略很快收敛到少数几种「安全又高分」的表达。表现是多样性塌缩（mode collapse）：同一问题反复给出几乎一样的答案。解法通常不是加温度，而是增加 rollout 多样性、放宽 KL、或在奖励里加熵/多样性项。</p></div>
+        <p>对推理任务，探索的重要性更直接：一道数学题如果有五种解法，模型只采样一种，就永远不知道另外四种是否能走通。可验证奖励（答案对错）之所以有效，一部分原因是它允许模型大量试错，而不用一个人工奖励模型去猜「这个思路好不好」。</p>
+
+        <h2>六、生产实践：线上系统怎么平衡探索与利用</h2>
+        <p>线上系统的探索比实验室贵得多：一次错误的推荐可能损失真实收入，一次错误的医疗建议可能造成伤害。所以实践里的探索通常是「有约束的探索」：</p>
+        <table class="tbl">
+          <tr><th>场景</th><th>常用做法</th><th>关键约束</th></tr>
+          <tr><td>A/B 测试</td><td>固定比例分流，统计显著后收量</td><td>不能频繁偷看结果再决定停不停（会抬高假阳性）</td></tr>
+          <tr><td>推荐 / 广告</td><td>ε-greedy 或 Thompson 在候选集内探索；新内容给「冷启动」流量</td><td>探索预算上限、品牌安全、不能推明显违规内容</td></tr>
+          <tr><td>LLM 解码</td><td>温度 / top-p 调节；best-of-n 采样再选优</td><td>格式稳定性、延迟、成本</td></tr>
+          <tr><td>RLHF / RLVR</td><td>每个 prompt 多条 rollout；熵奖励；KL 系数调节探索半径</td><td>奖励 hacking、多样性塌缩、训练稳定性</td></tr>
+        </table>
+        <p>一个常被忽略的点：<strong>探索的收益要能被执行策略真正利用</strong>。如果系统探索出一个好答案，但排序器或安全过滤器把它拦掉了，这次探索就白花了。线上探索必须和「谁能被展示」的链路一起设计。</p>
+        <div class="co co-prod"><span class="co-tag">生产实践</span><p>看三个指标判断探索是否健康：<b>覆盖率</b>（有多少候选被真正试过）、<b>遗憾斜率</b>（累计遗憾是否在变平，而不是直线上升）、<b>多样性</b>（同一 query 的多次输出是否还有差异）。只盯着平均奖励，很容易把「探索已经停止」误判成「策略已经收敛」。</p></div>
+
+        <div class="recap">
+          <h3>要点回顾</h3>
+          <ul>
+            <li>多臂老虎机把探索问题剥到最简：动作不改变状态，只有「未知均值 + 带噪奖励」。</li>
+            <li>遗憾 = 本可以拿的最优收益 − 实际收益；拆开就是「每个次优臂的间隔 × 被错误拉动的次数」。</li>
+            <li>固定 ε 的 ε-greedy 遗憾线性增长；ε 衰减、UCB、Thompson 可以做到对数级。</li>
+            <li>UCB 用「均值 + 置信半径」乐观面对不确定性；不确定的臂值得再给机会。</li>
+            <li>Thompson 从后验采样、按「它是最好的」的概率选择；和 UCB 哲学不同，但同样有效。</li>
+            <li>上下文老虎机 = 推荐与召回的抽象：动作的收益取决于场景，忽略上下文就要付「个性化缺口」。</li>
+            <li>LLM 的探索受温度、数据覆盖、rollout 多样性和 KL 约束共同限制；探索不足会导致多样性塌缩。</li>
+          </ul>
+        </div>
+
+        <div class="quiz" id="q1">
+          <div class="w-head"><span class="w-label">自测 · 3 题</span></div>
+          <div class="w-body"></div>
+        </div>
+
+      </article>
+      <aside class="lt-toc" id="lt-toc"></aside>
+    </div>
+    <nav class="lt-pager" id="lt-pager"></nav>
+  </main>
+</div>
+<script src="../assets/katex/katex.min.js"></script>
+<script src="../assets/katex/auto-render.min.js"></script>
+<script src="../assets/course.js"></script>
+<script>
+/* ============ w1 多臂老虎机实验室 ============ */
+LT.widget('w1', function (root) {
+  var body = root.querySelector('.w-body');
+  var MU = [0.30, 0.55, 0.75, 0.45], BEST = 2, T = 300;
+  var COLORS = [LT.C.blue, LT.C.green, LT.C.violet];
+
+  function argmaxMean(c, s) {
+    var b = 0, bm = -1;
+    for (var i = 0; i < 4; i++) { var m = c[i] ? s[i] / c[i] : 0; if (m > bm) { bm = m; b = i; } }
+    return b;
+  }
+  function gammaSample(rnd, k) {
+    if (k < 1) return gammaSample(rnd, k + 1) * Math.pow(rnd(), 1 / k);
+    var d = k - 1 / 3, c = 1 / Math.sqrt(9 * d);
+    for (var guard = 0; guard < 100; guard++) {
+      var x = LT.gauss(rnd), v = 1 + c * x;
+      if (v <= 0) continue;
+      v = v * v * v;
+      var u = rnd();
+      if (u < 1e-10) continue;
+      if (Math.log(u) < 0.5 * x * x + d * (1 - v + Math.log(v))) return d * v;
+    }
+    return 1;
+  }
+  function betaSample(rnd, a, b) {
+    var x = gammaSample(rnd, a), y = gammaSample(rnd, b);
+    return x / (x + y);
+  }
+  function runAlgo(kind, seed) {
+    var rnd = LT.rng(seed), c = [0, 0, 0, 0], s = [0, 0, 0, 0];
+    var reg = [0], cH = [c.slice()], sH = [s.slice()];
+    for (var t = 0; t < T; t++) {
+      var a = 0;
+      if (kind === 0) {
+        if (t < 4) a = t;
+        else if (rnd() < 0.1) a = Math.floor(rnd() * 4);
+        else a = argmaxMean(c, s);
+      } else if (kind === 1) {
+        if (t < 4) a = t;
+        else {
+          var bq = -1e9;
+          for (var i = 0; i < 4; i++) {
+            var m = c[i] ? s[i] / c[i] : 0;
+            var q = m + Math.sqrt(2 * Math.log(t + 1) / c[i]);
+            if (q > bq) { bq = q; a = i; }
+          }
+        }
+      } else {
+        var bt = -1e9;
+        for (var j = 0; j < 4; j++) {
+          var th = betaSample(rnd, 1 + s[j], 1 + c[j] - s[j]);
+          if (th > bt) { bt = th; a = j; }
+        }
+      }
+      var r = rnd() < MU[a] ? 1 : 0;
+      c[a]++; s[a] += r;
+      reg.push(reg[reg.length - 1] + (MU[BEST] - MU[a]));
+      cH.push(c.slice()); sH.push(s.slice());
+    }
+    return { reg: reg, cH: cH, sH: sH };
+  }
+  var ALG = [runAlgo(0, 52), runAlgo(1, 117), runAlgo(2, 137)];
+  var ANAME = ['ε-greedy (ε=0.1)', 'UCB1', 'Thompson 采样'];
+  var playT = T, timer = null;
+
+  var armRow = LT.h('div', { class: 'flexrow', style: { marginBottom: '6px' } });
+  var armBtns = [];
+  for (var ai = 0; ai < 4; ai++) {
+    (function (a) {
+      var b = LT.btn('拉 ' + (a + 1) + ' 号臂', function () { pullUser(a); });
+      armBtns.push(b); armRow.appendChild(b);
+    })(ai);
+  }
+  body.appendChild(armRow);
+  var ctl = LT.h('div', { class: 'flexrow', style: { marginBottom: '8px' } });
+  var seg = LT.seg(['ε-greedy', 'UCB', 'Thompson', '你'], { onchange: function (v, i) { showWho = i; drawBars(); } });
+  var showWho = 0;
+  var btnPlay = LT.btn('▶ 重播遗憾曲线', function () {
+    if (timer) { clearInterval(timer); timer = null; btnPlay.textContent = '▶ 重播遗憾曲线'; return; }
+    playT = 0; btnPlay.textContent = '⏸ 暂停';
+    timer = setInterval(function () {
+      playT += 4;
+      if (playT >= T) { playT = T; clearInterval(timer); timer = null; btnPlay.textContent = '▶ 重播遗憾曲线'; }
+      drawChart();
+    }, 60);
+    drawChart();
+  });
+  var btnClear = LT.btn('↺ 清空我的记录', function () {
+    userN = 0; userC = [0, 0, 0, 0]; userS = [0, 0, 0, 0]; userReg = [0]; userRnd = LT.rng(909);
+    lastMsg = '已清空。再拉一次试试。';
+    drawChart(); drawBars();
+  }, { sm: true });
+  ctl.appendChild(seg.el); ctl.appendChild(btnPlay); ctl.appendChild(btnClear);
+  body.appendChild(ctl);
+
+  var chartHost = LT.h('div'); body.appendChild(chartHost);
+  var barsHost = LT.h('div', { style: { marginTop: '10px' } }); body.appendChild(barsHost);
+  var readout = LT.h('div', { class: 'small muted', style: { marginTop: '6px', lineHeight: '1.75' } });
+  body.appendChild(readout);
+  LT.legend(body, [
+    { color: LT.C.blue, label: 'ε-greedy' }, { color: LT.C.green, label: 'UCB1' },
+    { color: LT.C.violet, label: 'Thompson' }, { color: LT.C.amber, label: '你' }
+  ]);
+
+  var userN = 0, userC = [0, 0, 0, 0], userS = [0, 0, 0, 0], userReg = [0];
+  var userRnd = LT.rng(909), lastMsg = '';
+  function pullUser(a) {
+    var r = userRnd() < MU[a] ? 1 : 0;
+    userC[a]++; userS[a] += r; userN++;
+    userReg.push(userReg[userReg.length - 1] + (MU[BEST] - MU[a]));
+    lastMsg = '你拉了 ' + (a + 1) + ' 号臂，得到 <b>' + r + '</b> 分；累计遗憾 <b>' + userReg[userN].toFixed(1) + '</b>。';
+    drawChart(); drawBars();
+  }
+
+  var ch = LT.chart(chartHost, { h: 250, xr: [0, T], yr: [0, 45], xlabel: '拉杆次数', ylabel: '累计遗憾' });
+  function drawChart() {
+    var ymax = 10;
+    for (var k = 0; k < 3; k++) ymax = Math.max(ymax, ALG[k].reg[T]);
+    ymax = Math.max(ymax, userReg[userN]);
+    ymax = ymax * 1.12;
+    ch.setRange(0, Math.max(T, userN), 0, ymax);
+    ch.clear();
+    ch.axes({ xticks: 6, yticks: 5, xfmt: function (v) { return String(Math.round(v)); }, yfmt: function (v) { return String(Math.round(v)); } });
+    for (var a = 0; a < 3; a++) {
+      var pts = ALG[a].reg.slice(0, playT + 1).map(function (v, i) { return [i, v]; });
+      ch.line(pts, { color: COLORS[a], width: 2.2 });
+    }
+    if (userN > 0) {
+      var up = userReg.map(function (v, i) { return [i, v]; });
+      ch.line(up, { color: LT.C.amber, width: 2.6 });
+      ch.dot(userN, userReg[userN], { color: LT.C.amber, r: 4, ring: LT.cssvar('--panel') });
+    }
+    if (playT < T) {
+      ch.vline(playT, { color: LT.cssvar('--border'), dash: [3, 3] });
+      ch.text(playT + 4, ymax * 0.92, 't = ' + playT, { color: LT.cssvar('--text-3'), size: 11 });
+    }
+  }
+  function drawBars() {
+    var c, s, label;
+    if (showWho === 3) { c = userC; s = userS; label = '你'; }
+    else { c = ALG[showWho].cH[playT]; s = ALG[showWho].sH[playT]; label = ANAME[showWho]; }
+    barsHost.innerHTML = '';
+    var hb = LT.h('div', { class: 'hbars', style: { gridTemplateColumns: '118px 1fr 78px' } });
+    for (var i = 0; i < 4; i++) {
+      var n = c[i], est = n ? s[i] / n : null;
+      hb.appendChild(LT.h('div', { class: 'hb' },
+        LT.h('span', { title: '真实均值 ' + MU[i] }, '臂 ' + (i + 1) + (i === BEST ? ' ★' : '') + ' · 真 ' + MU[i].toFixed(2)),
+        LT.h('i', { style: { width: (est == null ? 0 : est * 100).toFixed(1) + '%' } }),
+        LT.h('b', null, (est == null ? '—' : est.toFixed(2)) + '·' + n)));
+    }
+    barsHost.appendChild(LT.h('div', { class: 'small muted', style: { marginBottom: '2px' }, html: '当前查看：<b>' + label + '</b> 的经验估计（★ = 真实最优臂；右侧 = 估计·次数）' }));
+    barsHost.appendChild(hb);
+    readout.innerHTML = '300 步累计遗憾：ε-greedy <b>' + ALG[0].reg[T].toFixed(1) + '</b> · UCB <b>' + ALG[1].reg[T].toFixed(1) + '</b> · Thompson <b>' + ALG[2].reg[T].toFixed(1) + '</b>。' +
+      '<br>你拉了 <b>' + userN + '</b> 次，累计遗憾 <b>' + userReg[userN].toFixed(1) + '</b>。' + (lastMsg ? ' ' + lastMsg : '') +
+      '<br><span style="color:var(--text-3)">遗憾按真实均值计算（不是按你看到的奖励），这样三条线才可比。</span>';
+  }
+  ch.setRedraw(function () { drawChart(); drawBars(); });
+});
+
+/* ============ w2 上下文老虎机 ============ */
+LT.widget('w2', function (root) {
+  var body = root.querySelector('.w-body');
+  var CTX = ['写代码', '写文案', '答 fact 题'];
+  var ARMS = ['通用长回答', '简洁直答', '分步推理', '带引用'];
+  var REW = [
+    [0.45, 0.55, 0.82, 0.40],
+    [0.66, 0.52, 0.38, 0.35],
+    [0.62, 0.48, 0.44, 0.85]
+  ];
+  var mode = 1;
+  var seg = LT.seg(['不看上下文（全局最优）', '按上下文选'], { onchange: function (v, i) { mode = i; render(); } });
+  body.appendChild(seg.el);
+  var host = LT.h('div', { style: { marginTop: '10px' } }); body.appendChild(host);
+  var readout = LT.h('div', { class: 'small muted', style: { marginTop: '8px', lineHeight: '1.75' } });
+  body.appendChild(readout);
+  function render() {
+    var globalBest = 0, gb = -1;
+    for (var a = 0; a < 4; a++) {
+      var avg = (REW[0][a] + REW[1][a] + REW[2][a]) / 3;
+      if (avg > gb) { gb = avg; globalBest = a; }
+    }
+    var rows = '', sumR = 0, sumBest = 0;
+    for (var c = 0; c < 3; c++) {
+      var best = 0, bv = -1;
+      for (var a2 = 0; a2 < 4; a2++) if (REW[c][a2] > bv) { bv = REW[c][a2]; best = a2; }
+      var pick = mode === 0 ? globalBest : best;
+      var r = REW[c][pick];
+      sumR += r; sumBest += bv;
+      rows += '<tr><td>' + CTX[c] + '</td><td>' + ARMS[pick] + '</td><td class="num">' + r.toFixed(2) + '</td><td class="num">' + (bv - r).toFixed(2) + '</td></tr>';
+    }
+    host.innerHTML = '<table class="tbl"><tr><th>上下文</th><th>选的动作</th><th class="num">收益</th><th class="num">遗憾</th></tr>' + rows + '</table>';
+    readout.innerHTML = '当前模式：<b>' + (mode === 0 ? '全局最优（不看上下文）' : '按上下文分别最优') + '</b>，平均每轮收益 <b>' + (sumR / 3).toFixed(3) + '</b>，' +
+      '平均每轮遗憾 <b style="color:' + (sumR / 3 < sumBest / 3 ? 'var(--warn)' : 'var(--ok)') + '">' + ((sumBest - sumR) / 3).toFixed(3) + '</b>。' +
+      (mode === 0 ? '<br>全局只有一个答案，于是「写代码」和「答 fact 题」都被迫用了不合适的动作——这就是忽略上下文的代价。' : '<br>每个场景都拿到自己的最优动作，遗憾归零。真实系统不知道这张表，只能从数据里学「什么上下文该配什么动作」。');
+  }
+  render();
+});
+
+/* ============ w3 探索策略卡 ============ */
+LT.flip('w3', [
+  { f: 'ε-greedy', b: '以 1−ε 选当前最好，以 ε 随机试。实现最简单；固定 ε 会持续交「随机税」，遗憾线性增长，需让 ε 随轮数衰减。' },
+  { f: '乐观初始化', b: '把初始估值设得高于任何真实奖励，没试过的动作自然显得有希望。确定性奖励下能保证每个动作至少试一次，无需显式探索参数。' },
+  { f: 'UCB（置信上界）', b: '选「均值 + 置信半径」最大的动作。均值代表已知的好，半径代表未知的可能；随访问次数增加半径缩小，探索自动收敛。' },
+  { f: 'Thompson 采样', b: '给每个动作维护后验分布，从各自后验抽一个样本，选最大的。按「它是最好的」的概率选择，天然平衡探索与利用。' },
+  { f: '上下文老虎机', b: '收益同时取决于「动作」和「场景」。推荐、广告、召回都是它：同一个动作在不同 query 下的最优性完全不同。' },
+  { f: '温度 / 熵', b: 'LLM 的探索旋钮。温度拉平分布、熵奖励鼓励不确定；但随机性不等于有方向的探索，过高会破坏格式与事实性。' }
+]);
+
+/* ============ 自测 ============ */
+LT.quiz('q1', {
+  questions: [
+    { q: 'UCB 为什么用「均值 + 置信半径」而不是「均值 − 置信半径」？', opts: ['加号计算更快', '上界代表「这个动作可能有多好」，乐观地看不确定性才会去试可能有潜力的动作', '减号会让奖励变成负数'], a: 1,
+      why: 'UCB 的逻辑是「乐观面对不确定性」：一个样本少的动作，其真实均值可能远高于当前估计，上界正是这种可能性。取上界最大者，等于优先投资「可能被低估」的动作。用减号会惩罚不确定动作，探索直接消失。' },
+    { q: '固定 ε=0.1 的 ε-greedy，遗憾随 T 大致怎样增长？', opts: ['对数增长，因为它在学习', '线性增长，因为永远有约 10% 的时间在随机拉臂', '常数，不增长'], a: 1,
+      why: '固定 ε 意味着每一轮都有 10% 的概率完全随机，这部分探索不随经验减少，错误拉动次数正比于 T，所以遗憾线性增长。要让遗憾变成对数级，需要让 ε 随轮数衰减，或改用 UCB/Thompson。' },
+    { q: 'RLHF 训练中「探索不足」最典型的表现是什么？', opts: ['奖励一直不涨', '策略收敛到少数几种安全表达，同一问题的回答高度同质（多样性塌缩）', 'KL 距离变成 0'], a: 1,
+      why: '温度偏低、KL 约束偏紧、rollout 又不够多样时，策略只在参考模型附近做很小的调整，很快锁死在几种高分表达上。表现是输出同质、覆盖变窄。解法通常是增加 rollout 多样性、放宽 KL 或加熵/多样性奖励，而不是单纯调高温度。' }
+  ]
+});
+</script>
+</body>
+</html>

@@ -1,0 +1,483 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>解码与采样 · LLM 全景互动课程</title>
+<script>try{if(localStorage.getItem('lt.theme')==='light')document.documentElement.dataset.theme='light'}catch(e){}</script>
+<link rel="stylesheet" href="../assets/katex/katex.min.css">
+<link rel="stylesheet" href="../assets/course.css">
+</head>
+<body data-topic="m4-01" data-module="4">
+<div class="lt-shell">
+  <aside class="lt-sidebar" id="lt-sidebar"></aside>
+  <div class="lt-sidebar-scrim" id="lt-scrim"></div>
+  <main class="lt-main">
+    <header class="lt-topbar" id="lt-topbar"></header>
+    <div class="lt-body">
+      <article class="lt-article" id="lt-article">
+
+        <div class="hero">
+          <div class="hero-band">
+            <div class="hero-kicker">模块 4 · 推理与部署 · 第 27 课</div>
+            <h1>解码与采样</h1>
+            <div class="hero-sub">模型每一步只交出一张概率表；从表里挑出下一个字，规则不同，文字的气质就不同。</div>
+            <div class="hero-en">Decoding &amp; Sampling · 温度、截断、束搜索与约束解码</div>
+          </div>
+          <div class="hero-body">
+            <div class="co co-intuition"><span class="co-tag">一句话直觉</span><p>生成不是模型先想好整句话再吐出来，而是<strong>每一步对全词表打一次分，再由解码规则从分布里选一个 token</strong>，接回输入、再算下一步。模型给的是“可能性”，解码器负责“做决定”。</p></div>
+            <div class="co co-note"><span class="co-tag">前置知识</span><p><a href="m1-02-transformer.html">《Transformer 架构》</a>里“LM head → softmax → 下一个词的概率”那一段。本课完全不改权重，只改“怎么从分布里取词”。</p></div>
+            <div class="co co-analogy"><span class="co-tag">打个比方</span><p>像一家餐厅每轮给出一份菜单，每道菜后面标着推荐度。贪心是“永远点第一名”；温度是“把推荐度整体调浓或调淡”；top-p 是“只在前几道菜里抽签”；约束解码则是“今天只能点素食——荤菜从菜单上直接划掉”。</p></div>
+          </div>
+        </div>
+
+        <h2>生成是一个循环：每步只有一张概率表</h2>
+        <p>一个 decoder-only 语言模型的输出头，会把当前最后一个位置的隐藏向量映射成<strong>词表维度的一组 logits</strong>（可以理解为“原始分数”）。softmax 把它变成概率分布：</p>
+        \[ p_i=\frac{e^{z_i/T}}{\sum_{j} e^{z_j/T}} \]
+        <p>这里的 \(z_i\) 是第 \(i\) 个 token 的 logit，\(T\) 是温度（先记住它，后面专门讲）。得到分布后，解码器从中选一个 token，拼到输入末尾，再跑一遍前向，得到下一步的分布——如此循环。实际实现会用 <span class="term" title="把已算过的 Key/Value 缓存下来，避免每步重算整段前缀">KV cache</span> 省掉重复计算，但“每步一个分布”的本质不变。</p>
+        <p>关键要分清两件事：<strong>训练</strong>决定了这些分布长什么样；<strong>解码</strong>只决定从分布里怎么取。同一个检查点，换一套解码参数，可以是严谨的代码助手，也可以是天马行空的故事机——权重一个都没动。这就是为什么“温度、top-p”值得单独用一课讲：它们是产品性格的旋钮。</p>
+
+        <div class="widget" id="w1">
+          <div class="w-head"><span class="w-label">交互 · 采样实验室</span><span class="w-note">拖 T / k / p / min-p · 点采样 · 固定种子可复现</span></div>
+          <div class="w-body"></div>
+          <div class="w-foot">怎么读：<b>先看条形（真实概率），再看截断后哪些 token 还有资格被抽中</b>。同一颗种子、同一组参数，点“重置种子”后重跑，抽到的序列完全一样。</div>
+        </div>
+
+        <h2>温度：拧的是分布的陡峭度，不是知识量</h2>
+        <p>温度的做法简单到只有一行：<strong>先把 logits 除以 \(T\)，再做 softmax</strong>。\(T&lt;1\) 相当于把分数差距放大，分布变尖，高概率 token 更受宠；\(T&gt;1\) 把差距缩小，分布变平，长尾 token 也能分到一点概率。</p>
+        <ul>
+          <li><strong>\(T\to 0\)</strong>：分布趋近 one-hot，等价于永远选第一名（贪心）。</li>
+          <li><strong>\(T=1\)</strong>：模型训练时的原始分布，不额外加料。</li>
+          <li><strong>\(T\to\infty\)</strong>：分布趋近均匀，几乎变成随机抽词。</li>
+        </ul>
+        <p>注意一个常被误解的点：<strong>温度不改变 token 的排序</strong>，只改变它们之间的相对差距。调到 1.5 不会让模型“懂得更多”，只是让它更愿意冒险；调到 0.5 也不会让它“更聪明”，只是更保守。所谓“高温更有创意”，本质是低概率路径被打开，代价是跑偏和胡说的概率也一起上升。</p>
+        <p>还有一个实现细节值得记在心里：<strong>温度通常作用在截断之前</strong>。先除以 \(T\) 把分布重新塑形，再按 top-p 或 top-k 切候选集，最后才归一化采样。如果顺序反过来，先截断再升温，长尾已经被切掉，温度只能把剩下几个词的差距抹平——看起来像“温度不生效”。不同框架的默认顺序未必一致，复现别人的实验时要把这一步也记下来。</p>
+        <div class="co co-note"><span class="co-tag">尺度问题</span><p>温度的“手感”依赖 logits 的绝对尺度。不同模型、不同量化版本、甚至不同批大小下，同一串 logits 的方差可能不同，所以“T=0.7 很好”并不是跨模型通用的结论。换模型时先小样本试，再定默认值。</p></div>
+
+        <div class="widget" id="w2">
+          <div class="w-head"><span class="w-label">交互 · 自回归玩具生成</span><span class="w-note">同一组随机数 · 三种温度对照</span></div>
+          <div class="w-body"></div>
+          <div class="w-foot">怎么读：<b>三行用的是同一串随机数，只有温度不同</b>——低温几乎复读最顺的组合，高温开始出现跨类别的怪搭配。这就是“温度改变文风”的最小模型。</div>
+        </div>
+
+        <details class="reveal">
+          <summary>先猜一猜：把温度从 0.8 调到 1.6，模型“知道的东西”会变多吗？</summary>
+          <p>不会。模型的参数和它学到的条件分布都没变，变的只是采样时对长尾的宽容度。原来概率 0.1% 的 token，在高温下可能被放大到几个百分点，于是你更容易看到“冷门但有趣”的表达，也更容易看到语病和事实错误。<strong>温度是风险偏好，不是知识增量。</strong></p>
+        </details>
+
+        <h2>截断：top-k、top-p、min-p 各切哪一刀</h2>
+        <p>光调温度还不够。哪怕 \(T=1\)，词表里也躺着几万个概率极低的 token；只要采样次数够多，长尾里的怪词总会被抽中。截断（truncation）的思路是：<strong>先把明显不靠谱的 token 从候选集里删掉，再把剩下的概率重新归一化</strong>。</p>
+        <p><strong>top-k</strong>：按概率排序，只留前 \(k\) 个。简单、稳定，但 \(k\) 是固定的——分布很尖时，\(k=50\) 会把一堆几乎为零的词也放进来；分布很平时，\(k=50\) 又可能把真正合理的候选切掉。</p>
+        <p><strong>top-p（核采样，nucleus sampling）</strong>：按概率从高到低累加，取<strong>累计概率刚好达到 \(p\) 的最小前缀集合</strong>，只在这个集合里采样。候选集大小随分布自适应：模型很确定时集合自动变小，模型犹豫时集合自动变大。常见取值 \(p=0.9\sim0.95\)。</p>
+        <p><strong>min-p</strong>：先看本步最大概率 \(p_{\max}\)，只保留 \(p_i \ge \text{min-p}\times p_{\max}\) 的 token。它也是一条相对阈值，但比 top-p 更直接地跟着“最强者”走：最大概率很低（模型很犹豫）时门槛自动降低，最大概率很高时门槛自动抬高。</p>
+        <p>举个直观的数：某一步排好序的概率是 0.6、0.2、0.1、0.05、0.05。若 top-p 取 0.85，累加到第三个 token 时 0.6+0.2+0.1=0.9 已越过 0.85，候选集就是前三个，重排后的概率变成 0.67、0.22、0.11；若 top-k 取 2，则只剩 0.6 与 0.2，重排成 0.75、0.25。同一张分布，两把刀切出的候选集完全不同——这就是“自适应”与“固定”的差别。</p>
+        <table class="tbl">
+          <tr><th>规则</th><th>候选集怎么定</th><th>什么时候好用</th><th>常见坑</th></tr>
+          <tr><td>top-k</td><td>固定前 k 个</td><td>想要简单、可预测的候选规模</td><td>k 太小会砍掉合理选项；k 太大等于没截断</td></tr>
+          <tr><td>top-p</td><td>累计概率达到 p 的最小前缀</td><td>chat、创意写作的默认选择</td><td>p 太小会过度保守；和高温叠加时仍可能跑偏</td></tr>
+          <tr><td>min-p</td><td>概率不低于 max 的某个比例</td><td>想让阈值随置信度自适应</td><td>比例设得太高，犹豫时会只剩一两个词</td></tr>
+        </table>
+        <div class="co co-pitfall"><span class="co-tag">常见坑</span><p>温度、top-k、top-p 是<strong>叠加</strong>的，不是三选一。很多“为什么输出这么死板”的事故，最后发现是温度 0.7 配了 top-k=10、top-p=0.7——三道闸门一起把候选集掐到只剩两三个词。调参时一次只动一个，并把这组参数记进实验日志。</p></div>
+
+        <h2>束搜索：把一条路走成一片林</h2>
+        <p>前面所有方法都是“走一步看一步”。<strong>束搜索（beam search）</strong>换了个思路：每一步同时保留 \(B\) 条累计概率最高的候选序列（束宽为 \(B\)），每条都往下扩展，再按累计对数概率剪回 \(B\) 条，最后从终点的候选里选总分最高的一条。</p>
+        <p>它的优点是能避开“局部最顺、全局更差”的坑：贪心可能第一步选了概率最高的词，却因此错过后面概率高得多的续写；束搜索保留了几条备胎，就有机会把全局更优的路径捞回来。机器翻译、语音识别这类“通常只有一个正确答案”的任务，长期是束搜索的主场。</p>
+        <p>但开放式生成里它经常<strong>反而更差</strong>：最大化整句似然会偏向“安全、常见、四平八稳”的表达，故事变得平庸、对话变得像客服模板；束宽越大越贵（每步要做 \(B\) 次前向），收益却不一定增加。所以聊天产品默认不用束搜索，而是用“温度 + top-p”的采样。</p>
+
+        <div class="widget" id="w3">
+          <div class="w-head"><span class="w-label">交互 · 贪心 vs 束搜索</span><span class="w-note">选束宽 · 点「走一步」展开候选</span></div>
+          <div class="w-body"></div>
+          <div class="w-foot">怎么读：<b>看“联合概率”而不是单步概率</b>——贪心每一步都选当前最大，但两步乘起来可能输给束搜索保下来的另一条路。这个小树是示意数据，真实模型的候选依赖完整前缀。</div>
+        </div>
+
+        <h2>约束解码：让语法替模型兜底</h2>
+        <p>产品里经常要求“输出必须是合法 JSON”“必须匹配某个正则”“只能调用这几个工具”。靠提示词求模型自觉并不可靠；<strong>约束解码（constrained decoding）</strong>直接在采样层面动手：把目标格式（JSON Schema、正则、上下文无关文法）编译成状态机或语法树，每一步根据当前状态算出<strong>允许出现的 token 集合</strong>，把集合外的 logits 全部设成 \(-\infty\)，再做 softmax 与采样。</p>
+        <p>效果是硬保证：只要词表覆盖得到，输出在<strong>语法层面</strong>一定合法，不会出现少一个括号、多一个逗号这种事。但它只保证“形似”，不保证“内容对”：字段值可以填错、数字可以算错，schema 管不了语义。工程上通常把约束解码与后端校验配合使用——前者保底，后者兜事实。</p>
+
+        <div class="widget" id="w4">
+          <div class="w-head"><span class="w-label">交互 · 语法掩码小实验</span><span class="w-note">切换约束开/关 · 一步步采样</span></div>
+          <div class="w-body"></div>
+          <div class="w-foot">怎么读：<b>约束开时，非法 token 的概率被清零</b>，每一步只能沿着合法状态走；关掉以后，模型可能在一个本不该出现位置采样出别的词，语法当场破坏。示例只演示语法，不涉及字段内容是否正确。</div>
+        </div>
+
+        <h2>生产实践：一套解码参数怎么落到产品里</h2>
+        <p>真实系统里，解码参数不是“学术超参”，而是产品配置的一部分。它们会写进接口默认值、评测协议和事故复盘。一个粗略但常用的分工如下：</p>
+        <table class="tbl">
+          <tr><th>场景</th><th>常见配置</th><th>理由</th></tr>
+          <tr><td>通用聊天</td><td>温度 0.6-0.8，top-p 0.9-0.95</td><td>保留自然变化，又不至于跑题</td></tr>
+          <tr><td>代码 / 抽取 / 结构化输出</td><td>温度 0-0.2，必要时配约束解码</td><td>要的是稳定和可解析，不是文采</td></tr>
+          <tr><td>创意写作</td><td>温度 0.9-1.2，top-p 0.95 左右，可加重复惩罚</td><td>鼓励少见搭配，用截断守住下限</td></tr>
+          <tr><td>翻译 / 语音识别</td><td>束搜索（束宽 4-8）+ 长度惩罚</td><td>目标通常唯一，全局寻优更划算</td></tr>
+          <tr><td>评测 / 回归测试</td><td>贪心或温度 0 + 固定种子 + 固定引擎版本</td><td>减少随机性，让分数可比</td></tr>
+        </table>
+        <div class="co co-prod"><span class="co-tag">生产实践</span><p>评测要可复现，得把“整套解码上下文”钉死：温度、top-p、top-k、最大长度、停止符、重复惩罚、引擎版本、批大小。只写“temperature=0”并不够——不同批大小、不同 CUDA 内核、甚至不同 GPU 型号都可能让浮点累加顺序变化，极端情况下连 argmax 都会抖。<b>结论：能固定就固定，不能固定就多次采样报分布。</b></p></div>
+        <div class="co co-warn"><span class="co-tag">另一个坑</span><p><strong>重复惩罚（repetition penalty）与 no-repeat n-gram</strong>能压住复读，但调猛了会逼模型绕开正确的高频词（比如代码里的 <code>self</code>、中文里的“的”），输出变得别扭。它们是“事后补丁”，优先检查提示词与上下文，而不是一味加罚。</p></div>
+        <p>最后别忘长度控制：<code>max_tokens</code> 是硬上限，<code>stop</code> 是遇到指定串就停。结构化输出里，停止符和约束解码要一起设计——否则模型语法正确，却可能在该停的时候继续生成第二个对象。</p>
+
+        <div class="recap">
+          <h3>要点回顾</h3>
+          <ul>
+            <li>生成是循环：每步 logits → softmax → 选一个 token → 接回去再算；解码只改选择规则，不改权重。</li>
+            <li>温度 \(T\) 缩放 logits：\(T&lt;1\) 更尖更保守，\(T&gt;1\) 更平更冒险，排序不变。</li>
+            <li>top-k 固定候选数，top-p 按累计概率自适应，min-p 按最大概率设相对门槛；三者常叠加。</li>
+            <li>束搜索保多条路径、找全局更优，适合翻译等单答案任务；开放式聊天常因“平庸化”而变差。</li>
+            <li>约束解码在每步屏蔽非法 token，保证语法/格式合法，但不保证内容正确。</li>
+            <li>评测要钉死整套解码参数与引擎环境；“温度 0”不等于跨硬件逐位可复现。</li>
+          </ul>
+        </div>
+
+        <div class="quiz" id="q1">
+          <div class="w-head"><span class="w-label">自测 · 3 题</span></div>
+          <div class="w-body"></div>
+        </div>
+
+      </article>
+      <aside class="lt-toc" id="lt-toc"></aside>
+    </div>
+    <nav class="lt-pager" id="lt-pager"></nav>
+  </main>
+</div>
+<script src="../assets/katex/katex.min.js"></script>
+<script src="../assets/katex/auto-render.min.js"></script>
+<script src="../assets/course.js"></script>
+<script>
+/* ============ w1 采样实验室 ============ */
+LT.widget('w1', function (root) {
+  var body = root.querySelector('.w-body');
+  var TOKENS = [
+    { t: '窗边', z: 3.1 }, { t: '阳光', z: 2.7 }, { t: '沙发', z: 2.3 }, { t: '打盹', z: 1.9 },
+    { t: '伸懒腰', z: 1.3 }, { t: '看着', z: 0.9 }, { t: '等', z: 0.5 }, { t: '突然', z: 0.1 },
+    { t: '飞', z: -0.6 }, { t: '量子', z: -1.2 }
+  ];
+  var seed = 20260427;
+  var rnd = LT.rng(seed);
+  var mode = 0;            // 0 top-k, 1 top-p, 2 min-p
+  var T = 1, k = 5, pCut = 0.9, minP = 0.08;
+  var history = [];
+
+  var seg = LT.seg(['top-k', 'top-p', 'min-p'], { onchange: function (v) { mode = v; resetRun(); syncCtl(); } });
+  var sT = LT.range({ label: '温度 T', min: 0.1, max: 2, step: 0.05, value: T, fmt: function (v) { return v.toFixed(2); }, oninput: function (v) { T = v; resetRun(); } });
+  var sK = LT.range({ label: 'top-k 的 k', min: 1, max: 10, step: 1, value: k, fmt: function (v) { return String(v); }, oninput: function (v) { k = v; resetRun(); } });
+  var sP = LT.range({ label: 'top-p 的 p', min: 0.5, max: 0.99, step: 0.01, value: pCut, fmt: function (v) { return v.toFixed(2); }, oninput: function (v) { pCut = v; resetRun(); } });
+  var sM = LT.range({ label: 'min-p 的门槛', min: 0.01, max: 0.3, step: 0.01, value: minP, fmt: function (v) { return v.toFixed(2); }, oninput: function (v) { minP = v; resetRun(); } });
+  body.appendChild(seg.el);
+  body.appendChild(sT.el); body.appendChild(sK.el); body.appendChild(sP.el); body.appendChild(sM.el);
+
+  var barsHost = LT.h('div', { class: 'hbars', style: { marginTop: '10px' } });
+  var rows = [];
+  TOKENS.forEach(function (tk) {
+    var bar = LT.h('i', { style: { width: '0%' } });
+    var pct = LT.h('b', null, '0%');
+    var row = LT.h('div', { class: 'hb' }, LT.h('span', null, tk.t), bar, pct);
+    rows.push({ row: row, bar: bar, pct: pct });
+    barsHost.appendChild(row);
+  });
+  body.appendChild(barsHost);
+
+  var btnRow = LT.h('div', { class: 'flexrow', style: { marginTop: '8px' } });
+  var btnSample = LT.btn('采样一个 token', function () { sample(); }, { kind: 'primary' });
+  var btnReset = LT.btn('重置种子', function () { seed = 20260427; resetRun(); });
+  btnRow.appendChild(btnSample); btnRow.appendChild(btnReset);
+  body.appendChild(btnRow);
+
+  var readout = LT.h('div', { class: 'small muted', style: { marginTop: '8px', lineHeight: '1.7' } });
+  body.appendChild(readout);
+  var histHost = LT.h('div', { style: { marginTop: '8px' } });
+  body.appendChild(histHost);
+
+  function syncCtl() {
+    sK.el.style.display = mode === 0 ? '' : 'none';
+    sP.el.style.display = mode === 1 ? '' : 'none';
+    sM.el.style.display = mode === 2 ? '' : 'none';
+  }
+  function current() {
+    var base = LT.softmax(TOKENS.map(function (x) { return x.z; }), T);
+    var order = base.map(function (v, i) { return [v, i]; }).sort(function (a, b) { return b[0] - a[0]; });
+    var kept = {}, count = 0, cutVal = 0, i;
+    if (mode === 0) {
+      for (i = 0; i < order.length; i++) { if (i < k) { kept[order[i][1]] = 1; count++; } }
+      cutVal = count < order.length ? order[Math.min(count, order.length - 1)][0] : 0;
+    } else if (mode === 1) {
+      var acc = 0;
+      for (i = 0; i < order.length; i++) {
+        kept[order[i][1]] = 1; count++; acc += order[i][0];
+        if (acc >= pCut) { cutVal = order[i][0]; break; }
+      }
+    } else {
+      var mx = order[0][0], thr = mx * minP;
+      for (i = 0; i < order.length; i++) { if (order[i][0] >= thr) { kept[order[i][1]] = 1; count++; } }
+      cutVal = thr;
+    }
+    var keptProb = 0, keptList = [];
+    for (i = 0; i < base.length; i++) if (kept[i]) { keptProb += base[i]; keptList.push(i); }
+    var renorm = base.map(function (v, j) { return kept[j] ? v / keptProb : 0; });
+    var H = 0;
+    for (i = 0; i < base.length; i++) if (base[i] > 0) H -= base[i] * Math.log(base[i]) / Math.LN2;
+    return { base: base, kept: kept, renorm: renorm, count: count, cutVal: cutVal, keptProb: keptProb, entropy: H };
+  }
+  function render() {
+    var st = current();
+    var mx = Math.max.apply(null, st.base);
+    var chosen = history.length ? history[history.length - 1].idx : -1;
+    for (var i = 0; i < TOKENS.length; i++) {
+      rows[i].bar.style.width = (st.base[i] / mx * 100).toFixed(1) + '%';
+      rows[i].pct.textContent = (st.base[i] * 100).toFixed(1) + '%';
+      var keep = !!st.kept[i];
+      rows[i].row.style.opacity = keep ? '1' : '0.32';
+      rows[i].row.style.background = (i === chosen) ? 'color-mix(in srgb, var(--hue) 18%, transparent)' : '';
+    }
+    var modeName = ['top-k', 'top-p', 'min-p'][mode];
+    readout.innerHTML = '当前：<b>' + modeName + '</b> · 温度 ' + T.toFixed(2) +
+      ' ｜ 候选集 <b>' + st.count + ' / ' + TOKENS.length + '</b> 个 token，保留原始概率 ' + (st.keptProb * 100).toFixed(1) + '%' +
+      (mode === 2 ? '（门槛 ' + (minP * 100).toFixed(0) + '% × 最大值）' : '（切点概率 ' + (st.cutVal * 100).toFixed(1) + '%）') +
+      '<br>整张分布的熵 ≈ <b>' + st.entropy.toFixed(2) + ' bit</b>（越小越确定）· 种子 <span class="mono">' + seed + '</span> · 已采样 ' + history.length + ' 个';
+  }
+  function sample() {
+    var st = current();
+    var u = rnd(), acc = 0, pick = -1;
+    for (var i = 0; i < st.renorm.length; i++) {
+      acc += st.renorm[i];
+      if (u <= acc) { pick = i; break; }
+    }
+    if (pick < 0) pick = st.renorm.length - 1;
+    history.push({ idx: pick, tok: TOKENS[pick].t });
+    render();
+    histHost.innerHTML = '';
+    histHost.appendChild(LT.h('div', { class: 'small muted', style: { marginBottom: '4px' } }, '本参数下的采样序列（重置种子可复现）：'));
+    LT.chips(histHost, history.map(function (x) { return { text: x.tok, cls: 'tok-word', hl: true }; }));
+  }
+  function resetRun() {
+    rnd = LT.rng(seed);
+    history = [];
+    histHost.innerHTML = '';
+    render();
+  }
+  syncCtl();
+  render();
+});
+
+/* ============ w2 自回归玩具生成 ============ */
+LT.widget('w2', function (root) {
+  var body = root.querySelector('.w-body');
+  var V = ['清晨', '午后', '深夜', '橘猫', '老人', '小孩', '在', '窗边', '街角', '慢慢', '安静地', '打盹', '读书', '发呆', '散步', '。'];
+  var FLOOR = -1.2;
+  function rule(prev) {
+    var z = V.map(function () { return FLOOR; });
+    function set(idx, v) { z[idx] = v; }
+    if (prev < 0) { set(0, 1.6); set(1, 2.0); set(2, 1.2); return z; }
+    if (prev <= 2) { set(3, 1.8); set(4, 1.4); set(5, 1.0); return z; }
+    if (prev === 3 || prev === 4 || prev === 5) { set(6, 2.0); set(8, 0.9); set(9, 1.2); set(10, 1.0); return z; }
+    if (prev === 6) { set(7, 2.0); set(8, 1.6); set(11, 0.8); set(12, 0.6); return z; }
+    if (prev === 7 || prev === 8) { set(11, 1.6); set(12, 1.4); set(13, 1.0); set(14, 1.2); return z; }
+    if (prev === 9 || prev === 10) { set(11, 1.4); set(12, 1.2); set(13, 0.8); set(14, 1.0); return z; }
+    if (prev >= 11 && prev <= 14) { set(15, 2.6); return z; }
+    return z;
+  }
+  var seed = 4181;
+  var host = LT.h('div');
+  body.appendChild(host);
+  var btnRow = LT.h('div', { class: 'flexrow', style: { marginTop: '8px' } });
+  btnRow.appendChild(LT.btn('换一组随机数', function () { seed += 97; draw(); }, { kind: 'primary' }));
+  body.appendChild(btnRow);
+  var readout = LT.h('div', { class: 'small muted', style: { marginTop: '8px' } });
+  body.appendChild(readout);
+
+  function generate(T, s) {
+    var rnd = LT.rng(s), out = [], probsList = [], prev = -1, steps = 0;
+    while (steps < 7) {
+      var pr = LT.softmax(rule(prev), T);
+      var u = rnd(), acc = 0, pick = 0;
+      for (var i = 0; i < pr.length; i++) { acc += pr[i]; if (u <= acc) { pick = i; break; } }
+      out.push(V[pick]); probsList.push(pr[pick]); prev = pick; steps++;
+      if (pick === 15) break;
+    }
+    return { out: out, top: probsList };
+  }
+  function draw() {
+    host.innerHTML = '';
+    var temps = [0.4, 1.0, 1.8];
+    var table = LT.h('div');
+    temps.forEach(function (T) {
+      var g = generate(T, seed);
+      var card = LT.h('div', { style: { padding: '8px 0', borderBottom: '1px solid var(--border-soft)' } });
+      var avg = g.top.reduce(function (a, b) { return a + b; }, 0) / g.top.length;
+      card.appendChild(LT.h('div', { class: 'small', style: { marginBottom: '4px' } },
+        '温度 T = ' + T.toFixed(1) + ' ｜ 平均最高概率 ' + (avg * 100).toFixed(0) + '%'));
+      var chipHost = LT.h('div');
+      card.appendChild(chipHost);
+      LT.chips(chipHost, g.out.map(function (w) { return { text: w, cls: w === '。' ? 'tok-punct' : 'tok-word' }; }));
+      table.appendChild(card);
+    });
+    host.appendChild(table);
+    readout.innerHTML = '三行共用同一颗种子 <span class="mono">' + seed + '</span> 的随机数序列。低温时模型几乎总选每一步的最优词，句子短而规整；升温后低概率词被打开，开始出现“夜里 / 小孩 / 街角 / 打盹”这类不常见组合——<b>随机数没变，变的是分布的宽度</b>。';
+  }
+  draw();
+});
+
+/* ============ w3 贪心 vs 束搜索 ============ */
+LT.widget('w3', function (root) {
+  var body = root.querySelector('.w-body');
+  var ROOT = { label: '她打开门，看到', children: [
+    { w: '一只猫', pr: 0.45, children: [
+      { w: '在睡觉', pr: 0.30 }, { w: '跑走了', pr: 0.25 }, { w: '很可爱', pr: 0.45 }
+    ]},
+    { w: '一片海', pr: 0.40, children: [
+      { w: '在眼前', pr: 0.90 }, { w: '很蓝', pr: 0.06 }, { w: '翻涌', pr: 0.04 }
+    ]},
+    { w: '一束阳光', pr: 0.15, children: [
+      { w: '洒进来', pr: 0.80 }, { w: '很暖', pr: 0.15 }, { w: '刺眼', pr: 0.05 }
+    ]}
+  ]};
+  var width = 2, step = 0;
+  var seg = LT.seg(['束宽 1（=贪心）', '束宽 2', '束宽 3'], { value: 1, onchange: function (v) { width = v + 1; step = 0; draw(); } });
+  body.appendChild(seg.el);
+  var btnRow = LT.h('div', { class: 'flexrow', style: { marginTop: '8px' } });
+  var btnNext = LT.btn('走一步', function () { if (step < 2) { step++; draw(); } }, { kind: 'primary' });
+  btnRow.appendChild(btnNext);
+  btnRow.appendChild(LT.btn('重置', function () { step = 0; draw(); }));
+  body.appendChild(btnRow);
+  var host = LT.h('div', { style: { marginTop: '10px' } });
+  body.appendChild(host);
+  var readout = LT.h('div', { class: 'small', style: { marginTop: '8px' } });
+  body.appendChild(readout);
+
+  function fmtP(v) { return (v * 100).toFixed(1) + '%'; }
+  function greedy() {
+    var node = ROOT, path = [], score = 1;
+    for (var d = 0; d < 2; d++) {
+      var best = node.children[0];
+      for (var i = 1; i < node.children.length; i++) if (node.children[i].pr > best.pr) best = node.children[i];
+      path.push(best.w); score *= best.pr; node = best;
+      if (d === 0) { /* 下一层仍在该节点下 */ }
+    }
+    return { path: path, score: score };
+  }
+  function beam() {
+    var beams = [{ path: [], score: 1, node: ROOT }], history = [];
+    for (var d = 0; d < 2; d++) {
+      var cand = [];
+      beams.forEach(function (b) {
+        b.node.children.forEach(function (c) {
+          cand.push({ path: b.path.concat([c.w]), score: b.score * c.pr, node: c });
+        });
+      });
+      cand.sort(function (a, b) { return b.score - a.score; });
+      var kept = cand.slice(0, width);
+      history.push({ all: cand, kept: kept });
+      beams = kept;
+    }
+    return { best: beams[0], history: history };
+  }
+  function draw() {
+    var g = greedy(), b = beam();
+    host.innerHTML = '';
+    var html = '<table class="tbl"><tr><th>步</th><th>候选序列</th><th class="num">联合概率</th><th>状态</th></tr>';
+    b.history.forEach(function (h, d) {
+      h.all.forEach(function (c, i) {
+        var kept = h.kept.indexOf(c) >= 0;
+        var canShow = d < step || (d === step - 1);
+        if (!canShow) return;
+        html += '<tr style="opacity:' + (kept ? 1 : 0.4) + '"><td>' + (d + 1) + '</td><td>' + ROOT.label + ' · ' + c.path.join(' · ') + '</td><td class="num">' + fmtP(c.score) + '</td><td>' + (kept ? '<span class="pill">保留</span>' : '剪掉') + '</td></tr>';
+      });
+    });
+    html += '</table>';
+    host.innerHTML = html;
+    if (step === 0) {
+      readout.innerHTML = '还没开始：当前束宽 <b>' + width + '</b>。点「走一步」先看第一步的三个候选。';
+    } else if (step === 1) {
+      var c1 = b.history[0];
+      readout.innerHTML = '第一步：三个候选按概率排序，束宽 ' + width + ' 只保留前 ' + Math.min(width, 3) + ' 条。贪心此时会选「' + g.path[0] + '」。继续走第二步。';
+    } else {
+      readout.innerHTML = '两步联合概率：贪心「' + g.path.join(' · ') + '」= <b>' + fmtP(g.score) + '</b>；' +
+        '束搜索「' + b.best.path.join(' · ') + '」= <b style="color:var(--hue)">' + fmtP(b.best.score) + '</b>。' +
+        (b.best.score > g.score + 1e-9 ? ' 这里束搜索赢在<b>第二步的高概率续写</b>——贪心被第一步的小优势带进了岔路。' : ' 这一组数据里贪心恰好也是全局最优；换束宽再试。');
+    }
+    btnNext.disabled = step >= 2;
+  }
+  draw();
+});
+
+/* ============ w4 语法掩码小实验 ============ */
+LT.widget('w4', function (root) {
+  var body = root.querySelector('.w-body');
+  var TOKENS = ['{', '"city"', ':', '"北京"', '"上海"', ',', '}', '"name"'];
+  var LOGITS = [3.0, 2.0, 2.5, 1.8, 1.6, 1.2, 2.2, 1.0];
+  var ALLOWED = [[0], [1], [2], [3], [6]];
+  var rnd = LT.rng(90210);
+  var state = 0, broken = false, out = [];
+  var constrained = true;
+  var seg = LT.seg(['约束：开', '约束：关'], { onchange: function (v) { constrained = (v === 0); reset(); } });
+  body.appendChild(seg.el);
+  var barsHost = LT.h('div', { class: 'hbars', style: { marginTop: '10px' } });
+  var rows = TOKENS.map(function (tk) {
+    var bar = LT.h('i', { style: { width: '0%' } }), pct = LT.h('b', null, '0%');
+    var row = LT.h('div', { class: 'hb' }, LT.h('span', { class: 'mono' }, tk), bar, pct);
+    barsHost.appendChild(row);
+    return { row: row, bar: bar, pct: pct };
+  });
+  body.appendChild(barsHost);
+  var btnRow = LT.h('div', { class: 'flexrow', style: { marginTop: '8px' } });
+  btnRow.appendChild(LT.btn('采样一个 token', function () { step(); }, { kind: 'primary' }));
+  btnRow.appendChild(LT.btn('重置', function () { reset(); }));
+  body.appendChild(btnRow);
+  var outHost = LT.h('div', { style: { marginTop: '8px', minHeight: '28px' } });
+  body.appendChild(outHost);
+  var readout = LT.h('div', { class: 'small muted', style: { marginTop: '6px' } });
+  body.appendChild(readout);
+
+  function mask() {
+    if (!constrained || state >= 5) return null;
+    var m = {};
+    ALLOWED[state].forEach(function (i) { m[i] = 1; });
+    return m;
+  }
+  function render() {
+    var base = LT.softmax(LOGITS, 1), m = mask(), mx = Math.max.apply(null, base);
+    var allowedN = 0;
+    for (var i = 0; i < TOKENS.length; i++) {
+      var allowed = !m || !!m[i];
+      if (allowed) allowedN++;
+      rows[i].bar.style.width = (base[i] / mx * 100).toFixed(1) + '%';
+      rows[i].pct.textContent = allowed ? (base[i] * 100).toFixed(1) + '%' : '屏蔽';
+      rows[i].row.style.opacity = allowed ? '1' : '0.3';
+    }
+    outHost.innerHTML = '';
+    LT.chips(outHost, out.map(function (w) { return { text: w, cls: 'tok-word', hl: true }; }));
+    if (broken) outHost.appendChild(LT.h('span', { class: 'small', style: { color: 'var(--bad)', marginLeft: '8px' } }, '✗ 语法已破坏'));
+    readout.innerHTML = '状态 ' + state + ' · 允许集合 ' + (state >= 5 ? '已完成' : (ALLOWED[state].length + ' 个 token')) +
+      (constrained ? '（非法 token 已置为 −∞）' : '（无约束：任何 token 都可能被抽到）') +
+      '<br>目标结构：<span class="mono">{"city":"北京"}</span> · 输出：<span class="mono">' + (out.join('') || '（空）') + '</span>';
+  }
+  function step() {
+    if (state >= 5 || broken) return;
+    var base = LT.softmax(LOGITS, 1), m = mask();
+    var probs = base.map(function (v, i) { return (!m || m[i]) ? v : 0; });
+    var s = probs.reduce(function (a, b) { return a + b; }, 0);
+    var u = rnd(), acc = 0, pick = -1;
+    for (var i = 0; i < probs.length; i++) { acc += probs[i] / s; if (u <= acc) { pick = i; break; } }
+    if (pick < 0) pick = probs.length - 1;
+    out.push(TOKENS[pick]);
+    if (ALLOWED[state].indexOf(pick) < 0) { broken = true; render(); return; }
+    state++;
+    render();
+  }
+  function reset() {
+    state = 0; broken = false; out = []; rnd = LT.rng(90210); render();
+  }
+  render();
+});
+
+/* ============ 自测 ============ */
+LT.quiz('q1', { questions: [
+  { q: 'top-p（核采样）与 top-k 的核心区别是什么？', opts: ['top-p 的候选集大小随分布自适应，top-k 固定候选数', 'top-p 只能配合温度使用，top-k 不能', 'top-p 会改变 token 的排序，top-k 不会'], a: 0,
+    why: 'top-p 按累计概率划线：模型越确定，达到 p 所需的候选越少；top-k 永远保留固定 k 个。这个差别在“尖分布”和“平分布”上都体现得很明显，也是 top-p 成为聊天默认的原因。' },
+  { q: '评测时把温度设成 0，为什么还不一定能得到完全一样的输出？', opts: ['因为温度 0 其实等于温度 1', '因为批大小、内核实现、硬件浮点累加顺序等仍可能带来细微差异', '因为温度 0 会禁用 softmax'], a: 1,
+    why: '温度 0 让采样退化为 argmax，但不同批大小、不同 GPU/内核的浮点运算顺序可能让 logits 在极小范围内变化，极端情况下改变 argmax。工程上要固定引擎版本、批大小与随机种子，必要时用确定性内核。' },
+  { q: '约束解码（例如按 JSON Schema 屏蔽非法 token）能保证什么？', opts: ['输出内容一定事实正确', '输出在语法/结构上合法，但字段值仍可能错', '模型一定不会产生幻觉'], a: 1,
+    why: '约束只作用在“下一个 token 是否被允许”上，它保证括号、引号、字段顺序等语法结构合法；字段里的数字、事实、引用是否正确，schema 管不到，仍要靠校验器或人工兜底。' },
+  { q: '开放式对话里，束搜索为什么常常不如“温度 + top-p”采样？', opts: ['束搜索不会计算概率', '最大化整句似然偏向安全平庸的表达，缺少多样性；且每步成本更高', '束搜索只能用于中文'], a: 1,
+    why: '束搜索优化的是联合概率，容易选出“最不出错”的通用表达，故事和对话会变得模板化；同时每步要维护多条路径、做多次前向。翻译这类单答案任务才更适合它。' }
+]});
+</script>
+</body>
+</html>

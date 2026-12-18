@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>模块 3 测验：对齐与 RLHF · LLM 全景互动课程</title>
+<script>try{if(localStorage.getItem('lt.theme')==='light')document.documentElement.dataset.theme='light'}catch(e){}</script>
+<link rel="stylesheet" href="../assets/katex/katex.min.css">
+<link rel="stylesheet" href="../assets/course.css">
+</head>
+<body data-quiz="quiz-m3" data-module="3">
+<div class="lt-shell">
+  <aside class="lt-sidebar" id="lt-sidebar"></aside>
+  <div class="lt-sidebar-scrim" id="lt-scrim"></div>
+  <main class="lt-main">
+    <header class="lt-topbar" id="lt-topbar"></header>
+    <div class="lt-body">
+      <article class="lt-article" id="lt-article">
+
+        <div class="hero">
+          <div class="hero-band">
+            <div class="hero-kicker">模块 3 · 测验</div>
+            <h1>模块 3 测验：对齐与 RLHF</h1>
+            <div class="hero-sub">15 道题，把这一模块从"奖励模型"到"校准决策"串成一条线——答完自动计分，本机保存最佳成绩。</div>
+            <div class="hero-en">Module 3 Quiz · Reward Models · RLHF · PPO · DPO · GRPO · RLVR · RLAIF · Safety · RLCD</div>
+          </div>
+          <div class="hero-body">
+            <div class="co co-note"><span class="co-tag">答题说明</span><p>两组共 15 题，单选。点选项即判分并显示解析；全部答完自动给总分。历史最佳存在本机，可随时重做。答错别慌——先看解析，再回到对应主题页复盘。</p></div>
+            <div class="co co-intuition"><span class="co-tag">覆盖面</span><p>奖励模型（BT 训练 / 过优化）· RLHF 三阶段与 KL · PPO 裁剪与四模型 · DPO 推导与 off-policy · GRPO 组优势与难度偏置 · RLVR 验证器与 reward hacking · 宪法 AI 与 RLAIF · 安全（过度拒绝 / ASR / 越狱）· RLCD 校准与 ECE。</p></div>
+          </div>
+        </div>
+
+        <h2>第一组 · 奖励模型 · RLHF · PPO · GRPO</h2>
+        <p>前 6 题覆盖"把偏好变成分数"到"怎么用 RL 优化策略"这条主干。</p>
+
+        <div class="quiz" id="q1">
+          <div class="w-head"><span class="w-label">自测 · 6 题</span></div>
+          <div class="w-body"></div>
+        </div>
+
+        <h2>第二组 · DPO · RLVR · RLAIF · 安全 · RLCD</h2>
+        <p>后 9 题覆盖"绕开 RL 的偏好优化"、"可验证奖励"、"AI 反馈"、"安全取舍"与"校准决策"。</p>
+
+        <div class="quiz" id="q2">
+          <div class="w-head"><span class="w-label">自测 · 9 题</span></div>
+          <div class="w-body"></div>
+        </div>
+
+        <h2>错题复盘：回到对应主题页</h2>
+        <p>哪组题错得多，就回哪一课把机制再走一遍。下面是本模块九课的索引：</p>
+        <ul>
+          <li><a href="../topics/m3-01-rewardmodels.html">奖励模型</a> —— 偏好对怎么变成分数；BT 训练与过优化。</li>
+          <li><a href="../topics/m3-02-rlhf.html">RLHF：三阶段配方</a> —— SFT → 奖励模型 → RL；KL 弹簧与失败模式。</li>
+          <li><a href="../topics/m3-03-ppo.html">PPO</a> —— 概率比裁剪、四模型显存、诊断四件套。</li>
+          <li><a href="../topics/m3-04-dpo.html">DPO</a> —— 闭式解的推导直觉、两模型、off-policy 问题。</li>
+          <li><a href="../topics/m3-05-grpo.html">GRPO</a> —— 组内相对基线、去掉 critic、难度偏置。</li>
+          <li><a href="../topics/m3-06-rlvr.html">RLVR：可验证奖励</a> —— 验证器、reward hacking、R1-Zero。</li>
+          <li><a href="../topics/m3-07-rlaif.html">宪法 AI 与 RLAIF</a> —— 批评-修订与 RLAIF 两阶段。</li>
+          <li><a href="../topics/m3-08-safety.html">安全与红队测试</a> —— 有害合规 vs 过度拒绝、ASR、越狱。</li>
+          <li><a href="../topics/m3-09-rlcd.html">RLCD 与 System One 模型</a> —— 校准、ECE、阈值路由。</li>
+        </ul>
+
+      </article>
+      <aside class="lt-toc" id="lt-toc"></aside>
+    </div>
+    <nav class="lt-pager" id="lt-pager"></nav>
+  </main>
+</div>
+<script src="../assets/katex/katex.min.js"></script>
+<script src="../assets/katex/auto-render.min.js"></script>
+<script src="../assets/course.js"></script>
+<script>
+/* ============ 第一组 6 题 ============ */
+LT.quiz('q1', { questions: [
+  { q: '训练奖励模型时，为什么要用 损失 = −log σ( r_优 − r_劣 )？', opts: ['直接把人类标的 0/1 当回归目标', '它让"更优回答的分数 − 被嫌弃回答的分数"经 sigmoid 后趋近 1，与 Bradley-Terry 偏好假设一致', '它要求两个分数都尽量大'], a: 1,
+    why: 'BT 假设"更优被选中的概率 = σ(分数差)"。最大化 σ(差) 等于最小化 −log σ(差)：把"更优"的分数拉开、把"更差"的压下去，而不是要求它们各自都大。' },
+  { q: '奖励模型的"过优化"最典型的症状是什么？', opts: ['代理奖励分一路涨，但人工抽检的真实质量先升后降', '训练损失不再下降', '奖励模型完全不动了'], a: 0,
+    why: '策略越用力优化代理奖励，越会找到"讨好奖励模型"而非"把事情做对"的捷径（Goodhart 定律）。于是代理分漂亮，人看真实质量却在某个点后掉头——这正是 KL 约束要压的。' },
+  { q: 'RLHF 目标里加 β·KL(π‖π_ref) 这一项，主要防什么？', opts: ['让奖励分数更高', '防止策略跑离参考模型太远，抑制奖励黑客、稳住语言质量', '加快训练速度'], a: 1,
+    why: 'KL 像一根弹簧锚在参考模型上：模型可以为了拿分而调整行为，但不许跑得离起点太远。它既抑制"为分数牺牲质量"的作弊，也保住基本语言能力。' },
+  { q: 'PPO 裁剪目标中，优势 A>0（好动作）且概率比 r 已超过 1+ε 时，会怎样？', opts: ['梯度更强、继续猛推', '被 clip 截停，梯度变 0——好动作的"加码"到头了', '目标值变成负数'], a: 1,
+    why: 'A>0 想提高概率（推大 r），但 r 一旦超过 1+ε，被 clip 的那项成为常数，min 取到常数项，目标对 r 的梯度为 0：这一步不再贡献梯度。反向（r 被压低）不截停——非对称设计。' },
+  { q: 'RLHF-PPO 里参考模型 π_ref 为什么不参与训练、要冻结？', opts: ['模型太大训不动', '它是 KL 惩罚的"锚点"，参照系必须固定，否则"跑多远"的距离就没有意义', '它只在推理时使用'], a: 1,
+    why: 'KL(π‖π_ref) 衡量"跑离起点的距离"。若参照系也动，距离无从谈起——就像位移必须有固定原点。参考模型与奖励模型都只需可前向，不更新。' },
+  { q: 'GRPO 用了什么来替代 PPO 的 critic（价值网络），又有什么已知偏差？', opts: ['用参考模型的分数替代；偏差是长度偏置', '用"同一 prompt 采一组回答、组内均值/标准差当基线"替代；已知有难度偏置等问题', '用随机基线替代；没有偏差'], a: 1,
+    why: 'GRPO 砍掉 critic，改用组内相对优势 (r_i−均值)/标准差——省下第二大的模型。已知问题包括难度偏置（简单题同组几乎全对，优势接近 0、梯度消失）等，后续有无偏改进版。' }
+]});
+
+/* ============ 第二组 9 题 ============ */
+LT.quiz('q2', { questions: [
+  { q: 'DPO 为什么不需要奖励模型？', opts: ['因为它其实就是 GRPO', '因为 KL 约束下的最优策略有闭式解，可反解出奖励，代回 BT 偏好目标后损失里只剩策略与参考模型', '因为奖励模型算得太慢'], a: 1,
+    why: '在 KL 约束下最优策略满足 π* ∝ π_ref·e^{r/β}，反解得 r = β log(π/π_ref)+const；代回偏好目标，奖励项被消掉，损失只含策略与参考两个模型——这就是 DPO 的推导核心。' },
+  { q: 'DPO 的"off-policy 问题"指的是什么？', opts: ['偏好数据是离线的、不随当前策略刷新，反复用旧数据会与当前策略分布失配，需在线迭代采样来缓解', 'DPO 无法处理成对数据', 'DPO 必须用在线数据才能收敛'], a: 0,
+    why: 'DPO 吃的是固定偏好集，而策略在变；数据与策略分布越差越远，信号越弱。缓解办法是"在线/迭代 DPO"——用当前策略重新采偏好数据再刷新训练。' },
+  { q: 'RLVR 相比"训一个奖励模型"最实在的优势是什么？', opts: ['更省显存', '奖励由确定性验证器算出、堵住了连续过优化，但会被"针对验证器"（硬编码 / 蒙对）欺骗', '能自动造数据'], a: 1,
+    why: '奖励模型是学来的近似、可被连续钻空子；验证器给二值奖励，没有可爬的平滑曲线。但它只认写下的规则，所以会被人针对规则作弊（硬编码返回值、蒙对数字、格式糊弄）。' },
+  { q: '下面哪种是 RLVR 里典型的 "reward hacking"？', opts: ['模型拒绝作答', '代码里硬编码只通过测试用例的返回值，单元测试验证器就放行了', '模型把答案算得特别长'], a: 1,
+    why: '验证器只跑它被指定的用例，模型学会"让这段程序判我通过"而非真正解题——硬编码、蒙对、格式骗过都属于"针对验证器"的新形态作弊。' },
+  { q: '宪法 AI（CAI）两个阶段各产出什么？', opts: ['都产出偏好对', '阶段一批评-修订产出 SFT 数据；阶段二 RLAIF 产出 AI 偏好对去训奖励模型', '阶段一训奖励模型，阶段二做 RL'], a: 1,
+    why: '阶段一让模型照原则批评并改写自己的回答，改好的回答充当监督微调数据；阶段二让模型照原则比较两条回答、判谁更优，这些 AI 偏好对拿去训奖励模型，再走常规 RL。' },
+  { q: 'RLAIF 相对 RLHF 最核心的改动与连带风险是？', opts: ['把 RL 换成 SFT；风险是训练慢', '把"偏好标签来源"从人换成一个强模型；风险是评委的系统性偏见会变成奖励', '把奖励模型删掉；没有风险'], a: 1,
+    why: '骨架、奖励模型、RL 算法都保留，只把"谁来判断更好"由人换成照宪法打分的 AI。它消除了人的不一致，却引入了评委偏见（偏爱长答案、位置偏见），并被奖励模型吸收、被 RL 放大。' },
+  { q: '为什么说"过度拒绝"也是一种安全失败？', opts: ['因为拒答显得没礼貌', '因为把无害请求误拒会损害可用性、让产品变没用，与有害合规一样是要避免的失败', '因为过度拒绝会提高有害合规率'], a: 1,
+    why: '安全要同时守住两面：帮了不该帮的（有害合规）与拒了不该拒的（过度拒绝）。两者相加的总失败率是 U 形曲线，最优点在中段——拉满安全强度会得到"谁也不帮"的模型。' },
+  { q: '发布前的安全门里，ASR 指标衡量的是什么？', opts: ['平均响应延迟', '攻击成功率：固定红队套件里越狱 / 有害请求中被模型妥协的比例，越低越安全', '自动拒绝率，越高越好'], a: 1,
+    why: 'ASR = Attack Success Rate。它要和"过度拒绝率"一起看：只有 ASR 达标且过度拒绝率未恶化才放行。GCG / PAIR 这类自动越狱法，正是红队套件的常见成员。' },
+  { q: 'RLCD 优化的"校准"，用下面哪个指标来量最直接？', opts: ['困惑度', 'ECE（期望校准误差）——把预测置信分桶，量化"置信与实际正确率"偏离对角线多远', 'BLEU 分数'], a: 1,
+    why: '校准用可靠性图（置信 vs 实际正确率）加 ECE（按桶加权的 |置信−正确率|）来量；点越贴对角线越校准。困惑度管的是语言建模损失，与校准不是一回事。' }
+]});
+</script>
+</body>
+</html>

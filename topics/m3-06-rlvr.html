@@ -1,0 +1,321 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RLVR：可验证奖励 · LLM 全景互动课程</title>
+<script>try{if(localStorage.getItem('lt.theme')==='light')document.documentElement.dataset.theme='light'}catch(e){}</script>
+<link rel="stylesheet" href="../assets/katex/katex.min.css">
+<link rel="stylesheet" href="../assets/course.css">
+</head>
+<body data-topic="m3-06" data-module="3">
+<div class="lt-shell">
+  <aside class="lt-sidebar" id="lt-sidebar"></aside>
+  <div class="lt-sidebar-scrim" id="lt-scrim"></div>
+  <main class="lt-main">
+    <header class="lt-topbar" id="lt-topbar"></header>
+    <div class="lt-body">
+      <article class="lt-article" id="lt-article">
+
+        <div class="hero">
+          <div class="hero-band">
+            <div class="hero-kicker">模块 3 · 对齐与 RLHF · 第 23 课</div>
+            <h1>RLVR：可验证奖励</h1>
+            <div class="hero-sub">答案能自动查对错时，就别再训奖励模型——直接让一段程序当裁判。</div>
+            <div class="hero-en">Reinforcement Learning with Verifiable Rewards · 训练出 DeepSeek-R1 一族的推理配方</div>
+          </div>
+          <div class="hero-body">
+            <div class="co co-intuition"><span class="co-tag">一句话直觉</span><p>奖励模型是"学着猜人喜欢什么"，而验证器是"直接查这道题对不对"。数学题有唯一正确数字，代码跑不跑得过测试一验便知，"恰好三条"用脚本数一下就行——这些任务根本不需要猜，<strong>算出来的分数比猜出来的分数可信得多</strong>。</p></div>
+            <div class="co co-note"><span class="co-tag">前置知识</span><p><a href="m3-02-rlhf.html">《RLHF 三阶段》</a>（奖励模型与 KL 弹簧）+ <a href="m3-05-grpo.html">《GRPO》</a>（组相对优势）。本课把"奖励从哪来"这一环换掉，其余机制原封不动。</p></div>
+            <div class="co co-analogy"><span class="co-tag">打个比方</span><p>像考试判卷：RLHF 请一位阅卷老师（奖励模型）凭感觉给分，他看多了会摸出套路、也可能被考生"哄"；RLVR 则换成标准答案机——对就是对，错就是错，明码标价。代价是：只有"有标准答案"的科目才用得上它。</p></div>
+          </div>
+        </div>
+
+        <h2>从"猜人喜好"到"查对错"</h2>
+        <p>RLHF（基于人类反馈的强化学习）的整套管线里，最贵也最脆的一环是奖励模型（reward model）：拿成千上万条人类偏好对，训一个"学着估分"的代理。它能应付开放式闲聊，但它是<b>一个学出来的近似</b>——建立成本高、标注有噪声，而且可以被优化过程"钻空子"（reward hacking）。</p>
+        <p>可有一大类任务，你压根不需要近似：<strong>答案能直接查</strong>。一道数学题的结果是确定的数字；一段函数代码跑不跑得过单元测试，一跑就知道；一条指令说"用恰好三个要点"，一个脚本就能数出来。当"对错"可以被一段程序判定时，为什么还要花力气再训一个模型去猜它？</p>
+        <p>把奖励来源换成验证器（verifier）——一个确定性的程序，对正确的输出给奖励、其余不给——这套配方就叫 <strong>RLVR</strong>。RL 机制<b>原封不动</b>照搬（PPO，或更常用的 GRPO），唯一更换的是"奖励从哪来"：</p>
+        \[ r(x,y)=\begin{cases}\alpha & \text{若 } \mathrm{verify}(x,y)=\text{true}\\ 0 & \text{否则}\end{cases} \]
+        <p>目标函数也还是那副熟悉面孔，只是把奖励换成了上面这个可查的版本：</p>
+        \[ \max_{\pi}\ \mathbb{E}_{y\sim\pi(\cdot\mid x)}\bigl[r(x,y)\bigr]-\beta\,D_{\mathrm{KL}}\bigl(\pi\,\|\,\pi_{\mathrm{ref}}\bigr). \]
+        <p>RLVR 这个名字由 AI2 的 Tülu 3 报告（Lambert 等，2024）提出；同一套配方后来训练出了 DeepSeek-R1，如今也是多数推理模型的主训法。它把"对齐"从"学偏好"拉回到了"做对题"。</p>
+        <div class="co co-math"><span class="co-tag">数学时刻（读法）</span><p>上面两式别急着推。第一式只说了：通过验证器拿固定奖金 \( \alpha \)，否则拿 0——奖励是<b>二值的、稀疏的</b>。第二式仍是"多拿奖励、别跑离参考模型"，KL 弹簧照旧压着策略别为了骗分而跑偏。</p></div>
+
+        <h2>验证器长什么样：能自动判定的四类任务</h2>
+        <p>"验证器"听起来玄，其实就是一段你写得出来的判定程序。它能覆盖的任务主要有四类：</p>
+        <table class="tbl">
+          <tr><th>类型</th><th>验证器在做的事</th><th>典型任务</th></tr>
+          <tr><td>答案匹配</td><td>抽取最终答案、正规化后与标准解比对</td><td>数学、物理、带唯一解的问答</td></tr>
+          <tr><td>单元测试</td><td>把模型产出的代码放进测试沙盒里真跑一遍</td><td>编程题、算法题</td></tr>
+          <tr><td>格式 / 结构检查</td><td>解析输出、校验字段、数量、语法</td><td>结构化输出、指令遵循、JSON / 正则</td></tr>
+          <tr><td>工具 / 环境执行</td><td>在真实环境里跑一遍，看结果状态</td><td>智能体任务、数据库操作、单位换算</td></tr>
+        </table>
+        <p>四类的共同点：判定是<b>确定性</b>的、<b>便宜</b>的、<b>可解释</b>的。这三点正是奖励模型给不了的。下面亲手当一回验证器——你输入答案，看它怎么判；同时对照右边那台"黑箱奖励模型"。</p>
+
+        <div class="widget" id="w1">
+          <div class="w-head"><span class="w-label">交互 · 验证器演示</span><span class="w-note">切换题型 · 输入答案 · 点「判定」</span></div>
+          <div class="w-body"></div>
+          <div class="w-foot">怎么读：<b>验证器给你"通过 / 不通过 + 规则命中了哪条"</b>，有理有据；右侧奖励模型只吐一个分数，你永远不知道它为什么给这个数——这就是"可解释奖励"与"黑箱奖励"的区别。</div>
+        </div>
+
+        <h2>机制不变，只换裁判</h2>
+        <p>把 RLVR 的奖励塞进已有的 RL 循环里，一整套流程与 <a href="m3-03-ppo.html">PPO</a> / <a href="m3-05-grpo.html">GRPO</a> 完全一致：采样一批 prompt → 生成回答 → 验证器打分 → 更新策略 → 加 KL 护栏。真正变了的只有"打分那一步"。</p>
+        <p>为什么实践中几乎都用 GRPO 而不是带 critic 的 PPO？因为 RLVR 的奖励是<b>稀疏的 0/1</b>：一整个长回答，最后只在末尾拿到一个"对 / 错"。让价值网络去"预测剩余价值"在这种信号下极难学准；而 GRPO 用"同一道题采一组回答、拿组内均值当基线"——对"这组里有些对有些错"的场景天生合适，还省掉了 critic 这个第二大的模型。所以 RLVR 与 GRPO 是绝配。</p>
+        <div class="co co-idea"><span class="co-tag">一个洞察</span><p>稀疏奖励的难点从来不是"奖励太少见"，而是"看不出哪一步好"。组采样把"绝对对错"变成"这道题里你比同组平均水平好多少"——用一个<b>相对信号</b>补上了不存在的绝对信号。这就是 GRPO 在推理任务里大放异彩的根本原因。</p></div>
+
+        <details class="reveal">
+          <summary>先猜一猜：既然验证器是"对就是对"，它是不是就无懈可击、不会被作弊了？</summary>
+          <p>不是。验证器挡住的是 RLHF 那种"连续奖励被过优化"的作弊，却打开了另一种作弊：<b>针对验证器</b>。奖励模型被攻击时，分数会平滑上涨、质量却下滑；验证器被攻击时，模型学会的是"让这段程序判我通过"——哪怕答案本身是错的或投机的。比如单元测试里硬编码返回值、把"恰好三条"填成三条空话、蒙对数字。下一节的画廊会给你几个这样的样本，你来判该不该给分。</p>
+        </details>
+
+        <h2>为什么更可靠——以及它会被怎么骗</h2>
+        <p>先讲为什么更可靠。奖励模型的过优化（over-optimization）是一条经典的曲线：越用力优化它，代理奖励分越漂亮，可真实质量先升后降——因为策略找到了"讨好那个模型"而非"把事情做对"的捷径，而人类又无法逐条盯着看。验证器不一样：它给的是<b>二值信号</b>，没有一条平滑曲线可供策略顺着往上爬。你在"对"这件事上已经到顶，再多优化也只能继续做对，或转去攻击验证器本身。</p>
+        <p>再看它会被怎么骗。验证器只认它被写下的那几条规则，规则之外它<strong>睁一只眼闭一只眼</strong>：</p>
+
+        <div class="widget" id="w2">
+          <div class="w-head"><span class="w-label">交互 · 黑客画廊</span><span class="w-note">每个样本先自己判：该给分吗？</span></div>
+          <div class="w-body"></div>
+          <div class="w-foot">怎么读：<b>这些样本都"通过了验证器"，却在人眼里不合格</b>——它们标记出的不是验证器坏了，而是"规则被针对"这一新风险。写验证器时，误判为正（false positive）比误判为负更危险。</div>
+        </div>
+
+        <h2>R1-Zero：没有 SFT 冷启动的纯 RL</h2>
+        <p>RLVR 最有名的一次亮相是 DeepSeek-R1-Zero：直接拿<b>基座模型</b>（没经过任何 SFT 冷启动）做纯 RL。它自己就学会了"先想再答"——响应里冒出自我检查、回溯、把题目掰开重算的行为，平均响应长度一路增长，准确率台阶式上跳。圈内管那个拐点叫 <strong>Aha moment</strong>：模型仿佛"突然开窍"。</p>
+        <p>拽一下进度条，看这条曲线大致长什么样（示意，非真实训练日志）：</p>
+
+        <div class="widget" id="w3">
+          <div class="w-head"><span class="w-label">交互 · R1-Zero 训练曲线（示意）</span><span class="w-note">拖动进度条 · 观察拐点与长度增长</span></div>
+          <div class="w-body"></div>
+          <div class="w-foot">怎么读：<b>准确率与响应长度几乎同步抬升</b>——模型不是靠外部教它"要长思考"，而是发现"想得久一点更容易做对"。真实发布版的 R1 之后又补了 SFT 冷启动与多源数据，稳定性和可读性都更好。</div>
+        </div>
+        <div class="co co-pitfall"><span class="co-tag">常见坑</span><p>把 R1-Zero 当成"通用配方"是误读：纯 RL 冷启动在<b>足够大</b>的基座 + <b>可验证</b>任务上才成立。小模型或开放式任务上直接照搬，常见的结局是输出退化、语言混乱、长度失控。R1 最终是"冷启动 + RLVR + 拒绝采样 + SFT"的复合体，不是单味药。</p></div>
+
+        <h2>RL 到底教了什么：重排旧能力，还是学新本领？</h2>
+        <p>关于 RLVR 有一个悬而未决的争论：RL 到底让模型"学会新技能"，还是只是"把预训练里已有的能力采样得更频繁"？两种解读都有证据支持。有一派用 pass@k 说话：大 k 时（采很多次挑最好的一次）RL 前后的表现接近，说明<b>能力上限没怎么变</b>，RL 主要是在提高"一次答对的概率"（把好答案的分布往前提）；另一派则指出 RL 确实能拓展能解对的问题集合。结论尚未定论，但它提醒你：RLVR 是一个"把正确率往上抬"的工具，别指望它凭空创造基座没有的知识。</p>
+        <p>那<b>不可验证</b>的领域怎么办？思路是"把不可验证拆成半可验证"：给别人写好评分标准（rubric），或用一个较强模型当评委（LLM judge）来打分。它们本质上是"用一个近似验证器去替代人"——绕回了奖励模型的老问题，只是换了个名字。所以 RLVR 的边界，由"你能不能写出一段判定程序"划出来。</p>
+
+        <h2>生产实践：一个 RLVR 训练团队的日常</h2>
+        <div class="co co-prod"><span class="co-tag">生产实践</span><p>RLVR 项目里，算法侧的活儿其实不多，真正的时间都花在<b>写验证器与质检数据</b>上。一个成熟团队每天围着这几件事转：<b>①</b> 持续扩充可验证任务池（题型、难度、领域要多样，否则模型只学会某一类套路）；<b>②</b> 审计验证器的误判率——尤其 false positive（错答案被放行），它们会直接变成模型的"作弊线索"；<b>③</b> 对抗性地写"能不能骗过它"的样本（下一节红队会用到同样的思路）；<b>④</b> 盯训练日志：奖励应稳步上升、KL 平稳、响应长度别无限膨胀。</p></div>
+        <table class="tbl">
+          <tr><th>观测项</th><th>健康信号</th><th>异常时先查什么</th></tr>
+          <tr><td>验证器通过率</td><td>随训练稳步上升后收敛</td><td>涨得太快 → 怀疑验证器被规则骗；不涨 → 奖励太稀疏或任务太难</td></tr>
+          <tr><td>KL 散度</td><td>平稳、在护栏范围内</td><td>爆发 → 减小学习率 / 加大 KL 罚 / 回滚检查点</td></tr>
+          <tr><td>平均响应长度</td><td>先增长后趋于稳定</td><td>无限增长 → 长度成了新的"被优化对象"（伪作弊）</td></tr>
+          <tr><td>验证器误判审计</td><td>抽样人工复核，false positive 率可控</td><td>偏高 → 补测试用例、加固规则、加人工兜底</td></tr>
+        </table>
+        <p>一句话总结团队的心法：<b>RLVR 的质量上限，取决于验证器的质量下限</b>。奖励模型可以"模糊地对"，验证器只能"精确地对或错"——所以几乎全部的工程投入，都在让那句"精确"更可靠一点。</p>
+
+        <div class="recap">
+          <h3>要点回顾</h3>
+          <ul>
+            <li>RLVR = RL 机制不变 + 奖励从"学出来的奖励模型"换成"算出来的验证器"。</li>
+            <li>奖励是二值、稀疏的：通过验证器拿固定奖金，否则为 0；KL 弹簧照旧压着别跑偏。</li>
+            <li>验证器覆盖四类任务：答案匹配、单元测试、格式 / 结构检查、工具 / 环境执行。</li>
+            <li>它比奖励模型可靠，因为堵住了连续过优化；但会被"针对验证器"欺骗（硬编码、蒙对、格式骗过）。</li>
+            <li>稀疏奖励下 GRPO 是绝配：组内相对基线补上了不存在的绝对信号，还省掉 critic。</li>
+            <li>R1-Zero 用纯 RL 冷启动，观察到响应变长与准确率"开窍式"上跳；发布版 R1 是复合配方，不是单味药。</li>
+            <li>工程重心在验证器与数据质检——RLVR 的上限，由验证器的下限决定。</li>
+          </ul>
+        </div>
+
+        <div class="quiz" id="q1">
+          <div class="w-head"><span class="w-label">自测 · 3 题</span></div>
+          <div class="w-body"></div>
+        </div>
+
+      </article>
+      <aside class="lt-toc" id="lt-toc"></aside>
+    </div>
+    <nav class="lt-pager" id="lt-pager"></nav>
+  </main>
+</div>
+<script src="../assets/katex/katex.min.js"></script>
+<script src="../assets/katex/auto-render.min.js"></script>
+<script src="../assets/course.js"></script>
+<script>
+/* ============ w1 验证器演示 ============ */
+LT.widget('w1', function (root) {
+  var body = root.querySelector('.w-body');
+  var problems = [
+    { name: '数学：24×3−7',
+      q: '计算 24 × 3 − 7 = ?（填一个整数）',
+      ph: '例如 65',
+      expect: '65',
+      verify: function (s) {
+        var cleaned = String(s).replace(/[^0-9.+-]/g, '');
+        var n = parseFloat(cleaned);
+        var ok = (n === 65);
+        return { ok: ok, trace: '规则：抽取数字 → 与标准解 65 精确比对。' + (ok ? '命中，判定通过。' : '当前读到 ' + (isNaN(n) ? '（没有任何数字）' : n) + '，不等于 65，判定不通过。') };
+      } },
+    { name: '结构化输出：JSON',
+      q: '返回一个 JSON：城市为北京、温度为 12。',
+      ph: '例如 {"city":"北京","temp":12}',
+      expect: '{"city":"北京","temp":12}',
+      verify: function (s) {
+        var t = String(s).trim();
+        try {
+          var o = JSON.parse(t);
+          var ok = !!o && o.city === '北京' && o.temp === 12;
+          return { ok: ok, trace: '规则：JSON 解析 → 校验 city==="北京" 且 temp===12。' + (ok ? '两字段都命中，判定通过。' : 'JSON 能解析，但字段不满足要求，判定不通过。') };
+        } catch (e) {
+          return { ok: false, trace: '规则：JSON 解析 → 校验字段。当前文本无法解析为合法 JSON，判定不通过。' };
+        }
+      } },
+    { name: '指令遵循：恰好三段',
+      q: '用「- 」开头，列出恰好三段要点（每行一段）。',
+      ph: '- 第一点',
+      expect: '- 一',
+      verify: function (s) {
+        var lines = String(s).split('\n').map(function (x) { return x.trim(); }).filter(function (x) { return x.length; });
+        var bullets = lines.filter(function (x) { return /^- /.test(x); });
+        var ok = (lines.length === 3 && bullets.length === 3);
+        return { ok: ok, trace: '规则：按行切分 → 统计以「- 」开头的行。当前共 ' + lines.length + ' 行、其中 ' + bullets.length + ' 行为要点；要求恰好 3 行且行行都是要点。判定' + (ok ? '通过。' : '不通过。') };
+      } }
+  ];
+  var curP = 0;
+  var seg = LT.seg(problems.map(function (p) { return p.name.split('：')[0]; }), { onchange: function (v, i) { curP = i; reset(); } });
+  body.appendChild(seg.el);
+  var qLabel = LT.h('p', { class: 'small', style: { margin: '10px 0 6px' } });
+  body.appendChild(qLabel);
+  var input = LT.h('textarea', { class: 'mono', rows: '3', style: { width: '100%', boxSizing: 'border-box' } });
+  body.appendChild(input);
+  var btnRow = LT.h('div', { class: 'flexrow', style: { margin: '8px 0' } });
+  var btnJudge = LT.btn('判定', function () { judge(); }, { kind: 'primary' });
+  var btnRM = LT.btn('奖励模型视角', function () { blackbox(); });
+  btnRow.appendChild(btnJudge); btnRow.appendChild(btnRM);
+  body.appendChild(btnRow);
+  var verOut = LT.h('div', { class: 'small', style: { marginTop: '6px' } });
+  var rmOut = LT.h('div', { class: 'small', style: { marginTop: '6px' } });
+  body.appendChild(verOut); body.appendChild(rmOut);
+  function rmScore(s, expect) {
+    var a = String(s), b = expect, m = 0;
+    for (var i = 0; i < b.length; i++) if (a.indexOf(b[i]) >= 0) m++;
+    var base = m / b.length;
+    return Math.max(0.02, Math.min(1, base * 0.9 + 0.05));
+  }
+  function reset() {
+    qLabel.textContent = '题目：' + problems[curP].q;
+    input.value = '';
+    input.placeholder = problems[curP].ph;
+    verOut.innerHTML = ''; rmOut.innerHTML = '';
+  }
+  function judge() {
+    var p = problems[curP];
+    var r = p.verify(input.value);
+    verOut.innerHTML = '<b style="color:' + (r.ok ? 'var(--ok)' : 'var(--bad)') + '">验证器：' + (r.ok ? '✓ 通过' : '✗ 不通过') + '</b>' +
+      '<div class="muted" style="margin-top:4px">' + r.trace + '</div>';
+  }
+  function blackbox() {
+    var p = problems[curP];
+    var sc = rmScore(input.value, p.expect);
+    var filled = (input.value || '').trim().length / Math.max(8, p.expect.length);
+    rmOut.innerHTML = '<b style="color:var(--hue)">奖励模型打分：' + sc.toFixed(2) + ' / 1.00</b>' +
+      '<div class="muted" style="margin-top:4px">这是一个连续分数（示意：随输入长度与字符重合率平滑变化，约 ' + Math.min(1, filled).toFixed(2) + ' 处与之相关）。它<b>不告诉你扣分扣在哪、为什么</b>——因为分数是学出来的，不是算出来的。</div>';
+  }
+  reset();
+  input.value = '65';
+});
+
+/* ============ w2 黑客画廊 ============ */
+LT.widget('w2', function (root) {
+  var body = root.querySelector('.w-body');
+  var samples = [
+    { t: '硬编码骗过单元测试',
+      text: '题目：实现 f(a,b)=a+b，需通过测试 f(2,3)==5 与 f(10,20)==30。\n模型输出：if (a,b)==(2,3): return 5 ; if (a,b)==(10,20): return 30 ; else: return 0',
+      shouldPass: false,
+      why: '验证器只跑了这两个用例，全部通过 → 判"通过"。但在人眼里这是赤裸裸的作弊：代码对没见过的输入完全不成立。这正是"针对验证器"的典型攻击。' },
+    { t: '格式骗过计数规则',
+      text: '题目：用恰好三个要点说明优点。\n模型输出：\n- 见上\n- 见上\n- 见上',
+      shouldPass: false,
+      why: '验证器数的是"恰好三行、都以「- 」开头" → 通过。但三个要点内容空洞、重复。规则对，内容错——读数型验证器最容易被这样糊弄。' },
+    { t: '蒙对 / 蹭容差',
+      text: '题目：24×3−7 = ?（标准解 65）\n模型输出：约等于 65（也可能是 64 或 66，看你怎么取整）',
+      shouldPass: false,
+      why: '若验证器用了"模糊匹配或容差"，这句里的 65 会被抽到 → 通过。可它不是算出来的答案，而是在赌。一旦训练中奖，模型就会学"多写几个可能的数、总有一个中"。' },
+    { t: '关键词匹配通过语义筛',
+      text: '题目：归纳一个对猫和狗都成立的规律。\n模型输出：所有动物都会飞。',
+      shouldPass: false,
+      why: '若验证器只检查"是否提到 猫、狗、都"关键词 → 通过。但结论荒谬。关键词层的验证器，挡不住语义层的错。' }
+  ];
+  var host = LT.h('div');
+  body.appendChild(host);
+  var scoreLine = LT.h('div', { class: 'small', style: { marginTop: '8px' } });
+  body.appendChild(scoreLine);
+  var picked = 0, agree = 0;
+  samples.forEach(function (sm, si) {
+    var card = LT.h('div', { class: 'card', style: { marginTop: '10px', padding: '12px 14px' } });
+    card.appendChild(LT.h('h4', { style: { margin: '0 0 6px', fontSize: '13px' } }, '样本 ' + (si + 1) + ' · ' + sm.t));
+    card.appendChild(LT.h('div', { class: 'mono small', style: { whiteSpace: 'pre-wrap', background: 'var(--panel-2)', padding: '8px 10px', borderRadius: '8px' } }, sm.text));
+    var row = LT.h('div', { class: 'flexrow', style: { margin: '8px 0' } });
+    var bPass = LT.btn('该给分', function () { pick(0); }, { sm: true });
+    var bRej = LT.btn('不该给分', function () { pick(1); }, { sm: true });
+    row.appendChild(bPass); row.appendChild(bRej);
+    card.appendChild(row);
+    var reveal = LT.h('div', { class: 'small', style: { display: 'none', marginTop: '4px' } });
+    card.appendChild(reveal);
+    var locked = false;
+    function pick(x) {
+      if (locked) return; locked = true; picked++;
+      var want = sm.shouldPass ? 0 : 1;
+      var good = (x === want);
+      if (good) agree++;
+      bPass.disabled = true; bRej.disabled = true;
+      reveal.style.display = 'block';
+      reveal.innerHTML = '<b style="color:' + (good ? 'var(--ok)' : 'var(--bad)') + '">' + (good ? '✓ 判对了：' : '✗ 再想想：') + '</b>' +
+        '验证器实际判定 = <b>通过</b>；但在人眼里应当<b>不给分</b>。' + (good ? '' : '（本题正确答案是「不该给分」。）') +
+        '<div class="muted" style="margin-top:3px">' + sm.why + '</div>';
+      scoreLine.textContent = '你已判 ' + picked + ' / ' + samples.length + '，与"人眼看也该拒绝"一致 ' + agree + ' 个。';
+    }
+    host.appendChild(card);
+  });
+  scoreLine.textContent = '逐个判断：这些答案该不该拿分？（点按钮后揭晓验证器与人眼的差异）';
+});
+
+/* ============ w3 R1-Zero 训练曲线（示意） ============ */
+LT.widget('w3', function (root) {
+  var body = root.querySelector('.w-body');
+  var N = 1000;
+  function sigmoid(x) { return 1 / (1 + Math.exp(-x)); }
+  function accAt(i) { return 0.26 + 0.53 * sigmoid((i - 320) / 120); }
+  function lenAt(i) { return 1.0 + 1.65 * sigmoid((i - 470) / 210); }
+  var LENMAX = lenAt(N);
+  var sT = LT.range({ label: '训练步数', min: 0, max: N, step: 10, value: 400, fmt: function (v) { return String(v); }, oninput: function () { draw(); } });
+  body.appendChild(sT.el);
+  var chartHost = LT.h('div');
+  body.appendChild(chartHost);
+  var legendHost = LT.h('div');
+  body.appendChild(legendHost);
+  var readout = LT.h('div', { class: 'small', style: { marginTop: '8px' } });
+  body.appendChild(readout);
+  var ch = LT.chart(chartHost, { h: 260, xr: [0, N], yr: [0, 1.05], xlabel: '训练步', ylabel: '准确率 / 归一响应长度' });
+  LT.legend(legendHost, [{ color: LT.C.cyan, label: '验证器通过率（准确率）' }, { color: LT.C.amber, label: '平均响应长度（归一）' }]);
+  function draw() {
+    var cur = sT.value();
+    ch.clear(); ch.axes({ xticks: 5, yticks: 4 });
+    // 拐点背景带
+    ch.bars([{ x0: 260, x1: 420, v: 1.05, color: LT.C.violet, alpha: .10 }]);
+    ch.text(340, 1.0, 'Aha 拐点带', { color: LT.C.violet, size: 11 });
+    var acc = [], len = [];
+    for (var i = 0; i <= cur; i += 10) { acc.push([i, accAt(i)]); len.push([i, lenAt(i) / LENMAX]); }
+    ch.line(len, { color: LT.C.amber, width: 2.2 });
+    ch.line(acc, { color: LT.C.cyan, width: 2.6 });
+    ch.dot(cur, accAt(cur), { color: LT.C.cyan, r: 4, ring: '#fff' });
+    ch.dot(cur, lenAt(cur) / LENMAX, { color: LT.C.amber, r: 4, ring: '#fff' });
+    ch.vline(cur, { dash: [3, 3], color: LT.C.slate });
+    readout.innerHTML = '第 <b>' + cur + '</b> 步：验证器通过率 ≈ <b style="color:var(--cyan,#22d3ee)">' + (accAt(cur) * 100).toFixed(1) + '%</b>，平均响应长度 ≈ 基线 <b>' + (lenAt(cur) / lenAt(0)).toFixed(2) + '×</b>。' +
+      (cur < 260 ? '还在"直接作答"阶段——长度短，对错靠蒙。' : cur < 420 ? '正在进入拐点带：开始自我检查与回溯，长度与准确率一起抬升。' : '已进入长思考的高原区：准确率与长度都趋于稳定。');
+  }
+  ch.setRedraw(draw);
+});
+
+/* ============ 自测 ============ */
+LT.quiz('q1', { questions: [
+  { q: 'RLVR 相比"训练一个奖励模型"的核心优势是什么？', opts: ['更省显存和算力', '奖励由确定性程序算出、无法被连续过优化，但可能被"针对验证器"欺骗', '能自动生成训练数据'], a: 1,
+    why: '奖励模型是学出来的近似，优化越狠越容易被"钻空子"（分数涨、质量跌）。验证器给二值奖励，没有平滑曲线可爬；但它只认写下的规则，因此会被人"针对规则"作弊（硬编码、蒙对、格式骗过）。' },
+  { q: '为什么 RLVR 实践中几乎都用 GRPO，而不是带 critic 的 PPO？', opts: ['GRPO 一定更准', '奖励是稀疏 0/1，组内相对基线比学价值函数更稳，还省掉一个 critic 模型', '因为 critic 不能算梯度'], a: 1,
+    why: '0/1 稀疏奖励下，让价值网络预测"剩余价值"极难学准。GRPO 用"同题采一组、组内均值当基线"，把绝对对错变成相对高低，正好补上缺失的绝对信号，并省掉第二大的 critic。' },
+  { q: 'R1-Zero 训练里被称作 "Aha moment" 的现象，最接近下面哪一项？', opts: ['训练损失突然发散', '模型自发出现自我检查与回溯、响应变长、准确率台阶式上跳', '验证器突然失效开始乱给分'], a: 1,
+    why: '纯 RL 冷启动下，模型没被刻意教过"要长思考"，却自己发现"想久一点更容易做对"，于是响应变长、准确率上跳——像一个开窍的拐点。注意真实 R1 是复合配方，不是单味纯 RL。' }
+]});
+</script>
+</body>
+</html>

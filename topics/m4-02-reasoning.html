@@ -1,0 +1,270 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>推理模型训练 · LLM 全景互动课程</title>
+<script>try{if(localStorage.getItem('lt.theme')==='light')document.documentElement.dataset.theme='light'}catch(e){}</script>
+<link rel="stylesheet" href="../assets/katex/katex.min.css">
+<link rel="stylesheet" href="../assets/course.css">
+</head>
+<body data-topic="m4-02" data-module="4">
+<div class="lt-shell">
+  <aside class="lt-sidebar" id="lt-sidebar"></aside>
+  <div class="lt-sidebar-scrim" id="lt-scrim"></div>
+  <main class="lt-main">
+    <header class="lt-topbar" id="lt-topbar"></header>
+    <div class="lt-body">
+      <article class="lt-article" id="lt-article">
+
+        <div class="hero">
+          <div class="hero-band">
+            <div class="hero-kicker">模块 4 · 推理与部署 · 第 28 课</div>
+            <h1>推理模型训练</h1>
+            <div class="hero-sub">与其逼模型一步报出答案，不如给它一块草稿纸，只奖励它最后把题做对。</div>
+            <div class="hero-en">Reasoning Model Training · 长链思考、RLVR 与测试时计算</div>
+          </div>
+          <div class="hero-body">
+            <div class="co co-intuition"><span class="co-tag">一句话直觉</span><p>普通模型是“脱口而出”，推理模型是“先在草稿纸上算”。草稿纸上的每个 token 都变成下一步的输入，等于<strong>用更长的序列换更深的串行计算</strong>；训练只检查最后答案，不规定思考格式，长链、回看、验算会自己长出来。</p></div>
+            <div class="co co-note"><span class="co-tag">前置知识</span><p><a href="m3-05-grpo.html">《GRPO》</a>（组内相对优势）+ <a href="m3-06-rlvr.html">《RLVR：可验证奖励》</a>。本课把这两件工具用到“让模型学会思考”上。</p></div>
+            <div class="co co-analogy"><span class="co-tag">打个比方</span><p>像数学考试：直接作答是把过程全压在脑子里，一步算错整题报废；草稿纸允许你把“设未知数、列方程、代入、验算”逐行写下来，错了能回头查。老师只批最后答案，但聪明的学生会自己发展出一套打草稿的习惯。</p></div>
+          </div>
+        </div>
+
+        <h2>为什么“多想几步”有用：串行计算换深度</h2>
+        <p>一个 Transformer 的前向深度是固定的：堆了多少层，一次前向就只能做那么多步计算。遇到需要多步推导的题（多位数乘法、鸡兔同笼、代码边界条件），一步到位的“隐式计算”很容易在中间某处丢失信息。</p>
+        <p>思维链（chain of thought，CoT）改变了计算的组织方式：模型把中间结果<strong>写成 token</strong>，而每个新 token 都会再经过一次完整前向。于是原本压在一两次前向里的推导，被摊成了几十上百次串行计算；写下来的中间量还留在上下文里，后续步骤可以随时回看、引用、检查。这不是“模型突然变聪明”，而是<strong>把推理时算力换成了准确率</strong>——和人类打草稿是同一种策略。</p>
+        <p>早期的 CoT 靠提示词“让我们一步步思考”诱导；现在主流的推理模型把这件事<strong>训进了权重</strong>：要么用高质量长 CoT 数据做监督微调，要么用强化学习让模型自己发现“写长一点、检查一下”能拿更高奖励。</p>
+
+        <div class="widget" id="w1">
+          <div class="w-head"><span class="w-label">交互 · 草稿纸对照</span><span class="w-note">切换直接作答 / 分步思考 · 可换题</span></div>
+          <div class="w-body"></div>
+          <div class="w-foot">怎么读：<b>同一道题，两种作答暴露的中间量完全不同</b>。分步版把“假设、差值、换算、验算”都写进了上下文；直接版只有一个答案，错了也无从定位。</div>
+        </div>
+
+        <details class="reveal">
+          <summary>先猜一猜：给模型更多思考 token，准确率会一直涨吗？</summary>
+          <p>不会。大多数任务上，准确率随思考预算先快速上升，然后进入<strong>边际收益递减</strong>：容易的题早就做对了，剩下的难题不是“再多写几句”就能解决，可能是知识缺失、题目歧义或验证器本身有漏洞。继续加预算还会带来“过度思考”——反复检查、绕圈、把对的改错。所以推理模型服务里通常要给思考长度设上限或分档。</p>
+        </details>
+
+        <h2>两条路线：模仿长思考，还是自己发现</h2>
+        <p>让模型学会长 CoT，有两条典型路线，DeepSeek 的 R1 系列把两者都摆到了台面上：</p>
+        <ul>
+          <li><strong>路线一：模仿。</strong>用更强的模型（或人类）生成大量带长 CoT 的题解，做监督微调（SFT）。学生直接模仿“怎么想”，起步快、格式稳，但上限受教师数据约束。</li>
+          <li><strong>路线二：自己发现。</strong>从基座模型出发，只用可验证的最终答案做奖励，跑强化学习。<strong>R1-Zero</strong> 走的就是这条极简路线：没有冷启动 SFT，纯 RL，结果模型自发出现了长链思考、自我检查、回溯等行为。</li>
+        </ul>
+        <p>R1-Zero 证明了“不教思考过程，只奖励结果”也能逼出推理；但它也暴露了问题：可读性差、中英混杂、格式混乱。于是 <strong>R1</strong> 在纯 RL 之外加了一套工程：少量冷启动数据先把格式和语言拉正，再做推理 RL，接着用拒绝采样筛出“答案对且写得清楚”的轨迹做 SFT，最后补一轮覆盖写作、问答、安全等通用场景的 RL。一句话：<strong>R1-Zero 是“能想但不好读”的原理验证，R1 是“能想也能用”的产品化版本。</strong></p>
+        <p>R1 还把长 CoT 蒸馏给了更小的 Qwen、Llama 系列模型：小模型不跑 RL，只学大模型写出来的推理轨迹。官方技术报告称，其中 32B 的蒸馏模型在多个推理基准上超过了同规模直接做 RL 的模型——这说明<strong>“会写推理过程”本身是一种可以迁移的能力</strong>。</p>
+
+        <div class="co co-math"><span class="co-tag">奖励怎么算</span><p>RLVR 的奖励通常很朴素：最终答案与标准答案一致得 1，否则 0；再加一条格式奖励（比如把思考放在指定标签内）。用 GRPO 时，同一道题采样一组 \(G\) 个回答，组内标准化得到优势 \(A_i=(r_i-\bar r)/\mathrm{std}(r)\)，再用裁剪的重要性比更新策略，并对参考模型加 KL 约束。没有奖励模型，也就少了一整类“奖励被钻空子”的风险。</p></div>
+
+        <h2>奖励放在哪：结果奖励与过程奖励</h2>
+        <p><strong>结果奖励（outcome reward）</strong>只看最后答案：数学题对答案、代码跑单测、逻辑题比对结论。它便宜、客观、不需要训练奖励模型，缺点是<strong>信号稀疏</strong>——一条 2000 token 的推理只有一个 0/1 的分数，模型不知道哪一步走对了、哪一步是蒙对的。R1-Zero 的经验说明：题目够难、采样够多时，结果奖励已经足以让好策略浮出来。</p>
+        <p><strong>过程奖励（process reward）</strong>给每一步打分，信号更密，能更早发现“中间算错但最后碰巧对”的情况。代价也很直接：逐步标注非常贵（人工或蒙特卡洛展开），而且“看起来合理的步骤”很容易骗过奖励模型——模型会学会写得像模像样，而不是真的算对。过程奖励在推理搜索（best-of-N 重排）里仍然有用，但在大规模 RL 训练里，结果奖励 + 可验证检查器往往是更稳的起点。</p>
+        <table class="tbl">
+          <tr><th></th><th>结果奖励</th><th>过程奖励</th></tr>
+          <tr><td>信号密度</td><td>稀疏（整条轨迹一个分）</td><td>稠密（每步一个分）</td></tr>
+          <tr><td>成本</td><td>低：检查器/单测即可</td><td>高：逐步标注或大量展开</td></tr>
+          <tr><td>主要风险</td><td>信用分配难；检查器太松会被钻空子</td><td>奖励模型被“像样的步骤”欺骗</td></tr>
+          <tr><td>适合</td><td>答案可精确验证的数学、代码、逻辑</td><td>需要诊断中间过程的场景、推理时重排</td></tr>
+        </table>
+        <div class="co co-pitfall"><span class="co-tag">检查器也是攻击面</span><p>“可验证奖励”不等于“绝对正确”。答案解析器写得太宽松（比如只匹配数字、不检查单位），或者单测覆盖太弱，模型都会找到漏洞：输出一个恰好能被解析器接受的错误答案，或在测试里硬编码。RLVR 的工程质量，很大一部分花在<strong>把验证器做严</strong>上。</p></div>
+
+        <h2>测试时计算：思考多少 token 才算值</h2>
+        <p>推理模型把“算力”从训练阶段挪了一部分到推理阶段：同一个模型，想得久一点，准确率可能更高。这条曲线通常长这样：<strong>前几百个 token 收益最大，之后逐渐饱和</strong>。原因不神秘——容易的题很快做完，难题的瓶颈往往不在“再多想一会儿”，而在知识或验证。</p>
+        <p>所以“测试时计算（test-time compute）”不是免费午餐：思考 token 要花钱、要占显存、要等延迟。产品上常见的做法是分档：简单请求给很小的思考预算，复杂请求才放开；或者用一个小模型先判断难度，再路由到不同预算。研究里还有“预算强制”（budget forcing）一类技巧：到预算就催模型收尾，或让它提前结束思考。</p>
+
+        <div class="widget" id="w2">
+          <div class="w-head"><span class="w-label">交互 · 测试时计算曲线</span><span class="w-note">拖动思考预算 · 看边际收益</span></div>
+          <div class="w-body"></div>
+          <div class="w-foot">怎么读：<b>曲线是示意（按饱和函数生成），不是某个模型的实测</b>。重点看“每多花 256 个 token 还能换多少准确率”——越往右，边际收益越小，最后不值得。</div>
+        </div>
+
+        <h2>长度增长与“过度思考”</h2>
+        <p>推理 RL 训练中有一个很常见的现象：随着训练推进，模型平均思考长度不断增长，准确率先跟着涨，后来却<strong>先于长度饱和</strong>。如果奖励只看答案，模型可能学会“多写一点总没坏处”，于是长度继续膨胀，收益却停滞；更糟的是，反复检查会把已经正确的答案改错。</p>
+        <p>应对办法分训练侧和推理侧。训练侧可以加长度惩罚、按难度自适应预算、或在优势计算里对超长轨迹打折；推理侧则直接设最大思考 token、到点强制收尾、或让模型在自信时提前停。关键是<strong>把“想多久”当成一个需要管理的资源</strong>，而不是默认越长越好。</p>
+
+        <div class="widget" id="w3">
+          <div class="w-head"><span class="w-label">交互 · 长度与准确率的赛跑</span><span class="w-note">拖动训练步数 · 两条曲线归一化对比</span></div>
+          <div class="w-body"></div>
+          <div class="w-foot">怎么读：<b>找“收益拐点”</b>——过了这个点，长度还在涨，准确率却基本走平。示意曲线；真实训练里拐点位置随任务、奖励和模型规模变化。</div>
+        </div>
+
+        <h2>生产实践：推理模型怎么训、怎么服务</h2>
+        <p>训练侧，第一步不是调 RL，而是<strong>把题目和验证器做好</strong>：题目要有唯一可判定的答案，验证器要严到能挡住“蒙对”和“格式钻空子”；数据要覆盖不同难度，太简单的题没有学习信号，太难的题全是 0 奖励。然后才是冷启动、RL、拒绝采样、再 SFT 的多阶段流水线。</p>
+        <p>服务侧，推理模型和普通模型是两种产品形态：普通模型按输出 token 计费，推理模型还要为“看不见的思考”付延迟和算力。常见配置包括：思考预算分档、流式输出（让用户先看到“正在思考”）、对简单请求关闭思考、缓存系统提示与工具结果、以及给思考内容做脱敏（不把内部草稿原样暴露给用户）。</p>
+
+        <div class="widget" id="w4">
+          <div class="w-head"><span class="w-label">交互 · R1 式训练流水线</span><span class="w-note">点「下一步」逐步走</span></div>
+          <div class="w-body"></div>
+          <div class="w-foot">怎么读：<b>纯 RL 能长出推理，但产品化还需要冷启动、拒绝采样和通用场景补课</b>。每一步都在解决上一步暴露的问题，而不是重复同一件事。</div>
+        </div>
+
+        <div class="co co-prod"><span class="co-tag">生产实践</span><p>推理模型的评测别只看一个平均分：要分难度看（简单题是否被过度思考拖慢）、看思考长度的分布（有没有异常长的尾巴）、看答案格式合规率、看验证器误判率。线上则盯 TTFT、思考 token 占比、超预算请求比例和“改错率”（本来对、想太久改错）。</p></div>
+        <div class="co co-warn"><span class="co-tag">常见坑</span><p>把“思考长度”直接当奖励，模型会学会写废话；把“格式”卡得太死，模型会把精力花在迎合标签而不是解题；用太弱的验证器，RL 会稳定地优化出一个“会骗检查器”的模型。三者都不是算法问题，是<strong>目标定义问题</strong>。</p></div>
+
+        <div class="recap">
+          <h3>要点回顾</h3>
+          <ul>
+            <li>CoT 的本质是拿序列长度换串行深度：中间结果写成 token，后续步骤可以回看与验算。</li>
+            <li>R1-Zero 用纯 RL + 结果奖励逼出长思考，证明“不教过程”可行；R1 加冷启动、拒绝采样与多阶段训练，解决可读性与通用能力。</li>
+            <li>结果奖励便宜、客观但稀疏；过程奖励稠密但昂贵、易被“像样的步骤”欺骗。</li>
+            <li>可验证奖励不等于绝对可靠：解析器和单测的漏洞会被 RL 稳定地利用。</li>
+            <li>测试时计算边际收益递减；思考预算要分档管理，不能默认越长越好。</li>
+            <li>训练中长度会先于准确率饱和，需用长度惩罚、预算控制或提前停止来压“过度思考”。</li>
+          </ul>
+        </div>
+
+        <div class="quiz" id="q1">
+          <div class="w-head"><span class="w-label">自测 · 4 题</span></div>
+          <div class="w-body"></div>
+        </div>
+
+      </article>
+      <aside class="lt-toc" id="lt-toc"></aside>
+    </div>
+    <nav class="lt-pager" id="lt-pager"></nav>
+  </main>
+</div>
+<script src="../assets/katex/katex.min.js"></script>
+<script src="../assets/katex/auto-render.min.js"></script>
+<script src="../assets/course.js"></script>
+<script>
+/* ============ w1 草稿纸对照 ============ */
+LT.widget('w1', function (root) {
+  var body = root.querySelector('.w-body');
+  var PRESETS = [{ h: 35, f: 94 }, { h: 20, f: 56 }, { h: 48, f: 128 }];
+  var pi = 0, mode = 0; // 0 直接, 1 分步
+  var seg = LT.seg(['直接作答', '分步思考'], { onchange: function (v) { mode = v; draw(); } });
+  body.appendChild(seg.el);
+  var btnRow = LT.h('div', { class: 'flexrow', style: { marginTop: '8px' } });
+  btnRow.appendChild(LT.btn('换一道题', function () { pi = (pi + 1) % PRESETS.length; draw(); }, { kind: 'primary' }));
+  body.appendChild(btnRow);
+  var qHost = LT.h('div', { class: 'small', style: { margin: '10px 0 4px', lineHeight: '1.7' } });
+  body.appendChild(qHost);
+  var host = LT.h('div');
+  body.appendChild(host);
+  var readout = LT.h('div', { class: 'small muted', style: { marginTop: '8px' } });
+  body.appendChild(readout);
+
+  function draw() {
+    var p = PRESETS[pi];
+    var rabbits = (p.f - 2 * p.h) / 2, chickens = p.h - rabbits;
+    qHost.innerHTML = '<b>题目</b>：笼子里有鸡和兔共 <b>' + p.h + '</b> 只，脚共 <b>' + p.f + '</b> 只。鸡、兔各几只？';
+    host.innerHTML = '';
+    if (mode === 0) {
+      host.appendChild(LT.h('div', { class: 'card', style: { padding: '12px 14px' } },
+        LT.h('p', { style: { margin: '0 0 6px' } }, '答案：兔 ' + rabbits + ' 只，鸡 ' + chickens + ' 只。'),
+        LT.h('p', { class: 'small muted', style: { margin: 0 } }, '一句话交卷。中间没有留下任何可检查的量：如果答案错了，读者（以及模型自己）都不知道是哪一步错的。')));
+      readout.innerHTML = '直接作答 ≈ <b>1 个决策步</b>：所有推导都压在同一次前向的隐状态里，序列上没有可供后续步骤引用的中间结果。';
+    } else {
+      var steps = [
+        ['① 假设全是鸡', '脚数 = 2 × ' + p.h + ' = ' + (2 * p.h)],
+        ['② 与实际差多少', p.f + ' − ' + (2 * p.h) + ' = ' + (p.f - 2 * p.h) + ' 只脚'],
+        ['③ 换成兔，每只多 2 只脚', '兔 = ' + (p.f - 2 * p.h) + ' ÷ 2 = ' + rabbits + ' 只'],
+        ['④ 剩下的就是鸡', '鸡 = ' + p.h + ' − ' + rabbits + ' = ' + chickens + ' 只'],
+        ['⑤ 验算', rabbits + '×4 + ' + chickens + '×2 = ' + (rabbits * 4) + ' + ' + (chickens * 2) + ' = ' + p.f + ' ✓']
+      ];
+      var tbl = '<table class="tbl"><tr><th>步骤</th><th>写进上下文的中间量</th></tr>';
+      steps.forEach(function (s) { tbl += '<tr><td>' + s[0] + '</td><td class="mono">' + s[1] + '</td></tr>'; });
+      tbl += '</table>';
+      host.innerHTML = tbl;
+      readout.innerHTML = '分步作答 ≈ <b>5 个决策步</b>：每个中间量都成为下一步的输入，错了可以在某一行停下来重算。代价是更长的序列、更高的延迟——这就是“用 token 换推理深度”的账。';
+    }
+  }
+  draw();
+});
+
+/* ============ w2 测试时计算曲线 ============ */
+LT.widget('w2', function (root) {
+  var body = root.querySelector('.w-body');
+  var budget = 2048;
+  var sB = LT.range({ label: '思考 token 预算', min: 0, max: 4096, step: 64, value: budget, fmt: function (v) { return v + ' tok'; }, oninput: function (v) { budget = v; draw(); } });
+  body.appendChild(sB.el);
+  var chartHost = LT.h('div', { style: { marginTop: '8px' } });
+  body.appendChild(chartHost);
+  var readout = LT.h('div', { class: 'small', style: { marginTop: '8px' } });
+  body.appendChild(readout);
+  var ch = LT.chart(chartHost, { h: 250, xr: [0, 4096], yr: [0.3, 0.9], xlabel: '思考 token 预算', ylabel: '准确率（示意）' });
+  function acc(b) { return 0.32 + 0.55 * (1 - Math.exp(-b / 850)); }
+  function draw() {
+    ch.clear();
+    ch.axes({ xticks: 4, yticks: 3, xfmt: function (v) { return (v / 1000).toFixed(0) + 'k'; }, yfmt: function (v) { return (v * 100).toFixed(0) + '%'; } });
+    var pts = [];
+    for (var b = 0; b <= 4096; b += 64) pts.push([b, acc(b)]);
+    ch.line(pts, { color: LT.C.amber, width: 2.6 });
+    ch.dot(budget, acc(budget), { color: LT.C.red, r: 5, ring: '#fff' });
+    ch.vline(budget, { dash: [4, 4], color: LT.C.red });
+    ch.hline(0.86, { dash: [5, 4], color: LT.C.slate, label: '饱和区 ≈ 86%' });
+    var gain = acc(Math.min(4096, budget + 256)) - acc(budget);
+    var gain4 = acc(Math.min(4096, budget + 1024)) - acc(budget);
+    readout.innerHTML = '预算 <b>' + budget + '</b> tok → 准确率 ≈ <b style="color:var(--hue)">' + (acc(budget) * 100).toFixed(1) + '%</b> ｜ ' +
+      '再多 256 tok：' + (gain * 100).toFixed(2) + ' 个点' +
+      (budget >= 3800 ? '（已经到曲线末端，几乎不涨）' : '（再多 1024 tok：' + (gain4 * 100).toFixed(2) + ' 个点）');
+  }
+  ch.setRedraw(draw);
+});
+
+/* ============ w3 长度与准确率 ============ */
+LT.widget('w3', function (root) {
+  var body = root.querySelector('.w-body');
+  var step = 60;
+  var sT = LT.range({ label: '训练步数', min: 0, max: 100, step: 1, value: step, fmt: function (v) { return v + ' 步'; }, oninput: function (v) { step = v; draw(); } });
+  body.appendChild(sT.el);
+  var chartHost = LT.h('div', { style: { marginTop: '8px' } });
+  body.appendChild(chartHost);
+  var legendHost = LT.h('div'); body.appendChild(legendHost);
+  LT.legend(legendHost, [{ color: LT.C.cyan, label: '平均思考长度（归一化）' }, { color: LT.C.green, label: '准确率（归一化）' }]);
+  var readout = LT.h('div', { class: 'small', style: { marginTop: '6px' } });
+  body.appendChild(readout);
+  var ch = LT.chart(chartHost, { h: 240, xr: [0, 100], yr: [0, 1.02], xlabel: '训练步数', ylabel: '归一化值' });
+  function len(t) { return 0.10 + 0.90 * (1 - Math.exp(-t / 28)); }
+  function acc(t) { return 0.30 + 0.55 * (1 - Math.exp(-t / 22)); }
+  function draw() {
+    ch.clear();
+    ch.axes({ xticks: 5, yticks: 4, xfmt: function (v) { return String(Math.round(v)); }, yfmt: function (v) { return v.toFixed(1); } });
+    var lp = [], ap = [];
+    for (var t = 0; t <= 100; t += 2) { lp.push([t, len(t)]); ap.push([t, acc(t)]); }
+    ch.line(lp, { color: LT.C.cyan, width: 2.4 });
+    ch.line(ap, { color: LT.C.green, width: 2.4 });
+    ch.vline(40, { dash: [4, 4], color: LT.C.slate, label: '收益拐点' });
+    ch.dot(step, len(step), { color: LT.C.cyan, r: 4, ring: '#fff' });
+    ch.dot(step, acc(step), { color: LT.C.green, r: 4, ring: '#fff' });
+    var dL = len(Math.min(100, step + 10)) - len(step);
+    var dA = acc(Math.min(100, step + 10)) - acc(step);
+    readout.innerHTML = '第 <b>' + step + '</b> 步：平均长度 ≈ <b>' + Math.round(120 + 780 * len(step)) + '</b> tok（示意）｜ 准确率 ≈ <b style="color:var(--hue)">' + (acc(step) * 100).toFixed(1) + '%</b> ｜ 再训 10 步：长度 +' + (dL * 100).toFixed(0) + '%（归一化），准确率 +' + (dA * 100).toFixed(1) + ' 个点';
+  }
+  ch.setRedraw(draw);
+});
+
+/* ============ w4 R1 式训练流水线 ============ */
+(function () {
+  function flow(list) {
+    return list.map(function (x, i) { return (i ? '<span class="muted"> → </span>' : '') + '<span class="pill">' + x + '</span>'; }).join('');
+  }
+  LT.stepper('w4', {
+    steps: [
+      { label: '① R1-Zero：纯 RL 探路', html: '<p>从基座模型直接开始，不做冷启动 SFT。每道题采样一组回答，只按“最终答案对不对”给奖励（外加格式奖励），用 GRPO 更新。</p><p class="small muted">结果：模型自发学会写长链、回头检查、换思路重试；但也出现中英混杂、格式难读的问题。证明的是“可行”，不是“可直接上线”。</p>' + '<p class="mono small">' + flow(['基座模型', 'RLVR/GRPO', '涌现长 CoT']) + '</p>' },
+      { label: '② 冷启动 SFT：先把话说清楚', render: function (st) { st.innerHTML = '<p>收集少量高质量的长 CoT 示范（人工整理或强模型生成），做一轮 SFT。目的不是教解题，而是把<strong>格式、语言、可读性</strong>拉到可用水平，给后面的 RL 一个好起点。</p><p class="small muted">这一步常被误解为“作弊”：它不提供答案捷径，只是把输出空间收窄到“像人写的推理”。</p>'; } },
+      { label: '③ 推理 RL：用答案继续打磨', render: function (st) { st.innerHTML = '<p>在冷启动模型上跑 RLVR：数学/代码/逻辑题用精确检查器给 0/1 奖励，再加语言一致性奖励压住中英混杂。GRPO 的组内标准化让同一道题的多个回答互相比较，不需要 critic。</p><p class="mono small">' + flow(['同一题采样 G 条', '答案验证', '组内优势', '裁剪更新']) + '</p>'; } },
+      { label: '④ 拒绝采样 + SFT：把好轨迹固化', render: function (st) { st.innerHTML = '<p>用训练后的模型对大量题目生成多条轨迹，只保留“答案正确且写得通顺”的，作为新的 SFT 数据。这一步把 RL 探索到的好行为<strong>蒸馏回模型</strong>，也顺手扩到写作、问答等非推理场景。</p><p class="small muted">筛选标准要同时看正确性与可读性，否则会把“对但难读”的轨迹也固化进去。</p>'; } },
+      { label: '⑤ 全场景 RL：补通用与安全', render: function (st) { st.innerHTML = '<p>再加入偏好奖励（有用、无害、格式）、工具使用、长文写作等场景的 RL，避免模型变成“只会做数学题”的单科生。此时奖励不再全是可验证的，需要奖励模型与人工评估配合。</p>'; } },
+      { label: '⑥ 蒸馏给小模型', render: function (st) { st.innerHTML = '<p>把大模型的长 CoT 轨迹交给小模型做 SFT（不跑 RL）。学生学的是“怎么一步步想”，而不是某一个答案；官方报告里，32B 的蒸馏模型在多个推理基准上超过了同规模直接 RL 的模型。</p><p class="small muted">代价：学生上限受教师轨迹质量与自身容量约束；教师写错的步骤也会被一起学走。</p>'; } }
+    ]
+  });
+})();
+
+/* ============ 自测 ============ */
+LT.quiz('q1', { questions: [
+  { q: 'R1-Zero 与 R1 最关键的区别是什么？', opts: ['R1-Zero 用监督学习，R1 用强化学习', 'R1-Zero 从基座直接纯 RL、没有冷启动 SFT；R1 加了冷启动、拒绝采样与多阶段训练', 'R1-Zero 只做数学，R1 只做代码'], a: 1,
+    why: 'R1-Zero 的价值是证明“只奖励最终答案也能长出长 CoT”，但它可读性差、语言混杂。R1 用冷启动 SFT 先把格式与语言拉正，再推理 RL、拒绝采样、通用场景 RL，把它做成可用产品。' },
+  { q: '过程奖励（PRM）最大的代价是什么？', opts: ['它无法处理数学题', '需要逐步标注或大量展开，成本高，而且“看起来合理”的步骤很容易骗过奖励模型', '它只能用于图像任务'], a: 1,
+    why: '逐步奖励信号更密，但每一步的标签都很贵（人工或蒙特卡洛展开），并且奖励模型可能学会奖励“像模像样”的推理而不是正确推理。结果奖励便宜、客观，但信号稀疏、信用分配难。' },
+  { q: '为什么给模型更多思考 token，准确率最终会停止增长？', opts: ['因为模型会忘记提示词', '因为剩余错误多来自知识缺失、题目歧义或验证器漏洞，不是“再多想几步”能解决的；还会出现过度思考', '因为 softmax 会饱和'], a: 1,
+    why: '测试时计算的边际收益递减：容易的题早已做对，难题的瓶颈不在思考长度。继续加预算还可能让模型反复检查、绕圈，甚至把对的改错，所以需要预算分档与提前停止。' },
+  { q: '“可验证奖励”为什么仍可能被钻空子？', opts: ['因为验证器永远比模型慢', '因为答案解析器太宽松或单测覆盖不足，模型会输出恰好能通过检查的错误答案', '因为 RL 不能处理离散奖励'], a: 1,
+    why: '奖励的可靠性取决于验证器。只匹配数字不检查单位、单测覆盖太弱、或允许硬编码，都会让模型找到“通过检查但没真正解题”的路径。RL 会稳定地放大这些漏洞，所以验证器要做得足够严。' }
+]});
+</script>
+</body>
+</html>

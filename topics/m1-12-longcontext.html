@@ -1,0 +1,258 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>长上下文 · LLM 全景互动课程</title>
+<script>try{if(localStorage.getItem('lt.theme')==='light')document.documentElement.dataset.theme='light'}catch(e){}</script>
+<link rel="stylesheet" href="../assets/katex/katex.min.css">
+<link rel="stylesheet" href="../assets/course.css">
+</head>
+<body data-topic="m1-12" data-module="1">
+<div class="lt-shell">
+  <aside class="lt-sidebar" id="lt-sidebar"></aside>
+  <div class="lt-sidebar-scrim" id="lt-scrim"></div>
+  <main class="lt-main">
+    <header class="lt-topbar" id="lt-topbar"></header>
+    <div class="lt-body">
+      <article class="lt-article" id="lt-article">
+
+        <div class="hero">
+          <div class="hero-band">
+            <div class="hero-kicker">模块 1 · LLM 训练管线 · 第 12 课</div>
+            <h1>长上下文</h1>
+            <div class="hero-sub">把窗口从 4k 拉到 1M，要做的不止一件事：位置、成本、验证。</div>
+            <div class="hero-en">Long-Context Scaling · 几乎都绕不开 RoPE 的一整套技巧</div>
+          </div>
+          <div class="hero-body">
+            <div class="co co-intuition"><span class="co-tag">一句话直觉</span><p>模型是在一个固定长度（比如 4k）上预训练的，可我们想让它读整本书、整个代码库。难点不在「多喂几个 token」，而在<strong>位置编码没学过那么远的角度</strong>——把长距离「映射回训练见过的角度」，再想办法付得起那份算力与显存，最后还得证明它真用得上。</p></div>
+            <div class="co co-note"><span class="co-tag">前置知识</span><p>本课建立在两处旧知识上：<a href="m1-01-basics.html">《构建块》</a>里的 RoPE 位置编码（按维度对旋转、角度正比于距离），以及<a href="m1-03-attention.html">《注意力变体》</a>里的 GQA/MLA、滑窗/稀疏注意力与 FlashAttention——本课把它们串成「长上下文」这一件事。</p></div>
+            <div class="co co-analogy"><span class="co-tag">打个比方</span><p>像一个只在国内开过车的司机，突然要按国内那套规则去跑一条十倍长的陌生高速。办法不是「硬开」（外推，必撞），而是<strong>把新地图缩放回你熟悉的比例尺</strong>（插值/重映射）：路变长了，但你熟悉的那些角度关系还在。代价是分辨率——近处细节变糊了，得再练几圈找回来。</p></div>
+          </div>
+        </div>
+
+        <h2>为什么不能直接喂更长</h2>
+        <p>模型在一个固定长度上预训练（比如 4k 或 8k token），因为长序列很贵。想让它读整本书，直接把它塞进去会摔在三道坎上。</p>
+        <p><strong>第一道坎是位置编码。用 RoPE 时，模型学到的注意力模式是「两个 token 之间的旋转角」的函数，而这个角正比于它们的距离。</strong>训练时它只见过到最大距离 \( L \)（整个窗口）为止的角度。现在让它去关注距离 \( 4L \) 的两个 token，它就得处理<strong>比见过的大 4 倍的旋转角</strong>——这是纯外推。注意力分数随之变得紊乱，质量直接崩。（这也解释了为什么老式「可学习绝对位置嵌入」没法扩展：位置表以外的地方压根没训练过。）</p>
+        <p>后两道坎在成本：<strong>注意力的计算量随长度平方增长</strong>，<strong>KV 缓存随长度线性膨胀</strong>；再加上<strong>训练数据里本来就没有那么长的文档</strong>（自然长文很稀缺）。所以「长上下文」是一整套工程，核心突破口就是重映射 RoPE 的那些角度。先把角度这层看清楚。</p>
+
+        <h2>RoPE 的频率视角：为什么低频维度先崩</h2>
+        <p>RoPE 不是用一个频率，而是用<strong>一整排频率</strong>——每个维度对一个，从快到慢按几何级数排开：</p>
+        \[ \theta_d=\text{base}^{-2d/D},\qquad \text{angle}(m,d)=m\cdot\theta_d \]
+        <p>读法：第 \( d \) 个维度对随位置 \( m \) 旋转的角度是 \( m\cdot\theta_d \)。\( d \) 小的是<strong>高频</strong>维度（转得快、波长短），\( d \) 大的是<strong>低频</strong>维度（转得慢、波长长）。这一分法正是下面所有方法的抓手：</p>
+        <ul>
+          <li><strong>高频维度</strong>（小的 \( d \)）：在训练窗口内就转了好几整圈，模型的循环它见全了，所以能安全外推。</li>
+          <li><strong>低频维度</strong>（大的 \( d \)）：波长比窗口还长，训练时几乎没转过——一旦上下文变长，它们直接冲进<strong>没见过的角度</strong>。</li>
+        </ul>
+        <p>所以现代方法不再「一刀切」，而是<strong>分开对待这两段</strong>。亲手调外推倍率、切换方法，看每个维度对的角度能不能留在训练范围内：</p>
+
+        <div class="widget" id="w1">
+          <div class="w-head"><span class="w-label">交互 · RoPE 频率重映射</span><span class="w-note">拖动外推倍率 · 切换 4 种方法</span></div>
+          <div class="w-body"></div>
+          <div class="w-foot">怎么读：<b>横轴从高频维度到低频维度，纵轴是「角度相对训练最大值」</b>，绿虚线 1× 是安全线。曲线落在 1× 以上 = 摸到了没见过的角度（外推，危险）。</div>
+        </div>
+
+        <h2>重映射家族：PI、NTK、YaRN</h2>
+        <p>核心思路是一句话：<strong>在见过的角度里插值，而不是往外推到没见过的角度</strong>。把长位置重新映射，让模型遇到的最大角度仍落在训练范围内。代价是分辨率（相邻位置在角度上挨得更近），用一点继续训练就能补回来。具体怎么插，演化出一家子方法：</p>
+        <table class="tbl">
+          <tr><th>方法</th><th>改什么</th><th>微调需求</th><th>要点</th></tr>
+          <tr><td>位置插值（PI）</td><td>所有位置 ÷ s，各频率一视同仁</td><td>需要（几百步）</td><td>最简单、有效；但把高频分辨率一律压扁，近处 token 更难分辨</td></tr>
+          <tr><td>NTK-aware</td><td>抬高 RoPE 的 base，按频率区别对待</td><td>很少 / 无需</td><td>低频拉得多、高频几乎不动；小幅外推常常零样本可用</td></tr>
+          <tr><td>YaRN</td><td>高频保持 + 低频走 PI + 中间平滑过渡 + 注意力温度</td><td>最少</td><td>微调最少、质量保持最好，当下常用选择</td></tr>
+          <tr><td>从一开始就训长 / 继续预训练</td><td>直接喂长文档</td><td>完整长文阶段</td><td>最可靠也最贵；实践上常叠加在某种插值方案之上</td></tr>
+        </table>
+        <div class="co co-math"><span class="co-tag">为什么 NTK 比 PI 好</span><p>PI 对每个频率做同样的压缩，把高频维度也压扁了；NTK 的做法是<strong>只把该拉开的低频拉开、高频几乎原样保留</strong>——因为高频本来就「读过整圈、能安全外推」，没必要动它。YaRN 则是在两者之间做平滑过渡，再加一点注意力温度修正，把质量损失压到最小。</p></div>
+
+        <h2>长上下文的两种成本</h2>
+        <p>重映射解决了「位置」，但没解决「成本」。窗口一涨，有两种成本同时上升，而且涨得不一样快：<strong>注意力计算量按长度平方涨，KV 缓存按长度线性涨</strong>。在 8k 时，注意力 FLOPs 已是 4k 的 4 倍，而缓存只是 2 倍——正因如此，长上下文服务特别依赖 GQA/MLA（缩小缓存）、滑窗/稀疏注意力（砍掉平方）、以及 FlashAttention（让平方变得付得起）。</p>
+        <p>把 KV 缓存这笔账摊开看（一个 32 层、32 头、head_dim 128 的模型，fp16）：</p>
+
+        <div class="widget" id="w2">
+          <div class="w-head"><span class="w-label">交互 · KV 缓存显存账单</span><span class="w-note">拖动上下文长度 · 对比 MHA 与 GQA</span></div>
+          <div class="w-body"></div>
+          <div class="w-foot">怎么读：<b>缓存显存随长度线性上涨</b>；GQA 把 KV 头数从 32 砍到 8，同样的长度下缓存直接缩到 1/4——这就是长上下文为什么几乎默认 GQA/MLA。</div>
+        </div>
+
+        <h2>给长上下文「付得起」：训练侧与推理侧</h2>
+        <p>一侧是<strong>训练</strong>：自然长文稀缺（书、大代码库、论文、法律与财报），长文训练阶段会把这些稀缺样本<strong>上采样</strong>、把相关文档<strong>拼接</strong>、再补一些合成的长任务（检索、多文档问答），让模型真正<strong>会用一个远处的上下文</strong>，而不只是「勉强容得下」。长度通常是<strong>渐进扩展</strong>的：4k → 32k → 128k → 更长，而不是一步到位（Llama 3 就是把窗口分几个阶段从 8K 长到 128K）。另外，一条 128K 序列的激活一张卡装不下，训练时要把<strong>序列本身切开</strong>分到多设备上（上下文并行，比如 ring attention）。</p>
+        <p>另一侧是<strong>推理</strong>：服务时缓存是瓶颈，于是各种「只留要紧的」手段登场。翻一翻这几张牌：</p>
+
+        <div class="widget" id="w4">
+          <div class="w-head"><span class="w-label">交互 · 长上下文省钱手段翻卡</span><span class="w-note">点击翻面</span></div>
+          <div class="w-body"></div>
+          <div class="w-foot">怎么读：四张卡各砍一刀——砍缓存体积、砍平方项、砍重复计算、砍数据侧的稀缺。它们的共同代价是「丢得掉的，就再也找不回来了」。</div>
+        </div>
+
+        <h2>评测：大海捞针与 lost-in-the-middle</h2>
+        <p>「窗口能放 128k」和「真能用 128k」是两回事——这是被反复证实的 <strong>lost-in-the-middle（迷失在中间）</strong>现象：放在长上下文<strong>开头和结尾</strong>的信息，召回得远比<strong>埋在中间</strong>的好。所以长上下文能力必须<strong>验证</strong>，不能默认。</p>
+        <p>最经典的测法是<strong>大海捞针（needle-in-a-haystack）</strong>：在一篇长填充文里随机深度埋一个事实（「神奇数字是 7493」），再要求模型把它取回来。把「上下文长度 × 插入深度」扫成一张通过率热力图，就能看出检索在哪里断掉——尤其是中间。调一调深度和长度，看命中率怎么变：</p>
+
+        <div class="widget" id="w3">
+          <div class="w-head"><span class="w-label">交互 · 大海捞针</span><span class="w-note">拖动长度与深度 · 曲线为示意模型</span></div>
+          <div class="w-body"></div>
+          <div class="w-foot">怎么读：<b>曲线两端高、中间塌</b>——这就是 lost-in-the-middle；长度越长，整条曲线整体下沉。标出的点是当前埋针位置的预计命中率。</div>
+        </div>
+
+        <p>更接近真实用途的是<strong>多针 / 聚合</strong>版本（要找多个事实、还要在它们之间推理）与<strong>真实长文套件</strong>（RULER、LongBench、∞-Bench，测摘要、QA、长代码）。一个有用的警告来自 RULER 自己的结果：在它测过的、标称窗口 ≥32K 的模型里，<strong>只有大约一半在 32K 上仍然表现良好</strong>——<strong>有效上下文长度往往远短于标称的窗口</strong>。</p>
+
+        <details class="reveal">
+          <summary>先猜一猜：一个标称支持 128k 的模型，是不是真能把 128k 都用上？那它在很短的输入上会不会反而变笨？</summary>
+          <p>两个都要小心。第一，标称窗口 ≠ 有效窗口：lost-in-the-middle、RULER 的结果都说明中段信息常被忽略，实际能用的长度往往短得多。第二，<strong>会</strong>——用位置插值（PI）类方法硬把窗口拉长，会<strong>压扁所有维度的分辨率</strong>，连近处 token 都更难分辨，于是模型在很短的输入上可能变糊。这正是 YaRN 之类「高频保持、只压低频」方法的价值：<b>长距离要扩展，近距离的清晰度不能一起赔进去。</b></p>
+        </details>
+
+        <h2>生产实践：怎么选窗口、怎么算账</h2>
+        <p>把这一课落到「用一个长上下文模型」的日常决策上：</p>
+        <div class="co co-prod"><span class="co-tag">生产实践</span><p><b>①窗口不是越大越好，够用就行。</b>长度直接换算成 KV 缓存的显存与吞吐成本，标称 128k 却只用到 8k，等于白背着 16 倍的缓存潜能。<b>②先算 KV 账再谈窗口</b>：每 token 的缓存 = 2×层数×KV头数×head_dim×字节数；用 GQA/MLA 把它压下来，往往比换更大显存更划算。<b>③上线前必须做针测</b>——用大海捞针 + 多针聚合在你的真实长度上跑一遍，得到一个「有效上下文」数字，别再信规格表。<b>④长文档别平铺直叙</b>：关键信息放开头或结尾、或显式重复一次，命中率会明显不同（针对 lost-in-the-middle 的实用规避）。<b>⑤前缀复用</b>：多轮对话 / 固定系统提示这类前缀，做上下文缓存（prefix caching）能直接省掉重复的 prefill。</p></div>
+        <div class="co co-idea"><span class="co-tag">一句话带走</span><p>长上下文要齐三件事：<strong>位置（PI→NTK→YaRN 把长距离映射回训练角度）、成本（GQA、稀疏/滑窗、FlashAttention 把平方与线性账付得起）、验证（针测与聚合测试，而不是规格表）</strong>。三者缺一，标称的窗口就只是个数字。</p></div>
+
+        <div class="recap">
+          <h3>要点回顾</h3>
+          <ul>
+            <li>直接喂更长会摔在三道坎：位置外推失败、注意力 O(L²)、KV 缓存线性膨胀，外加长文数据稀缺。</li>
+            <li>RoPE 有一整排频率：高频维度训练窗内转过整圈、可安全外推；低频维度波长超长、最先冲进没见过的角度。</li>
+            <li>重映射的核心：在见过的角度里插值，而非外推——PI（全压）→ NTK（抬 base、按频率区别）→ YaRN（高频保持 + 低频 PI + 平滑过渡 + 温度）。</li>
+            <li>两种成本不同速：注意力按 L² 涨、KV 按 L 涨；so 长上下文靠 GQA/MLA、稀疏/滑窗、FlashAttention 一起扛。</li>
+            <li>训练侧：长文上采样 + 拼接 + 合成长任务，长度渐进扩展（4k→32k→128k→更长）；序列还要靠上下文并行摊到多卡。</li>
+            <li>推理侧：KV 量化、滑窗/稀疏、前缀缓存——都是「丢掉就找不回」的取舍。</li>
+            <li>必须验证：needle-in-a-haystack、多针聚合、RULER 等；<b>有效上下文 ≠ 标称窗口</b>，留意 lost-in-the-middle。</li>
+          </ul>
+        </div>
+
+        <div class="quiz" id="q1">
+          <div class="w-head"><span class="w-label">自测 · 3 题</span></div>
+          <div class="w-body"></div>
+        </div>
+
+      </article>
+      <aside class="lt-toc" id="lt-toc"></aside>
+    </div>
+    <nav class="lt-pager" id="lt-pager"></nav>
+  </main>
+</div>
+<script src="../assets/katex/katex.min.js"></script>
+<script src="../assets/katex/auto-render.min.js"></script>
+<script src="../assets/course.js"></script>
+<script>
+/* ============ w1 RoPE 频率重映射 ============ */
+LT.widget('w1', function (root) {
+  var body = root.querySelector('.w-body');
+  var D = 32, L = 4, s = 8, method = 'none';
+  var sS = LT.range({ label: '外推倍率 s', min: 1, max: 16, step: 1, value: 8, fmt: function (v) { return v + '×'; }, oninput: function (v) { s = v; draw(); } });
+  body.appendChild(sS.el);
+  var seg = LT.seg(['无缩放', 'PI', 'NTK', 'YaRN'], { onchange: function (v) { method = ['none', 'pi', 'ntk', 'yarn'][v]; draw(); } });
+  body.appendChild(seg.el);
+  var chHost = LT.h('div'); body.appendChild(chHost);
+  var readout = LT.h('div', { class: 'small', style: { marginTop: '8px' } }); body.appendChild(readout);
+  var ch = LT.chart(chHost, { h: 230, xr: [0, D - 1], yr: [0, 16], xticks: 5, yticks: 5, xlabel: '维度对 d（高频 → 低频）', ylabel: '角度相对训练最大值' });
+  function ratio(d) {
+    if (method === 'none') return s;
+    if (method === 'pi') return 1;
+    if (method === 'ntk') return Math.pow(s, 1 - 2 * d / (D - 2));
+    var t = d / (D - 1);
+    if (t < 0.25) return s;
+    if (t > 0.5) return 1;
+    return s + (1 - s) * ((t - 0.25) / 0.25);
+  }
+  var msg = {
+    none: '所有维度都被推到 ' + 's×：完全外推，注意力分数乱掉、质量崩。',
+    pi: '所有维度都压回 1×：安全，但高频分辨率被一律压扁，近处 token 更难分辨。',
+    ntk: '高频维度几乎不动、低频维度拉开：比 PI 好，小幅外推甚至免微调。',
+    yarn: '高频保持、低频插值、中间平滑过渡 + 注意力温度：微调最少、质量保持最好。'
+  };
+  function draw() {
+    ch.setRange(0, D - 1, 0, Math.max(2, s + 0.6));
+    ch.clear(); ch.axes({ xticks: 5, yticks: 5, yfmt: function (v) { return LT.fmt(v, 1) + '×'; } });
+    var pts = [], d;
+    for (d = 0; d < D; d++) pts.push([d, ratio(d)]);
+    ch.line(pts, { color: LT.C.blue, width: 2.6 });
+    ch.hline(1, { dash: [4, 4], color: LT.C.green, label: '训练见过的最大角度 = 1×（安全线）' });
+    readout.innerHTML = '方法：<b style="color:var(--hue)">' + ({ none: '无缩放', pi: '位置插值 PI', ntk: 'NTK-aware', yarn: 'YaRN' })[method] + '</b>，目标窗口 = 4k × ' + s + ' = ' + (L * s) + 'k ｜ ' + msg[method];
+  }
+  ch.setRedraw(draw);
+});
+
+/* ============ w2 KV 缓存显存账单 ============ */
+LT.widget('w2', function (root) {
+  var body = root.querySelector('.w-body');
+  var lens = [4, 8, 16, 32, 64, 128, 256, 512, 1024];
+  var li = 5;
+  var layers = 32, dhead = 128, byt = 2;   // fp16
+  var sL = LT.range({ label: '上下文长度', min: 0, max: 8, step: 1, value: 5, fmt: function (v) { return lens[Math.round(v)] + 'k'; }, oninput: function (v) { li = Math.round(v); draw(); } });
+  body.appendChild(sL.el);
+  var chHost = LT.h('div'); body.appendChild(chHost);
+  var readout = LT.h('div', { class: 'small muted', style: { marginTop: '8px' } }); body.appendChild(readout);
+  var ch = LT.chart(chHost, { h: 230, xr: [0, 8], yr: [0, 560], xticks: 8, yticks: 5, xlabel: '上下文长度', ylabel: 'KV 缓存显存 (GB)' });
+  function kv(heads, Lk) { return 2 * layers * heads * dhead * byt * Lk * 1000 / 1e9; }
+  function draw() {
+    ch.clear(); ch.axes({ xticks: 8, yticks: 5, xfmt: function (v) { return lens[Math.round(v)] + 'k'; } });
+    var mha = [], gqa = [];
+    for (var kk = 0; kk <= 8; kk += 0.1) {
+      var Lk = 4 * Math.pow(2, kk);
+      mha.push([kk, kv(32, Lk)]);
+      gqa.push([kk, kv(8, Lk)]);
+    }
+    ch.line(mha, { color: LT.C.violet, width: 2.6 });
+    ch.line(gqa, { color: LT.C.cyan, width: 2.6 });
+    ch.vline(li, { dash: [3, 3], color: LT.C.slate });
+    ch.dot(li, kv(32, lens[li]), { color: LT.C.violet, r: 4, ring: '#fff' });
+    ch.dot(li, kv(8, lens[li]), { color: LT.C.cyan, r: 4, ring: '#fff' });
+    ch.text(1.2, 520, 'MHA（32 个 KV 头）', { color: LT.C.violet });
+    ch.text(1.2, 470, 'GQA（8 个 KV 头）', { color: LT.C.cyan });
+    readout.innerHTML = '在 <b>' + lens[li] + 'k</b>：MHA 缓存 ≈ <b style="color:var(--hue)">' + kv(32, lens[li]).toFixed(0) + ' GB</b> ｜ GQA 缓存 ≈ <b>' + kv(8, lens[li]).toFixed(0) + ' GB</b>（约 1/4）。每 token 缓存：MHA 512 KB / GQA 128 KB。';
+  }
+  ch.setRedraw(draw);
+});
+
+/* ============ w3 大海捞针 ============ */
+LT.widget('w3', function (root) {
+  var body = root.querySelector('.w-body');
+  var lens = [4, 8, 16, 32, 64, 128];
+  var li = 3, depth = 0.5;
+  var sL = LT.range({ label: '上下文长度', min: 0, max: 5, step: 1, value: 3, fmt: function (v) { return lens[Math.round(v)] + 'k'; }, oninput: function (v) { li = Math.round(v); draw(); } });
+  var sD = LT.range({ label: '埋针深度', min: 0, max: 1, step: 0.05, value: 0.5, fmt: function (v) { return Math.round(v * 100) + '%'; }, oninput: function (v) { depth = v; draw(); } });
+  body.appendChild(sL.el); body.appendChild(sD.el);
+  var chHost = LT.h('div'); body.appendChild(chHost);
+  var readout = LT.h('div', { class: 'small', style: { marginTop: '8px' } }); body.appendChild(readout);
+  var ch = LT.chart(chHost, { h: 230, xr: [0, 1], yr: [0, 100], xticks: 5, yticks: 5, xlabel: '事实在长文中的位置（开头 → 结尾）', ylabel: '召回命中率 (%)' });
+  function acc(x, lenK) {
+    var u = Math.log2(lenK / 4 + 1);       // 4k→1, 128k→5.04
+    var base = 96 - 6 * (u - 1) / 4.04;
+    var dip = 10 + 40 * (u - 1) / 4.04;
+    var v = base - dip * Math.pow(Math.sin(Math.PI * x), 1.3);
+    return LT.clamp(v, 12, 99);
+  }
+  function draw() {
+    ch.clear(); ch.axes({ xticks: 5, yticks: 5 });
+    var pts = [], x;
+    for (x = 0; x <= 1.0001; x += 0.02) pts.push([x, acc(x, lens[li])]);
+    ch.line(pts, { color: LT.C.blue, width: 2.6 });
+    ch.area(pts, { color: LT.C.blue, alpha: .1 });
+    var a = acc(depth, lens[li]);
+    ch.dot(depth, a, { color: LT.C.amber, r: 5, ring: '#fff' });
+    ch.vline(depth, { dash: [3, 3], color: LT.C.slate });
+    readout.innerHTML = '在 <b>' + lens[li] + 'k</b>、埋针于 <b>' + Math.round(depth * 100) + '%</b> 处：预计命中率 ≈ <b style="color:var(--hue)">' + a.toFixed(0) + '%</b>' +
+      (a >= 80 ? '（可靠）' : a >= 55 ? '（有风险）' : '（很可能漏——试试挪到开头或结尾）');
+  }
+  ch.setRedraw(draw);
+});
+
+/* ============ w4 省钱手段翻卡 ============ */
+LT.flip('w4', [
+  { f: 'KV 缓存量化', b: '把缓存从 fp16 压到 int8/更低——显存直接减半以上，代价是精度损失。长上下文里缓存是瓶颈，这一刀最直接。' },
+  { f: '滑窗 / 稀疏注意力', b: '只让每个位置看一个局部窗口，或只保留少数全局 token——把 O(L²) 砍成近似线性，代价是牺牲精确的长程连通性。' },
+  { f: '上下文缓存（前缀复用）', b: '多轮对话、固定系统提示这类不变的前缀，算一次缓存起来反复用，直接省掉重复的 prefill。不改模型、无质量损失。' },
+  { f: '长文上采样 + 渐进扩展', b: '训练侧：把稀缺的长文档上采样、拼接、补合成长任务，长度分阶段扩展（4k→32k→128k）。最可靠也最贵。' }
+]);
+
+/* ============ 自测 ============ */
+LT.quiz('q1', { questions: [
+  { q: '为什么把一个 4k 训练的模型直接喂 16k，质量会崩？', opts: ['因为显存不够', '因为低频 RoPE 维度在训练时几乎没转过，更长的距离把它们的角度推到了没见过的范围（纯外推）', '因为注意力权重和为 1'], a: 1,
+    why: 'RoPE 的角度正比于距离。训练只在 4k 内见过到 L 为止的角度；距离拉到 4L 就得处理大 4 倍、从未见过的旋转角。高频维度转过整圈还能外推，但低频维度波长本就超过窗口、训练时几乎没动，一拉长就直接冲出训练分布——这就是外推失败、质量崩的原因。' },
+  { q: '位置插值（PI）与 YaRN 的关键差别在哪？', opts: ['PI 只改低频，YaRN 只改高频', 'PI 把所有频率一律压缩（伤高频分辨率），YaRN 保持高频、只对低频插值，并平滑过渡 + 修注意力温度', '两者完全等价，只是名字不同'], a: 1,
+    why: 'PI 对每个频率做同样的位置缩放，把高频维度也压扁了，于是近处 token 更难分辨，需要继续训练恢复。YaRN 分开对待：高频维度保持原样（它们本就能安全外推），低频维度走插值，中间平滑过渡，再加一点注意力温度修正——所以微调更少、质量保持更好。' },
+  { q: '一个模型标称 128k 上下文，最稳妥的用法是？', opts: ['直接相信标称，把所有输入拉到 128k', '先在目标长度上做大海捞针 / 多针聚合测试，得到一个「有效上下文」再决定，并注意 lost-in-the-middle', '只看 KV 缓存够不够，够就没问题'], a: 1,
+    why: '标称窗口 ≠ 有效窗口。lost-in-the-middle 会让中段信息被忽略，RULER 的结果显示标称 ≥32K 的模型里只有约一半在 32K 上仍表现良好。所以上线前必须在真实长度上验证；另外显存够不代表模型「会用」那么长的上下文。' }
+]});
+</script>
+</body>
+</html>

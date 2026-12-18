@@ -1,0 +1,272 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>监督微调 SFT · LLM 全景互动课程</title>
+<script>try{if(localStorage.getItem('lt.theme')==='light')document.documentElement.dataset.theme='light'}catch(e){}</script>
+<link rel="stylesheet" href="../assets/katex/katex.min.css">
+<link rel="stylesheet" href="../assets/course.css">
+</head>
+<body data-topic="m1-09" data-module="1">
+<div class="lt-shell">
+  <aside class="lt-sidebar" id="lt-sidebar"></aside>
+  <div class="lt-sidebar-scrim" id="lt-scrim"></div>
+  <main class="lt-main">
+    <header class="lt-topbar" id="lt-topbar"></header>
+    <div class="lt-body">
+      <article class="lt-article" id="lt-article">
+
+        <div class="hero">
+          <div class="hero-band">
+            <div class="hero-kicker">模块 1 · LLM 训练管线 · 第 09 课</div>
+            <h1>监督微调 SFT</h1>
+            <div class="hero-sub">用示范数据教模型「怎么说」——它学的不是知识，是应答这件行为本身。</div>
+            <div class="hero-en">Supervised Fine-Tuning · 又名指令微调（instruction tuning）</div>
+          </div>
+          <div class="hero-body">
+            <div class="co co-intuition"><span class="co-tag">一句话直觉</span><p>把基座模型（只会续写文本）变成助手的第一步，是拿一堆「指令 → 好回答」的示范给它看。<b>机制上和预训练一模一样</b>——还是交叉熵、还是猜下一个词——只有两处变了：数据换成了示范，而且<b>损失只算在助手的回答上</b>。</p></div>
+            <div class="co co-note"><span class="co-tag">前置知识</span><p><a href="m1-08-posttraining.html">《后训练全景》</a>给了整条地图；本课钻第一步。<a href="m1-07-optimization.html">《优化与稳定性》</a>里「16 字节/参数」的账，本课会用到。</p></div>
+            <div class="co co-analogy"><span class="co-tag">打个比方</span><p>像给一个博学但不懂社交的人一批「标准问答剧本」：你不用教他新知识，只要让他照着剧本练习<b>怎么接话、答完就停</b>。练的是行为，不是知识。</p></div>
+          </div>
+        </div>
+
+        <h2>SFT 就是换个数据继续猜下一个词</h2>
+        <p>监督微调（supervised fine-tuning，SFT），也叫指令微调（instruction tuning），用的还是自回归的交叉熵目标，只是数据换成了精心挑的「指令 → 回答」示范，并且<b>损失只在回答（response）上计算</b>：</p>
+        \[ L_{\text{SFT}}=-\sum_{t\in\text{resp}}\log p_\theta\!\left(y_t\mid x,\ y_{<t}\right) \]
+        <p>读法：\\( x \\) 是完整的 prompt（system + user），它是<b>上下文</b>；\\( y \\) 是助手的回答。梯度<b>只从回答的 token 上流过</b>——模型会读整段 prompt，但只为「怎么说回答」负责。</p>
+        <div class="co co-math"><span class="co-tag">数学时刻</span><p>为什么只在回答上算损失？因为我们想教会的是「给定上文，助手该怎么续写」。如果把 prompt 也算进损失，模型就会被训练去「生成用户的问题」——它会学着模仿提问的措辞，答话时冒出复读和跑题的毛病。</p></div>
+        <p>值得强调：SFT 并不给模型新知识。它做的是「重新分配表达方式」——把散落在预训练分布里、平时不容易被触发的「助手行为」，调到用户一句话就能触发的位置。所以模型 SFT 后会「显得聪明很多」，但它的知识边界其实几乎没动。</p>
+
+        <h2>损失掩码：只在助手的回答上计分</h2>
+        <p>每条训练样本是一段对话，被聊天模板（chat template）压成一条平坦的 token 序列，用特殊标记（如 role 标记）区分各种角色。模型读整条，但标签数组只在回答的位置上保留真实的 token id，其余位置统统设成 <code>-100</code>——这是 PyTorch 交叉熵会忽略的哨兵值。亲手切一下掩码，或直接点某个 token来翻转它：</p>
+
+        <div class="widget" id="w1">
+          <div class="w-head"><span class="w-label">交互 · 损失掩码演示</span><span class="w-note">切换掩码模式 · 点单个 token 可手动翻转</span></div>
+          <div class="w-body"></div>
+          <div class="w-foot">怎么读：<b>亮色 = 参与损失（label 是真实 id），暗色 = 被忽略（label = −100）</b>。注意那把向左移位的尺子：位置 t 预测的是 t+1，所以标签是输入右移一位、再掩码。</div>
+        </div>
+
+        <div class="co co-pitfall"><span class="co-tag">最常见的一个 bug</span><p><b>掩码写错或移位写错，是 SFT 最高发的 bug</b>。两类：要么不小心把 prompt 也算进了损失（模型开始模仿提问），要么移位搞错了一位（模型永远差一个 token）。训练前务必把一条样本的 labels 数组<b>打印出来，肉眼核对</b>——这是零成本的保险。</p></div>
+
+        <details class="reveal">
+          <summary>先猜一猜：如果对 prompt 也计算损失，模型会怎样？</summary>
+          <p>它会一并学着「生成用户的问题」——在回答时模仿提问的措辞、句式，出现复读、答非所问、甚至自问自答。你希望它学的是「怎么答」，不是「怎么问」，所以提问部分必须屏蔽掉。</p>
+        </details>
+
+        <h2>一个 batch 里有什么</h2>
+        <p>一个 SFT 批次通常由四样东西组成：</p>
+        <ul>
+          <li><strong>input_ids</strong>：完整的聊天模板（含 system、user、assistant 各角色）；</li>
+          <li><strong>attention mask</strong>：标出真实 token 与 padding——模型内部仍按因果掩码处理；</li>
+          <li><strong>labels</strong>：prompt 位置置 −100（损失忽略），assistant token 保留真实 id；</li>
+          <li><strong>序列打包（packing）</strong>：把多条短样本拼成一条长序列，避免在 padding 上白烧算力——边界要么加规则、要么用块对角注意力，让一段对话不能「看进」下一段。</li>
+        </ul>
+        <p>多轮对话里，<b>每一个 assistant 回合都不掩码、都参与损失</b>，而所有 user 回合一律掩码。这样模型在每个回答位置上都被问到「接下来该说这句回答吗」。</p>
+        <p>还有一个容易漏的细节：助手回答的<b>最后一个 token</b>——无论是 <code>&lt;|end|&gt;</code> 这样的结束符还是 EOS——也必须参与损失。模型得在这里学会「说完了就停」，否则它会一直絮絮叨叨停不下来。同理，system 提示通常也不进损失：它定义角色，却不是要模型学会「生成」的内容。</p>
+
+        <h2>数据质量 ≫ 数量</h2>
+        <p>后训练那课提过 LIMA：<b>约 1000 条优质、多样的示范，能打过几万条平庸的</b>。因为 SFT 是「引出潜能」而不是「灌知识」，少数好样本就足以重塑行为。常见的超参也很反直觉：</p>
+        <table class="tbl">
+          <tr><th>超参</th><th>常见值</th><th>为什么</th></tr>
+          <tr><td>学习率</td><td>比预训练小 10–100 倍（如 1e-5–2e-5 全参）</td><td>精修行为，别把预训练知识擦掉</td></tr>
+          <tr><td>训练轮数</td><td>通常 1–3 个 epoch</td><td>多了就过拟合示范（背台词）并灾难性遗忘通用能力</td></tr>
+          <tr><td>数据来源</td><td>人写、从更强模型蒸馏、或筛选模型输出（拒绝采样）</td><td>质量与覆盖面决定成败</td></tr>
+        </table>
+        <p>数据的来源通常有三条路：人写（质量最高，但最贵最慢）、从更强的模型蒸馏、以及筛掉模型自己输出里较差的部分（拒绝采样）。三条常混着用。无论走哪条，训前都要过一遍<b>去重、去污染、风格统一、补足难例</b>——这些工序花的力气，往往比调超参更值。</p>
+        <p>下面这五张卡，是常见的「该退回重写」的样本。逐个点开，看它问题在哪：</p>
+
+        <div class="widget" id="w3">
+          <div class="w-head"><span class="w-label">交互 · SFT 数据体检</span><span class="w-note">点每张卡的「诊断」按钮</span></div>
+          <div class="w-body"></div>
+          <div class="w-foot">怎么读：<b>一条坏样本的破坏力，常常大于十条好样本的贡献</b>——SFT 会忠实学到示范里的怪癖。发布前过一遍体检清单。</div>
+        </div>
+
+        <h2>PEFT：只训一小撮参数</h2>
+        <p>全参微调要更新每一个权重，每个权重都得配梯度、Adam 的两个动量、fp32 主权重——约 16 字节/参数，是 bf16 模型的约 8 倍。PEFT（参数高效微调）的思路反过来：<b>冻住基座，只训一小撮新参数</b>。用得最广的是 <strong>LoRA（低秩适配，Low-Rank Adaptation）</strong>：把 \\( W \\) 冻结，学一条低秩旁路 \\( B\cdot A \\)，赌「任务需要的更新近似低秩」：</p>
+        \[ h=Wx+\Delta W\,x=Wx+\frac{\alpha}{r}\,B\,A\,x \]
+        <p>读法：\\( A \\) 是 \\( r\times k \\)、\\( B \\) 是 \\( d\times r \\)（\\( r\ll d,k \\)），两者相乘就把一个完整的 \\( d\times k \\) 更新矩阵，用区区 \\( r(d+k) \\) 个可训练数字重建出来。跑一跑这个计算器：</p>
+
+        <div class="widget" id="w2">
+          <div class="w-head"><span class="w-label">交互 · LoRA 参数量计算器</span><span class="w-note">拖动 d_model 与秩 r · 实时重算</span></div>
+          <div class="w-body"></div>
+          <div class="w-foot">怎么读：<b>可训练参数占比几乎只由 \\( r/d \\) 决定</b>——真实层里 \\( r=8\sim64 \\)，占比常在 0.1%–1%。这就是 LoRA 省显存的根本。</div>
+        </div>
+
+        <details class="reveal">
+          <summary>先猜一猜：LoRA 为什么把 B 初始化为全 0？</summary>
+          <p>因为这样 \\( B\cdot A=0 \\)，训练<b>从基座模型的原点开始</b>——一开始输出和没加适配器时一模一样。否则一上来就凭空扰动，反而要先花力气把它学回去。\\( A \\) 用随机小值初始化即可，B 全 0 保证「零起点」。</p>
+        </details>
+
+        <p>把 PEFT 家族摆在一起看，取舍一目了然（点击翻面）：</p>
+        <div class="widget" id="w4">
+          <div class="w-head"><span class="w-label">交互 · PEFT 方法对照</span><span class="w-note">点击卡片翻面</span></div>
+          <div class="w-body"></div>
+          <div class="w-foot">怎么读：<b>越省参数，适配能力越弱</b>；今天的指令微调，LoRA/QLoRA 已是默认选择。LoRA 还能在训完后并回 \\( W \\)，推理不增延迟。</div>
+        </div>
+
+        <p>几个要点再补一句：<strong>QLoRA</strong> 把冻结的基座量化到 4 位（NF4 + 双重量化），LoRA 适配器在更高精度上训，配可分页的优化器——足以在一张 48 GB 卡上微调 65B 模型。<strong>DoRA</strong> 把权重拆成「长度」和「方向」，对方向做 LoRA、长度单独学，更贴近全参微调、缩小了 LoRA 的质量差。<strong>prefix/prompt tuning</strong> 干脆不改权重，只学几个「虚拟 token」。LoRA 常用在注意力的 q/k/v/o 投影，常常也加上 MLP。</p>
+        <p>为什么「低秩」是个合理的假设？因为把基座模型改造成某个任务需要的助手，往往不需要重新布线整个网络，只在一个较低维的子空间里挪动就够。经验上，注意力投影的适配尤其有效，很多实现还会把 MLP 一并加上。秩 r 的选择，就是在「容量」与「便宜」之间调旋钮：r 越大越接近全参、也越贵。</p>
+
+        <h2>SFT 的天花板：只会模仿</h2>
+        <p>SFT 能让模型看起来聪明很多，因为它教的是「界面行为」：何时该答、何时该拒、怎么用 markdown、怎么调工具、照着什么风格说话。但它终究是<b>极大似然模仿</b>——它照抄示范的「平均水平」，对于一个 prompt 的两种都说得通的答案，它<b>拿不到「哪个更好」的信号</b>。</p>
+        <div class="co co-warn"><span class="co-tag">经验法则</span><p>输出有明确正解的技能（格式化、信息抽取、某个工具的语法），用 SFT；「更好」是比较式的、模糊的（哪种回答更讨喜、更诚实），用偏好方法（DPO / RLHF）。标准配方是：<b>先做 SFT，再在上面做偏好优化</b>。</p></div>
+        <p>三个原因让 SFT 单独不够：①它<b>只会模仿</b>，学得到好答案的风格，拿不到好坏的排序信号；②示范昂贵、人类还前后不一致，模型会继承示范里的怪癖；③示范集里没出现的行为（比如某些微妙的伤害）它很难学会去回避。</p>
+
+        <h2>生产实践：SFT 实操清单</h2>
+        <p>把一次真实 SFT 的注意事项收成一张清单：</p>
+        <table class="tbl">
+          <tr><th>环节</th><th>做法</th><th>为什么</th></tr>
+          <tr><td>模板一致</td><td>训练与推理用同一个 chat template</td><td>模板不一致 = 训练/推理分布错位，效果骤降</td></tr>
+          <tr><td>掩码核对</td><td>打印一条样本的 labels，肉眼过一遍</td><td>屏蔽错/移位错是最高发的 bug</td></tr>
+          <tr><td>学习率</td><td>小（全参 1e-5 量级），必要时 warmup</td><td>精修行为，别抹掉预训练能力</td></tr>
+          <tr><td>轮数</td><td>1–3 epoch + 早停（盯留出集）</td><td>多了过拟合示范、灾难性遗忘</td></tr>
+          <tr><td>打包</td><td>序列打包 + 块对角/边界规则</td><td>省 padding 算力，又不让对话串味</td></tr>
+          <tr><td>显存取舍</td><td>全参 vs LoRA/QLoRA</td><td>按预算与质量上限选（见计算器）</td></tr>
+        </table>
+        <div class="co co-prod"><span class="co-tag">生产实践</span><p>一个稳妥的顺序：先在 <b>LoRA 上快速试配方</b>（便宜、可反复、适配器可组合、可并回），确定数据与超参后再考虑全参冲到质量上限。别忘了把留出集和<b>去污染</b>做好——SFT 数据量小，一条泄漏的评测样本就能把 benchmark 虚高。最后，把训好的模型连同它的 chat template 一起版本化保存：模板和应用侧对不上，是线上最常见的「训了白训」。</p></div>
+
+        <div class="recap">
+          <h3>要点回顾</h3>
+          <ul>
+            <li>SFT = 同样的交叉熵目标 + 换了示范数据 + 损失只在回答上算；它教行为，不教知识。</li>
+            <li>损失掩码：prompt 位置置 −100（被交叉熵忽略），只有 assistant token 参与损失；多轮里每个 assistant 回合都算。</li>
+            <li>别忘移位：位置 t 预测 t+1，标签是输入右移一位后再掩码——写错是最高发的 bug。</li>
+            <li>数据质量 ≫ 数量（LIMA：约 1k 优质 ≫ 几十 k 平庸）；小学习率、1–3 epoch、盯留出集防过拟合。</li>
+            <li>LoRA：冻 \\( W \\)，学低秩旁路 \\( B\cdot A \\)，可训练参数 \\( r(d+k) \\)，占比由 \\( r/d \\) 决定；B 初始化为 0 保证零起点。</li>
+            <li>SFT 的天花板是模仿：拿不到「哪个更好」的信号——所以标准配方在 SFT 之后接偏好优化。</li>
+          </ul>
+        </div>
+
+        <div class="quiz" id="q1">
+          <div class="w-head"><span class="w-label">自测 · 3 题</span></div>
+          <div class="w-body"></div>
+        </div>
+
+      </article>
+      <aside class="lt-toc" id="lt-toc"></aside>
+    </div>
+    <nav class="lt-pager" id="lt-pager"></nav>
+  </main>
+</div>
+<script src="../assets/katex/katex.min.js"></script>
+<script src="../assets/katex/auto-render.min.js"></script>
+<script src="../assets/course.js"></script>
+<script>
+/* ============ w1 损失掩码演示 ============ */
+LT.widget('w1', function (root) {
+  var body = root.querySelector('.w-body');
+  var TOKS = [
+    { t: '<|system|>', r: 's', m: true }, { t: '你是', r: 's' }, { t: '一个', r: 's' }, { t: '有用的', r: 's' }, { t: '助手', r: 's' }, { t: '。', r: 's' },
+    { t: '<|user|>', r: 'u', m: true }, { t: '法国的', r: 'u' }, { t: '首都是', r: 'u' }, { t: '哪里', r: 'u' }, { t: '？', r: 'u' },
+    { t: '<|assistant|>', r: 'a', m: true }, { t: '巴黎', r: 'a' }, { t: '是', r: 'a' }, { t: '法国', r: 'a' }, { t: '的', r: 'a' }, { t: '首都', r: 'a' }, { t: '。', r: 'a' }, { t: '<|end|>', r: 'a' }
+  ];
+  var row = LT.h('div', { class: 'flexrow', style: { gap: '4px', flexWrap: 'wrap', lineHeight: '1.8' } });
+  var readout = LT.h('div', { class: 'small', style: { marginTop: '8px' } });
+  var seg = LT.seg(['仅遮 prompt（标准 SFT）', '全部训练'], { onchange: function (v, i) { preset(i); } });
+  body.appendChild(seg.el);
+  body.appendChild(row); body.appendChild(readout);
+  var roleCls = { s: 'tok-spec', u: 'tok-sub', a: 'tok-word' };
+  function preset(mode) {
+    TOKS.forEach(function (tk) { tk.mask = (mode === 0) ? !(tk.r === 'a' && tk.t !== '<|assistant|>') : false; });
+    render();
+  }
+  function render() {
+    row.innerHTML = '';
+    var inLoss = 0;
+    TOKS.forEach(function (tk, i) {
+      var masked = !!tk.mask;
+      if (!masked) inLoss++;
+      var sp = LT.h('span', {
+        class: 'tok ' + (roleCls[tk.r] || 'tok-word') + (masked ? ' tok-dim' : ''),
+        title: masked ? 'label = −100（被忽略）' : 'label = 真实下一个 token id',
+        style: { cursor: 'pointer' }
+      }, tk.t);
+      sp.addEventListener('click', function () { tk.mask = !tk.mask; render(); });
+      row.appendChild(sp);
+    });
+    readout.innerHTML = '参与损失的 token：<b style="color:var(--hue)">' + inLoss + ' / ' + TOKS.length + '</b>。' +
+      (inLoss === TOKS.length ? ' <b style="color:var(--bad)">全部训练——模型会去学「生成用户的问题」，产生复读/答非所问。</b>' :
+        ' 标准 SFT：模型读整段上下文，但只为助手的回答负责。（点任意 token 可手动翻转。）');
+  }
+  preset(0);
+});
+
+/* ============ w2 LoRA 参数量计算器 ============ */
+LT.widget('w2', function (root) {
+  var body = root.querySelector('.w-body');
+  var d = 4096, r = 16, both = true;
+  var sd = LT.range({ label: 'd_model（k = d）', min: 512, max: 8192, step: 256, value: 4096, fmt: function (v) { return String(v); }, oninput: function (v) { d = v; draw(); } });
+  var sr = LT.range({ label: '秩 r', min: 1, max: 128, step: 1, value: 16, fmt: function (v) { return 'r = ' + v; }, oninput: function (v) { r = v; draw(); } });
+  body.appendChild(sd.el); body.appendChild(sr.el);
+  var host = LT.h('div', { style: { marginTop: '10px' } }); body.appendChild(host);
+  var readout = LT.h('div', { class: 'small', style: { marginTop: '8px' } }); body.appendChild(readout);
+  function draw() {
+    var full = d * d;              // 一个 d×d 投影矩阵
+    var lora = r * (d + d);        // B(d×r) + A(r×d) = 2rd
+    var ratio = lora / full;
+    host.innerHTML = '';
+    var hb = LT.h('div', { class: 'hbars' });
+    hb.appendChild(LT.h('div', { class: 'hb' }, LT.h('span', { class: 'small' }, '全参更新矩阵 d×d'),
+      LT.h('i', { style: { width: '100%' } }), LT.h('b', null, (full / 1e6).toFixed(1) + ' M')));
+    hb.appendChild(LT.h('div', { class: 'hb' }, LT.h('span', { class: 'small' }, 'LoRA: r·(d+k) = 2rd'),
+      LT.h('i', { style: { width: (ratio * 100).toFixed(2) + '%' } }), LT.h('b', null, (lora / 1e6).toFixed(2) + ' M')));
+    host.appendChild(hb);
+    readout.innerHTML = '每个投影：可训练 <b style="color:var(--hue)">' + (lora / 1000).toFixed(1) + 'K</b> 参数，占全参的 <b>' + (ratio * 100).toFixed(3) + '%</b>（约 1/' + Math.round(1 / ratio) + '）。' +
+      ' 占比 ≈ 2r/d = 2×' + r + '/' + d + '。' +
+      (ratio < 0.01 ? ' 典型 LoRA 区间：绝大多数权重保持冻结。' : ' r 偏大，可训练参数占比明显上升。');
+  }
+  draw();
+});
+
+/* ============ w3 SFT 数据体检 ============ */
+LT.widget('w3', function (root) {
+  var body = root.querySelector('.w-body');
+  var cards = [
+    { q: '同一批数据里，一半回答用「首先/其次/最后」，一半用「1) 2) 3)」', d: '风格不一致。模型会学到摇摆、不稳定的格式。SFT 示范要风格统一。' },
+    { q: '30% 的样本是同一个问题的几乎一模一样的复制', d: '多样性不足 / 近重复。会放大少数模式、令模型在别处退化。去重、补多样性。' },
+    { q: '有些样本里助手只回一句「我不能帮你」，但其实请求无害', d: '过度拒绝示范。会把「多拒绝」当天条。安全数据要给「可安全作答」的边界样例。' },
+    { q: '答案里出现「根据2023年某评测集第5题……」并按评测格式作答', d: '评测污染。模型会背下评测套路、把分数虚高。训前必须对评测集去污染。' },
+    { q: '长回答里偶发事实错误，且没有任何纠正或标注', d: '事实错误示范。SFT 会照抄错误。要么修正、要么筛掉，别让噪声进训练集。' }
+  ];
+  var grid = LT.h('div', { class: 'cardgrid' });
+  body.appendChild(grid);
+  cards.forEach(function (c) {
+    var card = LT.h('div', { class: 'card', style: { padding: '12px' } });
+    card.appendChild(LT.h('p', { class: 'small', style: { margin: '0 0 8px' } }, c.q));
+    card.appendChild(LT.h('div', { class: 'w-foot', style: { display: 'none', margin: '0' } }, c.d));
+    card.appendChild(LT.btn('诊断', function () {
+      var foot = card.querySelector('.w-foot');
+      foot.style.display = (foot.style.display === 'none' ? 'block' : 'none');
+    }, { sm: true }));
+    grid.appendChild(card);
+  });
+});
+
+/* ============ w4 PEFT 方法对照 ============ */
+LT.flip('w4', [
+  { f: '全参微调 Full FT', b: '更新全部权重，适配能力最强（质量上限），但需为每个权重存优化器状态（约 16 字节/参数），最重、最易灾难性遗忘。' },
+  { f: 'LoRA', b: '冻基座，学低秩旁路 B·A，可训练约 0.1–1%；训后可并回 W，推理零额外延迟，一份基座托多个任务适配器。' },
+  { f: 'QLoRA', b: '在 4 位（NF4）冻结基座上训 LoRA，配双重量化与可分页优化器——单张 48 GB 卡微调 65B。' },
+  { f: 'DoRA', b: '把权重拆成「长度」和「方向」，对方向做 LoRA、长度单独学，更贴近全参微调，低秩下尤其能缩小差距。' },
+  { f: 'Prefix / Prompt tuning', b: '不改任何权重，只学几个虚拟 token（拼到输入或每层的 K/V）——极省（<0.1%），但容量低、还占上下文窗口。' }
+]);
+
+/* ============ 自测 ============ */
+LT.quiz('q1', { questions: [
+  { q: 'SFT 里把 prompt 位置的 label 设为 −100，是为了什么？',
+    opts: ['省一点显存', '让交叉熵忽略这些位置——模型只为「生成回答」负责，不去学「生成用户的提问」', '让数值更稳定'],
+    a: 1,
+    why: '−100 是 PyTorch 交叉熵默认忽略的哨兵值。屏蔽 prompt，梯度就只从回答 token 上流过，模型学的是「给定上文该怎么答」；若把 prompt 也算进损失，模型会学着模仿提问的措辞，出现复读、答非所问。' },
+  { q: 'LoRA 为什么能把可训练参数量压到约 0.1%？',
+    opts: ['因为它只改输出层', '因为它把每个投影的完整 d×d 更新，用低秩旁路 B·A 重建，可训练参数只需 r·(d+k) 而非 d·k', '因为它把权重压成 4 位'],
+    a: 1,
+    why: 'LoRA 冻结 W，只学 A(r×k) 与 B(d×r)。两者相乘重建出一个完整 d×k 的更新矩阵，却只用到 r(d+k) 个可训练数字；因为 r≪d，占比由 r/d 决定，通常落在 0.1%–1%。把权重压成 4 位是 QLoRA 的做法。' },
+  { q: '为什么只做 SFT 通常还不够，标准配方要接偏好优化？',
+    opts: ['因为 SFT 太便宜', '因为 SFT 是极大似然模仿：能学到好回答的风格，却拿不到「两种都说得通的答案里哪个更好」的排序信号', '因为 SFT 会改变知识'],
+    a: 1,
+    why: 'SFT 只照抄示范的平均水平，对于两个都合理的答案没有偏好信号；示范还可能带人类的怪癖、且难教「回避示范里没出现的行为」。所以标准配方先 SFT 学格式，再用 DPO/RLHF 这类偏好方法补上「哪个更好」的排序。' }
+]});
+</script>
+</body>
+</html>

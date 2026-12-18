@@ -1,0 +1,382 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>术语表 · LLM 全景互动课程</title>
+<script>try{if(localStorage.getItem('lt.theme')==='light')document.documentElement.dataset.theme='light'}catch(e){}</script>
+<link rel="stylesheet" href="../assets/katex/katex.min.css">
+<link rel="stylesheet" href="../assets/course.css">
+<style>
+/* 术语表页局部布局微调（仅本页，不改全局样式） */
+.glb-wrap{max-width:1080px; margin:0 auto; padding:30px 26px 72px}
+.glb-top{position:sticky; top:0; z-index:20; display:flex; align-items:center; gap:12px; padding:12px 0; background:color-mix(in srgb, var(--bg) 88%, transparent); backdrop-filter:blur(7px); border-bottom:1px solid var(--border-soft)}
+.glb-brand{font-size:15.5px; font-weight:650}
+.grow{flex:1}
+.glb-search{position:sticky; top:57px; z-index:19; padding:12px 0 12px; background:color-mix(in srgb, var(--bg) 86%, transparent); backdrop-filter:blur(7px)}
+.glb-search input{width:100%; font-size:15px; padding:11px 14px; border-radius:12px; border:1px solid var(--border); background:var(--panel); color:var(--text); font-family:var(--sans)}
+.glb-search input:focus{outline:none; border-color:color-mix(in srgb, var(--hue) 55%, transparent)}
+.glb-sub{display:flex; align-items:baseline; gap:10px; margin-top:8px; flex-wrap:wrap}
+.glb-group{margin-top:30px}
+.glb-ghead{display:flex; align-items:baseline; gap:9px; border-bottom:1px solid var(--border-soft); padding-bottom:6px}
+.glb-dot{width:11px; height:11px; border-radius:50%; background:var(--mh, var(--hue)); flex:none}
+.glb-gnum{font-family:var(--mono); font-size:12px; color:var(--mh, var(--hue))}
+.glb-gname{font-size:17.5px; font-weight:650}
+.glb-gcount{margin-left:auto; font-family:var(--mono); font-size:12px; color:var(--text-3)}
+.glb-zh{display:flex; flex-wrap:wrap; align-items:baseline; gap:8px}
+.glb-en{font-size:11.5px; color:var(--text-3)}
+.glb-foot{display:flex; align-items:center; gap:10px; margin-top:11px; padding-top:10px; border-top:1px solid var(--border-soft)}
+.glb-tp{flex:1; min-width:0; display:flex; align-items:center; gap:7px; font-size:12.5px; color:var(--text-2)}
+.glb-tp .num{font-family:var(--mono); font-size:10.5px; color:var(--text-3); flex:none}
+.glb-tp .tt{overflow:hidden; text-overflow:ellipsis; white-space:nowrap}
+.glb-go{font-size:12px; padding:4px 10px; white-space:nowrap; text-decoration:none}
+.glb-empty{color:var(--text-3); padding:26px 2px; font-size:14px}
+</style>
+</head>
+<body data-page="glossary" data-module="0">
+<div class="glb-wrap">
+
+  <header class="glb-top">
+    <a class="tb-btn" href="../index.html">⌂ 首页</a>
+    <span class="glb-brand">术语表 <span class="muted small">Glossary</span></span>
+    <span class="grow"></span>
+    <span class="muted small" id="glb-total"></span>
+    <button class="tb-btn" id="glb-theme" title="切换主题">☀️ / 🌙</button>
+  </header>
+
+  <div class="glb-search">
+    <input type="search" id="glb-q" autocomplete="off" placeholder="搜索术语：中文 / English / 拼音，如「注意力」「attention」「zhuyili」…">
+    <div class="glb-sub">
+      <span class="muted small" id="glb-hint">输入即过滤，大小写不敏感。</span>
+    </div>
+  </div>
+
+  <div id="glb-groups"></div>
+
+  <footer class="lt-foot" style="padding:22px 0 0; margin-top:40px">
+    <span class="muted small">术语取自全课程 40 个主题，每条给中英名、一句白话定义与所属主题链接。点卡片右下「回到主题 →」可直达对应课。</span>
+  </footer>
+
+</div>
+
+<script src="../assets/katex/katex.min.js"></script>
+<script src="../assets/katex/auto-render.min.js"></script>
+<script src="../assets/course.js"></script>
+<script>
+/* ============================================================
+   术语表数据（页面内 JS 数组，渲染与搜索全在本页完成，不 fetch）
+   每条: { zh 中文名, en 英文名, def 一句话定义(≤60字, 白话), py 拼音(去声调连写, 可为空), id 所属主题 id }
+   ============================================================ */
+(function () {
+  var TERMS = [
+    /* ---- 模块 1 · LLM 训练管线 ---- */
+    { zh: '分词', en: 'Tokenization', def: '把文本切成模型能处理的最小单元（子词），是文字进模型的入口。', py: 'fenci', id: 'm1-01' },
+    { zh: '字节对编码 BPE', en: 'Byte-Pair Encoding', def: '反复把最高频的相邻符号对合并成新符号，从数据里长出词表。', py: 'zijieduibianma', id: 'm1-01' },
+    { zh: '层归一化', en: 'LayerNorm', def: '对每个位置的向量去均值、除标准差，把数值尺度校到稳定区间。', py: 'cengguiyihua', id: 'm1-01' },
+    { zh: '旋转位置编码', en: 'RoPE', def: '用旋转把位置信息编进查询和键，让注意力天然感知相对位置。', py: 'xuanzhuanweizhibianma', id: 'm1-01' },
+    { zh: '交叉熵损失', en: 'Cross-Entropy Loss', def: '衡量预测分布与真实下一词的差距，等于真实词概率的负对数。', py: 'jiaochashangsunshi', id: 'm1-01' },
+    { zh: '自注意力', en: 'Self-Attention', def: '每个位置向全场看一眼、按相关性加权，把别处的信息混进自己的表示。', py: 'zizhuyili', id: 'm1-02' },
+    { zh: '因果掩码', en: 'Causal Mask', def: '预测第 t 个词时屏蔽其后位置，只允许看自己和前面的词。', py: 'yinguomama', id: 'm1-02' },
+    { zh: '多头注意力', en: 'Multi-Head Attention', def: '把维度切成多份并行关注，每个头学一种看法，再拼接混合。', py: 'duotouzhuyili', id: 'm1-02' },
+    { zh: '前馈网络', en: 'Feed-Forward Network (FFN)', def: '对每个位置独立做升维、激活、降维的加工，是模型的主要知识存储区。', py: 'qiankuwangluo', id: 'm1-02' },
+    { zh: '残差连接', en: 'Residual Connection', def: '把子层输入原样加回输出，让深层网络可训、梯度直通到底层。', py: 'canchalianjie', id: 'm1-02' },
+    { zh: '分组查询注意力', en: 'GQA', def: '多个查询头共享一组键值头，把推理时的 KV cache 显存缩小数倍。', py: 'fenzuchaxunzhuyili', id: 'm1-03' },
+    { zh: '多头潜变量注意力', en: 'MLA', def: '把键值先压成低维潜向量再展开，兼顾省显存与表达力。', py: 'duotouqianbianliangzhuyili', id: 'm1-03' },
+    { zh: '闪存注意力', en: 'FlashAttention', def: '按内存分块重排注意力的计算顺序，语义不变却更快更省显存。', py: 'shancunzhuyili', id: 'm1-03' },
+    { zh: '滑动窗口注意力', en: 'Sliding-Window Attention', def: '每个位置只看邻近固定窗口，用稀疏换来长序列的线性开销。', py: 'huadongchuangkouzhuyili', id: 'm1-03' },
+    { zh: '解码器架构', en: 'Decoder-only', def: '用因果掩码只看前面、只预测下一个词，是 GPT 系的主流形态。', py: 'jiamaqijiagou', id: 'm1-04' },
+    { zh: '编码器-解码器架构', en: 'Encoder-Decoder', def: '编码器双向读懂输入、解码器因果生成输出，常用于翻译与语音。', py: 'bianmaqijiamaqijiagou', id: 'm1-04' },
+    { zh: '掩码语言模型', en: 'MLM', def: '随机遮住部分词让模型填空，逼迫它同时利用左右两侧的上下文。', py: 'yanmayuyanmoxing', id: 'm1-04' },
+    { zh: '教师强制', en: 'Teacher Forcing', def: '训练时用真实上文而非模型自生成喂给下一步，收敛快但有曝光偏差。', py: 'jiaoshiqiangzhi', id: 'm1-04' },
+    { zh: '质量过滤', en: 'Quality Filtering', def: '用分类器或启发式规则剔除低质网页，是预训练数据做减法的第一步。', py: 'zhiliangguolv', id: 'm1-05' },
+    { zh: '近重复检测', en: 'Near-Duplicate Detection', def: '找出高度相似的内容并去重，避免模型记忆和算力浪费。', py: 'jinchongfujiance', id: 'm1-05' },
+    { zh: 'MinHash 与 LSH', en: 'MinHash + LSH', def: '给文档算紧凑签名再分桶，快速找出可能重复的文档对。', py: 'qianming', id: 'm1-05' },
+    { zh: '数据配比', en: 'Data Mixture', def: '各来源数据在训练集里的比例，是影响模型能力的设计而非副产品。', py: 'shujupibi', id: 'm1-05' },
+    { zh: '合成数据', en: 'Synthetic Data', def: '用大模型生成或改写的数据，能补稀缺领域，过量会导致分布漂移。', py: 'hechengshuju', id: 'm1-05' },
+    { zh: 'Chinchilla 缩放律', en: 'Chinchilla Scaling Law', def: '固定算力下模型参数与训练数据量约呈 1:20 的最优配比。', py: 'suofanglv', id: 'm1-06' },
+    { zh: '训练算力 6ND', en: '6ND Compute Rule', def: '训练算力约等于 6 乘参数量乘数据量，是估训练成本的速算式。', py: 'xunliansuanli', id: 'm1-06' },
+    { zh: '数据并行', en: 'Data Parallelism', def: '每张卡放完整模型、各算一部分数据，再汇总梯度。', py: 'shujubingxing', id: 'm1-06' },
+    { zh: '张量并行', en: 'Tensor Parallelism', def: '把单层的矩阵运算切到多卡上，靠高速互联拼回结果。', py: 'zhangliangbingxing', id: 'm1-06' },
+    { zh: '混合精度', en: 'Mixed Precision', def: '用 bf16 算前向反向、fp32 存主权重，兼顾速度与数值稳定。', py: 'hunhejingdu', id: 'm1-06' },
+    { zh: 'AdamW', en: 'AdamW', def: '带解耦权重衰减的 Adam，是 LLM 训练默认的优化器。', py: '', id: 'm1-07' },
+    { zh: '学习率预热', en: 'Warmup', def: '训练开头让学习率从 0 线性升到峰值，防止早期大步长发散。', py: 'xuexilvyure', id: 'm1-07' },
+    { zh: '学习率调度', en: 'LR Schedule', def: '随训练进程按余弦等曲线衰减学习率，让后期收敛更平稳。', py: 'xuexilvdiaodu', id: 'm1-07' },
+    { zh: '梯度裁剪', en: 'Gradient Clipping', def: '把梯度范数限制在阈值内，拦住偶发的爆炸更新。', py: 'tiducaijian', id: 'm1-07' },
+    { zh: '损失尖峰', en: 'Loss Spike', def: '训练中损失突然蹿升的现象，常需回滚检查点并跳过坏数据。', py: 'sunshijianfeng', id: 'm1-07' },
+    { zh: '后训练', en: 'Post-Training', def: '预训练之后用 SFT、偏好优化等，把会续写变成会帮忙。', py: 'houxunlian', id: 'm1-08' },
+    { zh: '拒绝采样', en: 'Rejection Sampling', def: '让模型多采样、只留评分高的样本回炉再训，流程间的黏合剂。', py: 'jujuecaiyang', id: 'm1-08' },
+    { zh: '迭代式 RLHF', en: 'Iterative RLHF', def: '每轮用最新模型重新采样偏好再训，让配方跟上模型的变化。', py: 'diedaishi', id: 'm1-08' },
+    { zh: '安全微调', en: 'Safety Fine-tuning', def: '用安全数据专门调拒绝边界，同时握住别过度拒绝的分寸。', py: 'anquanweidiao', id: 'm1-08' },
+    { zh: '监督微调', en: 'SFT', def: '用指令加示范回答的数据，教模型照着要求作答。', py: 'jianduweidiao', id: 'm1-09' },
+    { zh: '损失掩码', en: 'Loss Masking', def: '只对回答部分算损失、把提示 token 置为 -100，避免学坏提示。', py: 'sunshiyanma', id: 'm1-09' },
+    { zh: '低秩适配', en: 'LoRA', def: '冻结原权重、旁挂一对小矩阵学增量，只训极小一部分参数。', py: 'dizhishipei', id: 'm1-09' },
+    { zh: '数据打包', en: 'Packing', def: '把多条短样本拼进同一序列，减少填充浪费、提升算力利用率。', py: 'shujudabao', id: 'm1-09' },
+    { zh: '混合专家', en: 'MoE', def: '把前馈层换成多个专家加一个路由器，每个 token 只激活少数专家。', py: 'hunhezuanjia', id: 'm1-10' },
+    { zh: '路由器', en: 'Router', def: '给每个 token 打分并挑出要激活的专家，决定谁来处理它。', py: 'luyouqi', id: 'm1-10' },
+    { zh: '辅助损失', en: 'Auxiliary Loss', def: '额外加一项惩罚不均衡分配，防止专家坍缩、逼出负载均衡。', py: 'fuzhusunshi', id: 'm1-10' },
+    { zh: '专家并行', en: 'Expert Parallelism', def: '把不同专家放到不同卡，靠 all-to-all 通信把 token 送到对应专家。', py: 'zhuanjiabingxing', id: 'm1-10' },
+    { zh: '专家坍缩', en: 'Expert Collapse', def: '路由器总把 token 丢给少数专家、其余闲置的失败模式。', py: 'zhuanjiatansuo', id: 'm1-10' },
+    { zh: '状态空间模型', en: 'SSM', def: '用一个固定大小状态随序列递推更新，计算量随长度线性增长。', py: 'zhuangtaikongjianmoxing', id: 'm1-11' },
+    { zh: '选择性扫描', en: 'Selective Scan', def: '让状态转移参数随输入变化，使 SSM 能按内容择要记忆。', py: 'xuanzexingsaomiao', id: 'm1-11' },
+    { zh: 'Mamba', en: 'Mamba', def: '引入选择性机制的 SSM，训练并行、推理递归，复杂度线性。', py: '', id: 'm1-11' },
+    { zh: '混合架构', en: 'Hybrid Architecture', def: '多数层用 SSM、少数层保留注意力，兼取长序列效率与强回忆。', py: 'hunhejiagou', id: 'm1-11' },
+    { zh: '位置插值', en: 'Position Interpolation', def: '把超出训练长度的位置按比例压回训练分布，简单地扩窗口。', py: 'weizhichazhi', id: 'm1-12' },
+    { zh: 'YaRN', en: 'YaRN', def: '按频率分段缩放并调注意力温度，把外推角度对齐到训练范围。', py: '', id: 'm1-12' },
+    { zh: 'NTK 缩放', en: 'NTK-aware Scaling', def: '按频率高低差异化缩放 RoPE，防止高频分量被外推破坏。', py: 'suofang', id: 'm1-12' },
+    { zh: '大海捞针', en: 'Needle-in-a-Haystack', def: '在长文里埋一个事实再看模型能否找到，检验有效上下文。', py: 'dahailaozhen', id: 'm1-12' },
+    { zh: '中间迷失', en: 'Lost-in-the-Middle', def: '长上下文里模型对中间段信息的命中率明显偏低的现象。', py: 'zhongjianmishi', id: 'm1-12' },
+
+    /* ---- 模块 2 · 强化学习基础 ---- */
+    { zh: '强化学习', en: 'Reinforcement Learning', def: '没有标准答案，靠与环境互动拿到评价性反馈，学出好策略。', py: 'qianghuaxuexi', id: 'm2-01' },
+    { zh: '评价性反馈', en: 'Evaluative Feedback', def: '只告诉做得好不好、不告诉该怎么做，与监督学习的指导性反馈相对。', py: 'pingjiaxingfankui', id: 'm2-01' },
+    { zh: '信用分配', en: 'Credit Assignment', def: '把最终回报归因到序列中间的具体动作，是延迟奖励的核心难题。', py: 'xinyongfenpei', id: 'm2-01' },
+    { zh: '轨迹', en: 'Trajectory', def: '一局从开始到结束的状态、动作、奖励序列，是一个训练样本。', py: 'guiji', id: 'm2-01' },
+    { zh: '马尔可夫决策过程', en: 'MDP', def: '把决策问题写成状态、动作、转移、奖励、折扣五个要素。', py: 'maerkofujuece', id: 'm2-02' },
+    { zh: '马尔可夫性', en: 'Markov Property', def: '当前状态已概括全部历史，未来只取决于现在，使问题可解。', py: 'maerkofuxing', id: 'm2-02' },
+    { zh: '折扣因子', en: 'Discount Factor', def: '用 γ 压低远期回报，控制在多远的未来还值得在意。', py: 'zhekouyinzi', id: 'm2-02' },
+    { zh: '贝尔曼方程', en: 'Bellman Equation', def: '把价值写成即时奖励加折扣后下一状态价值的递推关系。', py: 'beiermanfangcheng', id: 'm2-02' },
+    { zh: '探索与利用', en: 'Exploration vs Exploitation', def: '在试新的与守住已知最好之间权衡，是 RL 的核心矛盾。', py: 'tansuoyuliyong', id: 'm2-03' },
+    { zh: '遗憾', en: 'Regret', def: '把一路上的选择与事后最优之差累加，衡量学策略的代价。', py: 'yihan', id: 'm2-03' },
+    { zh: 'ε-贪婪', en: 'ε-Greedy', def: '以 ε 概率随机探索、其余时间贪心选当前最优动作。', py: '', id: 'm2-03' },
+    { zh: '置信上界', en: 'UCB', def: '按均值加不确定性选动作，乐观面对未知，把探索写进公式。', py: 'zhixinshangjie', id: 'm2-03' },
+    { zh: 'Thompson 采样', en: 'Thompson Sampling', def: '从动作奖励的后验分布各采一次再选最大，按概率匹配地探索。', py: 'caiyang', id: 'm2-03' },
+    { zh: 'Q-Learning', en: 'Q-Learning', def: '用 TD 更新逼近期望回报 Q，直接学最优动作价值、无需环境模型。', py: '', id: 'm2-04' },
+    { zh: '时序差分误差', en: 'TD Error', def: '即时奖励加折扣后的下一步估计，再减去当前估计，是更新的驱动力。', py: 'shixuchafenwucha', id: 'm2-04' },
+    { zh: '自助法更新', en: 'Bootstrap', def: '用对下一步的估计来更新当前估计，不必等一局跑完。', py: 'zizhugengxin', id: 'm2-04' },
+    { zh: '异策略', en: 'Off-Policy', def: '学习的目标策略与采样用的行为策略解耦，可复用旧数据。', py: 'yicelue', id: 'm2-04' },
+    { zh: 'SARSA', en: 'SARSA', def: '用当前策略实际采取的下一动作更新，是典型的同策略算法。', py: '', id: 'm2-04' },
+    { zh: '策略梯度定理', en: 'Policy Gradient Theorem', def: '给出回报期望对策略参数的梯度，无需对环境求导。', py: 'celuetidudingli', id: 'm2-05' },
+    { zh: 'REINFORCE', en: 'REINFORCE', def: '用整条轨迹的回报乘对数概率梯度，是最朴素的无基线策略梯度。', py: '', id: 'm2-05' },
+    { zh: '基线', en: 'Baseline', def: '从回报里减掉一个不依赖动作的量，减方差但不引入偏差。', py: 'jixian', id: 'm2-05' },
+    { zh: '演员-评论家', en: 'Actor-Critic', def: '策略负责选动作、价值函数负责打分，用后者当基线降方差。', py: 'yanyuanpinglunjia', id: 'm2-05' },
+    { zh: '信任域', en: 'Trust Region', def: '限制每次更新后新旧策略的差距，用一小步一小步换来稳定训练。', py: 'xinrenyu', id: 'm2-05' },
+
+    /* ---- 模块 3 · 对齐与 RLHF ---- */
+    { zh: '奖励模型', en: 'Reward Model', def: '把人更喜欢哪个蒸馏成一个给回答打分的标量打分器。', py: 'jianglimoxing', id: 'm3-01' },
+    { zh: 'Bradley-Terry 模型', en: 'Bradley-Terry Model', def: '用两条回答的分数差经 sigmoid 得到胜出概率，是偏好建模的基础。', py: '', id: 'm3-01' },
+    { zh: '奖励黑客', en: 'Reward Hacking', def: '模型钻代理奖励的空子，分数上涨但真实质量下降。', py: 'jiangliheike', id: 'm3-01' },
+    { zh: '过程奖励模型', en: 'PRM', def: '对推理的每一步而非仅最终答案打分，信号更密但标注更贵。', py: 'guochengjianglimoxing', id: 'm3-01' },
+    { zh: '过优化', en: 'Over-Optimization', def: '过度压榨代理奖励，真实质量先升后降，Goodhart 定律的体现。', py: 'guoyouhua', id: 'm3-01' },
+    { zh: '人类反馈强化学习', en: 'RLHF', def: '先用人类偏好训出奖励模型，再据此用 RL 微调策略。', py: 'qianghuaxuexi', id: 'm3-02' },
+    { zh: 'KL 惩罚', en: 'KL Penalty', def: '在目标里加一个 β 倍 KL 弹簧，拴住模型别离参考策略太远。', py: 'chengfa', id: 'm3-02' },
+    { zh: '对齐税', en: 'Alignment Tax', def: '对齐训练在提升安全与有用时，对某些基准能力的附带损耗。', py: 'duiqishui', id: 'm3-02' },
+    { zh: '预训练混入', en: 'PPO-ptx', def: '在 RL 目标里混入预训练数据，缓解对齐税、守住语言能力。', py: 'hunru', id: 'm3-02' },
+    { zh: '近端策略优化', en: 'PPO', def: '用裁剪的代理目标小步多次更新，让策略别一次跑偏。', py: 'jindancelueyouhua', id: 'm3-03' },
+    { zh: '重要性采样', en: 'Importance Sampling', def: '用新旧策略的概率比加权，让一批数据能被多次利用。', py: 'zhongyaoxingcaiyang', id: 'm3-03' },
+    { zh: '裁剪代理目标', en: 'Clipped Surrogate Objective', def: '概率比超出 1 加减 ε 就截断，超界方向的梯度归零。', py: 'caijiandailimubiao', id: 'm3-03' },
+    { zh: '广义优势估计', en: 'GAE', def: '用 γ 与 λ 在单步与多步优势之间插值，平衡偏差与方差。', py: 'guangyiyoushiguji', id: 'm3-03' },
+    { zh: '评论家', en: 'Critic', def: 'RLHF 里预测剩余回报的价值网络，给优势估计提供基线。', py: 'pinglunjia', id: 'm3-03' },
+    { zh: '直接偏好优化', en: 'DPO', def: '把 KL 约束下的 RLHF 目标化简成只含策略与参考的监督损失。', py: 'zhijiepianhaoyouhua', id: 'm3-04' },
+    { zh: '在线 DPO', en: 'Online DPO', def: '边训边用当前模型刷新采样，缓解 DPO 的分布外问题。', py: 'zaixian', id: 'm3-04' },
+    { zh: 'SimPO', en: 'SimPO', def: '用序列平均对数概率当隐式奖励、省掉参考模型的 DPO 变体。', py: '', id: 'm3-04' },
+    { zh: 'ORPO', en: 'ORPO', def: '把 SFT 与偏好优化合并进一个损失、无需参考模型的变体。', py: '', id: 'm3-04' },
+    { zh: '群体相对策略优化', en: 'GRPO', def: '同题采一组答案、用组内均值当基线，去掉评论家网络。', py: 'quntixiangduicelue', id: 'm3-05' },
+    { zh: '组相对优势', en: 'Group-Relative Advantage', def: '优势等于组内奖励减组均值再除以标准差，靠同题对比代替价值网络。', py: 'zuxiangduiyoushi', id: 'm3-05' },
+    { zh: '无评论家', en: 'Critic-free', def: '不训价值网络、直接用组统计做基线，省下一整个大模型的显存。', py: 'wupinglunjia', id: 'm3-05' },
+    { zh: '难度偏置', en: 'Difficulty Bias', def: '全组都答对或都答错时优势为零，简单题与难题梯度消失的偏差。', py: 'nandupianzhi', id: 'm3-05' },
+    { zh: '结果监督', en: 'Outcome Supervision', def: '只在最终答案上给奖励，信号稀疏但标注便宜。', py: 'jieguojiandu', id: 'm3-05' },
+    { zh: '可验证奖励强化学习', en: 'RLVR', def: '答案可机械校验时，直接用 0 或 1 的验证器当奖励去训。', py: 'keyanzhengjiangliqianghua', id: 'm3-06' },
+    { zh: '验证器', en: 'Verifier', def: '用答案匹配、单元测试或工具执行机械判定对错的裁判。', py: 'yanzhengqi', id: 'm3-06' },
+    { zh: 'R1-Zero', en: 'R1-Zero', def: '不做 SFT 冷启动、纯靠 RL 从基座训出长推理的配方。', py: '', id: 'm3-06' },
+    { zh: 'Aha 时刻', en: 'Aha Moment', def: '训练中模型突然自发学会反思与回溯的现象。', py: 'shike', id: 'm3-06' },
+    { zh: '稀疏奖励', en: 'Sparse Reward', def: '只有终点才有奖励信号、中间几乎无反馈，需要组采样补信号。', py: 'xishujiangli', id: 'm3-06' },
+    { zh: '宪法 AI', en: 'Constitutional AI', def: '让模型按一份书面原则清单自我批评并改写回答。', py: 'xianfa', id: 'm3-07' },
+    { zh: '自 AI 反馈强化学习', en: 'RLAIF', def: '用 AI 按原则比较两条回答产出偏好对，再用来训奖励模型与策略。', py: 'qianghuaxuexi', id: 'm3-07' },
+    { zh: '批评-修订', en: 'Critique-Revision', def: '宪法 AI 第一阶段的循环：按原则批判回答再改写，产物用于 SFT。', py: 'pipingxiuding', id: 'm3-07' },
+    { zh: 'LLM 评委', en: 'LLM-as-Judge', def: '用另一个大模型充当裁判比较回答，便宜但带有位置与长度等偏见。', py: 'pingwei', id: 'm3-07' },
+    { zh: '越狱', en: 'Jailbreak', def: '用角色扮演、编码、多轮诱导等手法绕过模型的安全限制。', py: 'yueyu', id: 'm3-08' },
+    { zh: '攻击成功率', en: 'ASR', def: '红队中攻击能达到有害合规的比例，需与过度拒绝率成对看。', py: 'gongjichenggonglv', id: 'm3-08' },
+    { zh: '过度拒绝', en: 'Over-Refusal', def: '把无害请求也当成危险而拒答，安全做过头同样是失败。', py: 'guodujujue', id: 'm3-08' },
+    { zh: '红队测试', en: 'Red Teaming', def: '主动扮演攻击者找出模型安全漏洞，人工与自动化并用。', py: 'hongduiceishi', id: 'm3-08' },
+    { zh: '输入输出过滤', en: 'I/O Filtering', def: '在模型之外用规则或分类器拦下有问题的输入与输出，是权重外的防线。', py: 'shurushuchuguolv', id: 'm3-08' },
+    { zh: 'RLCD', en: 'RLCD', def: '奖励诚实置信度的后训练目标：既要选对、也要把把握说准。', py: '', id: 'm3-09' },
+    { zh: '校准', en: 'Calibration', def: '让模型声称的置信度与真实正确率对齐，概率才可信可用。', py: 'jiaozhun', id: 'm3-09' },
+    { zh: '期望校准误差', en: 'ECE', def: '按置信度分桶比较预测与实测正确率，量化校准的好坏。', py: 'qiwangjiaozhunwucha', id: 'm3-09' },
+    { zh: '系统一', en: 'System One', def: '不只输出文本、而返回带置信度的类型化决策的系统。', py: 'xitongyi', id: 'm3-09' },
+    { zh: '类型化决策', en: 'Typed Decision', def: '下游是代码而非人时，需要可分支、带置信度的结构化输出。', py: 'leixingjuece', id: 'm3-09' },
+
+    /* ---- 模块 4 · 推理与部署 ---- */
+    { zh: '解码与采样', en: 'Decoding & Sampling', def: '把每步的 logits 过 softmax 后从分布里挑下一个 token 的过程。', py: 'jiamayucaiyang', id: 'm4-01' },
+    { zh: '温度', en: 'Temperature', def: '缩放 logits 控制分布陡峭度：低温更确定、高温更多样。', py: 'wendu', id: 'm4-01' },
+    { zh: '核采样', en: 'Nucleus Sampling (Top-p)', def: '只从累计概率达 p 的最小词集合里采样，切掉长尾防胡言。', py: 'hesaiyang', id: 'm4-01' },
+    { zh: '束搜索', en: 'Beam Search', def: '同时保留多条候选路径逐前缀扩展，追求整体概率最大。', py: 'shusousuo', id: 'm4-01' },
+    { zh: '约束解码', en: 'Constrained Decoding', def: '用语法或 JSON 模式屏蔽非法 token，保证结构化输出可靠。', py: 'yueshujiama', id: 'm4-01' },
+    { zh: '思维链', en: 'Chain-of-Thought (CoT)', def: '让模型先写中间推理步骤再给答案，用串行计算换解题能力。', py: 'siweilian', id: 'm4-02' },
+    { zh: '测试时计算', en: 'Test-Time Compute', def: '推理时多花思考 token 来换准确率，收益随预算边际递减。', py: 'ceshijisuan', id: 'm4-02' },
+    { zh: '自我验证', en: 'Self-Verification', def: '模型学会回查并纠正自己的推理，是长思维链带来的涌现行为。', py: 'ziwoyanzheng', id: 'm4-02' },
+    { zh: '过度思考', en: 'Overthinking', def: '简单题也生成冗长推理，浪费预算甚至把本来对的算错。', py: 'guodusikao', id: 'm4-02' },
+    { zh: '投机解码', en: 'Speculative Decoding', def: '小模型先草拟几个 token，大模型并行批量验收，加速而不改分布。', py: 'toujijiama', id: 'm4-03' },
+    { zh: '草稿模型', en: 'Draft Model', def: '产出候选 token 的小而快模型，其接受率决定加速的上限。', py: 'caogaomoxing', id: 'm4-03' },
+    { zh: '接受率', en: 'Acceptance Rate', def: '草稿 token 被大模型接受的比例，越高每轮赚得越多。', py: 'jieshoulv', id: 'm4-03' },
+    { zh: 'EAGLE', en: 'EAGLE', def: '用特征层多头预测草稿的投机方法，比外挂小模型更省。', py: '', id: 'm4-03' },
+    { zh: '接受-拒绝采样', en: 'Accept-Reject Sampling', def: '按概率接收或拒绝草稿 token，数学上保证输出分布与原模型一致。', py: 'jieshoujujuecaiyang', id: 'm4-03' },
+    { zh: '知识蒸馏', en: 'Knowledge Distillation', def: '让小模型模仿大模型的输出分布，而不只是一个硬标签。', py: 'zhishizhengliu', id: 'm4-04' },
+    { zh: '软标签', en: 'Soft Labels', def: '老师给的全词表概率分布，比 one-hot 携带更多相似性信息。', py: 'ruanbiaoqian', id: 'm4-04' },
+    { zh: '暗知识', en: 'Dark Knowledge', def: '老师分布里非正确答案的那些错误概率，藏着类间相似性。', py: 'anzhishi', id: 'm4-04' },
+    { zh: '前向与反向 KL', en: 'Forward / Reverse KL', def: '前向覆盖多模、反向聚焦单模，决定学生拟合老师的方式。', py: 'qianxiangyufanxiang', id: 'm4-04' },
+    { zh: '策略蒸馏', en: 'On-Policy Distillation', def: '让学生自己采错、再由老师在错处纠正，比离线蒸馏更强。', py: 'celuezhengliu', id: 'm4-04' },
+    { zh: '量化', en: 'Quantization', def: '用更低比特存权重与激活，省显存提吞吐，代价是少量精度损失。', py: 'lianghua', id: 'm4-05' },
+    { zh: 'GPTQ', en: 'GPTQ', def: '逐列量化并用二阶信息补偿，把量化误差压到很小。', py: '', id: 'm4-05' },
+    { zh: 'AWQ', en: 'AWQ', def: '逆向识别约 1% 的显著权重通道并保护它们，低比特下更保质量。', py: '', id: 'm4-05' },
+    { zh: '预填充与解码', en: 'Prefill & Decode', def: '预填充计算密集处理整段提示，解码访存密集逐 token 生成。', py: 'yutianchongyujiama', id: 'm4-05' },
+    { zh: '连续批处理', en: 'Continuous Batching', def: '每生成完一个序列就立刻塞入新请求，让 GPU 不停顿、吞吐翻倍。', py: 'lianxupichuli', id: 'm4-05' },
+    { zh: '分页注意力', en: 'PagedAttention', def: '把 KV cache 分页管理、按需分配，消除显存碎片、提升批吞吐。', py: 'fenyezhuyili', id: 'm4-05' },
+
+    /* ---- 模块 5 · 模型评测 ---- */
+    { zh: '基准', en: 'Benchmark', def: '一组标准化题目与协议用来比较模型能力，但易被过拟合与污染。', py: 'jizhun', id: 'm5-01' },
+    { zh: '数据污染', en: 'Data Contamination', def: '训练数据混入了评测集，分数虚高、失去公正性。', py: 'shujuwuran', id: 'm5-01' },
+    { zh: '竞技场与 Elo', en: 'Arena & Elo', def: '让模型匿名对战由人投票，用 Elo 评分排出偏好榜。', py: 'jingjichang', id: 'm5-01' },
+    { zh: '置信区间', en: 'Confidence Interval', def: '用样本量估计真实分数的波动范围，判断提升是否显著。', py: 'zhixinqujian', id: 'm5-01' },
+    { zh: '困惑度', en: 'Perplexity', def: '交叉熵取指数，越低说明模型对下一个词越不犹豫。', py: 'kunhuodu', id: 'm5-02' },
+    { zh: 'Pass@k', en: 'Pass@k', def: '采 k 个答案只要有一个对就算过，衡量生成式任务的通过概率。', py: 'tongguolv', id: 'm5-02' },
+    { zh: '精确率与召回率', en: 'Precision & Recall', def: '精确率看报得对不对、召回率看该报的漏没漏，配 F1 看整体。', py: 'jingquelvzhaohuilv', id: 'm5-02' },
+    { zh: 'BLEU 与 ROUGE', en: 'BLEU / ROUGE', def: '靠 n-gram 重叠度打分，能测相似却测不准语义与事实。', py: '', id: 'm5-02' },
+    { zh: '评委偏见', en: 'Judge Bias', def: '评委模型偏爱长答案、靠前位置和自己风格，需成对换序校正。', py: 'pingweipianjian', id: 'm5-02' },
+
+    /* ---- 模块 6 · 多模态与扩散 ---- */
+    { zh: '多模态模型', en: 'Multimodal Model', def: '把图像等非文本编码成向量序列，与文字一起喂进同一个 Transformer。', py: 'duotaimoxing', id: 'm6-01' },
+    { zh: '视觉编码器', en: 'ViT', def: '把图片切成 patch 展平成序列编码，类比文本分词但单元是图块。', py: 'shijuebianmaqi', id: 'm6-01' },
+    { zh: '连接器', en: 'Connector', def: '把视觉向量投影到语言空间的小网络，是拼接通用的关键桥梁。', py: 'lianjieqi', id: 'm6-01' },
+    { zh: 'CLIP', en: 'CLIP', def: '用图文对比学习把图像与文本映射到同一空间，支持零样本分类。', py: '', id: 'm6-01' },
+    { zh: '切图', en: 'Tiling', def: '大图切成多块再分别编码，用更多 token 换取更高分辨率。', py: 'qietu', id: 'm6-01' },
+    { zh: '扩散模型', en: 'Diffusion Model', def: '前向逐步加噪、反向学会去噪，从纯噪声里一步步生成图像。', py: 'kuosanmoxing', id: 'm6-02' },
+    { zh: '噪声预测', en: 'ε-Prediction', def: '训练目标让网络预测每一步所加的噪声，而非直接预测干净图。', py: 'zaoshengyuce', id: 'm6-02' },
+    { zh: 'DDIM', en: 'DDIM', def: '一种确定性加速采样法，几步就能出图且结果可复现。', py: '', id: 'm6-02' },
+    { zh: '潜在空间扩散', en: 'Latent Diffusion', def: '先在 VAE 压出的低维潜空间里扩散，大幅降低算力成本。', py: 'qianzaikongjiankuosan', id: 'm6-02' },
+    { zh: '无分类器引导', en: 'CFG', def: '用有条件与无条件预测之差放大文本影响，调节贴合度与多样性。', py: 'wufenleiqiyindao', id: 'm6-02' },
+
+    /* ---- 模块 7 · 应用层 LLM ---- */
+    { zh: '上下文学习', en: 'In-Context Learning (ICL)', def: '不改权重，只在提示里给几个示例，模型当场学会新任务。', py: 'shangwenxuexi', id: 'm7-01' },
+    { zh: '少样本提示', en: 'Few-shot', def: '在提示里塞几个输入输出示例，用示范引导模型的行为。', py: 'shaoyangben', id: 'm7-01' },
+    { zh: '零样本', en: 'Zero-shot', def: '不给任何示例，只靠指令描述任务让模型直接作答。', py: 'lingyangben', id: 'm7-01' },
+    { zh: '提示工程', en: 'Prompt Engineering', def: '通过措辞、示例、分隔符与角色设定稳定模型输出的手艺。', py: 'tishigongcheng', id: 'm7-01' },
+    { zh: '嵌入', en: 'Embedding', def: '把文本压成定长向量，语义相近的文本在向量空间里也相近。', py: 'qianru', id: 'm7-02' },
+    { zh: '对比学习', en: 'Contrastive Learning', def: '把正样本对拉近、负样本推远，靠对比学出好的向量表示。', py: 'duibixuexi', id: 'm7-02' },
+    { zh: 'InfoNCE', en: 'InfoNCE', def: '对比学习的经典损失：在众多候选里认出唯一正样本，类似多分类。', py: '', id: 'm7-02' },
+    { zh: '难负例', en: 'Hard Negative', def: '与正样本很接近、容易分错的负样本，能显著提升表示质量。', py: 'nanfuli', id: 'm7-02' },
+    { zh: '双塔与交叉编码器', en: 'Bi-Encoder / Cross-Encoder', def: '双塔各自编码算向量相似快，交叉编码器联合看两段更准但慢。', py: 'shuangtajiaochabianmaqi', id: 'm7-02' },
+    { zh: 'HNSW', en: 'HNSW', def: '分层可导航小世界图，用近似最近邻索引在数百万向量里快速召回。', py: '', id: 'm7-02' },
+    { zh: '检索增强生成', en: 'RAG', def: '先检索相关资料再拼进上下文作答，相当于让模型开卷考试。', py: 'jiansuozengqiangshengcheng', id: 'm7-03' },
+    { zh: '切块', en: 'Chunking', def: '把长文档切成检索单位，粒度与重叠量直接决定检索质量。', py: 'qiekuai', id: 'm7-03' },
+    { zh: '混合检索', en: 'Hybrid Retrieval', def: '关键词与向量检索并用，用 RRF 融合两路排名。', py: 'hunhejiansuo', id: 'm7-03' },
+    { zh: '重排', en: 'Reranking', def: '用交叉编码器对粗筛结果精排，把真正相关的顶到最前面。', py: 'chongpai', id: 'm7-03' },
+    { zh: '召回率@k', en: 'Recall@k', def: '正确文档有多少被前 k 条检索命中，是检索质量的核心指标。', py: 'zhaohuilv', id: 'm7-03' },
+    { zh: 'ReAct', en: 'ReAct', def: '让模型在思考、行动、观察之间循环，一步步用工具完成任务。', py: '', id: 'm7-04' },
+    { zh: '工具调用', en: 'Tool Calling', def: '模型输出结构化的函数名与参数，由外部执行并把结果回填。', py: 'gongjudiaoyong', id: 'm7-04' },
+    { zh: '工具 schema', en: 'Tool Schema', def: '用 JSON 描述工具的名字、参数与用途，模型据此决定怎么调。', py: 'gongjuyongtu', id: 'm7-04' },
+    { zh: '模型上下文协议', en: 'MCP', def: '一套让工具与数据源标准接入模型的开放协议，减少重复对接。', py: 'moxingshangwenxieyi', id: 'm7-04' },
+    { zh: '子代理', en: 'Sub-agent', def: '把子任务拆给独立的小循环执行，主代理只汇总结果、控制上下文膨胀。', py: 'zidaili', id: 'm7-04' },
+    { zh: '提示注入', en: 'Prompt Injection', def: '把恶意指令混进数据通道，模型分不清指令与内容而照办。', py: 'tishizhuru', id: 'm7-05' },
+    { zh: '间接注入', en: 'Indirect Injection', def: '攻击藏在网页、文档、工具结果等外部内容里，等模型读到才触发。', py: 'jianjiezhuru', id: 'm7-05' },
+    { zh: '致命三件套', en: 'Lethal Trifecta', def: '同时具备访问私有数据、接触不可信内容、对外通信能力时的复合风险。', py: 'zhimingsanjiantao', id: 'm7-05' },
+    { zh: '内容标记', en: 'Spotlighting', def: '给不可信内容加明显分隔标记，提醒模型这段是数据不是指令。', py: 'neirongbiaoji', id: 'm7-05' },
+    { zh: '最小权限', en: 'Least Privilege', def: '只给智能体完成当前任务所需的最小权限，限制被攻破后的破坏半径。', py: 'zuixiaoquanxian', id: 'm7-05' }
+  ];
+
+  /* ---- 主题 id → 文件 / 编号 / 标题 查询表（数据来自 course.js 的课程地图） ---- */
+  var BYID = {};
+  LT.ITEMS.forEach(function (it) { BYID[it.id] = it; });
+  function topicOf(id) { return BYID[id] || null; }
+
+  var norm = function (s) { return String(s == null ? '' : s).toLowerCase().replace(/\s+/g, ''); };
+  TERMS.forEach(function (t) {
+    t._hay = norm(t.zh + ' ' + t.en + ' ' + t.py);
+    t._mod = Number(String(t.id).charAt(1));
+  });
+
+  /* ---- 渲染：按 7 个模块分组 ---- */
+  var groupsHost = document.getElementById('glb-groups');
+  var cardEls = [];
+  LT.COURSE.modules.forEach(function (m) {
+    var items = TERMS.filter(function (t) { return t._mod === m.n; });
+    if (!items.length) return;
+    var sec = document.createElement('section');
+    sec.className = 'glb-group';
+    sec.setAttribute('data-mod', String(m.n));
+    sec.style.setProperty('--mh', m.hue);
+
+    var head = document.createElement('div');
+    head.className = 'glb-ghead';
+    head.appendChild(LT.h('span', { class: 'glb-dot' }));
+    head.appendChild(LT.h('span', { class: 'glb-gnum' }, 'M' + m.n));
+    head.appendChild(LT.h('span', { class: 'glb-gname' }, m.name));
+    head.appendChild(LT.h('span', { class: 'glb-gcount' }, items.length + ' 条'));
+    sec.appendChild(head);
+
+    var grid = document.createElement('div');
+    grid.className = 'cardgrid';
+    items.forEach(function (t) {
+      var tp = topicOf(t.id);
+      var file = tp ? ('../' + tp.file) : '../index.html';
+      var card = document.createElement('div');
+      card.className = 'card glb-card';
+      card.setAttribute('data-hay', t._hay);
+      var zhH = document.createElement('h4');
+      zhH.className = 'glb-zh';
+      zhH.appendChild(document.createTextNode(t.zh));
+      zhH.appendChild(LT.h('span', { class: 'glb-en mono' }, t.en));
+      card.appendChild(zhH);
+      card.appendChild(LT.h('p', { class: 'glb-def' }, t.def));
+      var foot = document.createElement('div');
+      foot.className = 'glb-foot';
+      var tlink = document.createElement('a');
+      tlink.className = 'glb-tp';
+      tlink.setAttribute('href', file);
+      if (tp) {
+        tlink.appendChild(LT.h('span', { class: 'num' }, String(tp.no).padStart(2, '0')));
+        tlink.appendChild(LT.h('span', { class: 'tt' }, tp.title));
+      } else {
+        tlink.appendChild(LT.h('span', { class: 'tt' }, '返回首页'));
+      }
+      foot.appendChild(tlink);
+      var go = document.createElement('a');
+      go.className = 'tb-btn glb-go';
+      go.setAttribute('href', file);
+      go.textContent = '回到主题 →';
+      foot.appendChild(go);
+      card.appendChild(foot);
+      grid.appendChild(card);
+      cardEls.push({ el: card, hay: t._hay, group: sec });
+    });
+    sec.appendChild(grid);
+    groupsHost.appendChild(sec);
+  });
+
+  /* ---- 搜索：中文 / 英文 / 拼音 子串即时过滤 ---- */
+  var q = document.getElementById('glb-q');
+  var hint = document.getElementById('glb-hint');
+  var emptyMsg = LT.h('div', { class: 'glb-empty' }, '没有匹配的术语，换个关键词试试（如只需输入英文缩写或拼音片段）。');
+  emptyMsg.style.display = 'none';
+  groupsHost.appendChild(emptyMsg);
+  var groups = LT.$$('.glb-group', groupsHost);
+
+  function applyFilter() {
+    var kw = norm(q.value);
+    var shown = 0;
+    cardEls.forEach(function (c) {
+      var hit = !kw || c.hay.indexOf(kw) >= 0;
+      c.el.style.display = hit ? '' : 'none';
+      if (hit) shown++;
+    });
+    groups.forEach(function (g) {
+      var any = LT.$$('.glb-card', g).some(function (el) { return el.style.display !== 'none'; });
+      g.style.display = any ? '' : 'none';
+    });
+    emptyMsg.style.display = shown ? 'none' : 'block';
+    hint.textContent = shown ? ('命中 ' + shown + ' / ' + TERMS.length + ' 条术语') : ('未命中，共 ' + TERMS.length + ' 条');
+  }
+  q.addEventListener('input', applyFilter);
+  applyFilter();
+
+  /* ---- 顶部计数与主题切换 ---- */
+  document.getElementById('glb-total').textContent = TERMS.length + ' 条术语 · 40 主题';
+  var themeBtn = document.getElementById('glb-theme');
+  themeBtn.addEventListener('click', function () {
+    var isLight = document.documentElement.dataset.theme === 'light';
+    document.documentElement.dataset.theme = isLight ? 'dark' : 'light';
+    LT.store('theme', document.documentElement.dataset.theme);
+  });
+})();
+</script>
+</body>
+</html>

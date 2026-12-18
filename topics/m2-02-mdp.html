@@ -1,0 +1,419 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>马尔可夫决策过程 MDP · LLM 全景互动课程</title>
+<script>try{if(localStorage.getItem('lt.theme')==='light')document.documentElement.dataset.theme='light'}catch(e){}</script>
+<link rel="stylesheet" href="../assets/katex/katex.min.css">
+<link rel="stylesheet" href="../assets/course.css">
+</head>
+<body data-topic="m2-02" data-module="2">
+<div class="lt-shell">
+  <aside class="lt-sidebar" id="lt-sidebar"></aside>
+  <div class="lt-sidebar-scrim" id="lt-scrim"></div>
+  <main class="lt-main">
+    <header class="lt-topbar" id="lt-topbar"></header>
+    <div class="lt-body">
+      <article class="lt-article" id="lt-article">
+
+        <div class="hero">
+          <div class="hero-band">
+            <div class="hero-kicker">模块 2 · 强化学习基础 · 第 14 课</div>
+            <h1>马尔可夫决策过程 MDP</h1>
+            <div class="hero-sub">把「做决定」写成五元组，再用一个方程反复迭代出最优策略。</div>
+            <div class="hero-en">Markov Decision Process · 状态、转移、奖励、折扣与贝尔曼方程</div>
+          </div>
+          <div class="hero-body">
+            <div class="co co-intuition"><span class="co-tag">一句话直觉</span><p>MDP 是强化学习的「问题说明书」：<strong>有哪些状态、能做什么动作、做了之后世界怎么变、变了给多少分、未来打几折</strong>。五件事写清楚，剩下的就是解方程。</p></div>
+            <div class="co co-note"><span class="co-tag">前置知识</span><p>上一课<a href="m2-01-rl.html">《强化学习总览》</a>里的交互回路与信用分配。本课把那个回路写成可以计算的数学对象。</p></div>
+            <div class="co co-analogy"><span class="co-tag">打个比方</span><p>像给棋盘游戏写规则书：局面（状态）、合法落子（动作）、落子后棋盘怎么变（转移）、输赢怎么算（奖励）、是否更看重眼前（折扣）。规则书写完，才能讨论「怎么下最好」。</p></div>
+          </div>
+        </div>
+
+        <h2>一、五元组：把一个决策问题写清楚</h2>
+        <p>强化学习里的每一个问题，最后都被写成同一个对象——<strong>马尔可夫决策过程（Markov Decision Process, MDP）</strong>。它不是某个算法，而是一份「问题说明书」。说明书由五样东西组成：</p>
+        <table class="tbl">
+          <tr><th>符号</th><th>名称</th><th>含义</th><th>网格例子</th></tr>
+          <tr><td class="mono">S</td><td>状态集</td><td>智能体可能处于的所有局面</td><td>20 个格子（去掉墙）</td></tr>
+          <tr><td class="mono">A</td><td>动作集</td><td>每个状态下能做的选择</td><td>上、右、下、左</td></tr>
+          <tr><td class="mono">P</td><td>转移函数</td><td>\( P(s'\mid s,a) \)：在 s 做 a 后落到 s' 的概率</td><td>冰面打滑：80% 按意图走，各 10% 偏向两侧</td></tr>
+          <tr><td class="mono">R</td><td>奖励函数</td><td>这一步能拿到的期望即时分数</td><td>进终点 +1，踩陷阱 −1，其余每步 −0.04</td></tr>
+          <tr><td class="mono">γ</td><td>折扣因子</td><td>未来奖励的折算比例，\( 0\le\gamma&lt;1 \)</td><td>0.95：十步之后的 1 分只算约 0.6 分</td></tr>
+        </table>
+        <p>写作 \( \mathcal{M}=(S,A,P,R,\gamma) \)。这里有三个容易被跳过、但决定成败的细节：</p>
+        <ul>
+          <li><strong>转移是概率的</strong>，不是确定性的。同一个动作可能因为路面滑、对手反应、用户行为而落到不同结果。把不确定性写进 \( P \)，算法才不会对世界抱有虚假的确定感。</li>
+          <li><strong>奖励可以依赖转移结果</strong>。写成 \( R(s,a,s') \) 更一般：同样「向右走」，进终点和踩陷阱的分数当然不同。</li>
+          <li><strong>每步成本是一个设计选择</strong>。如果只有终点 +1、其余为 0，那么「绕远路」和「走最短」得分一样，策略没有动力变快。给每步一个小负分，等于告诉智能体「时间也是成本」。</li>
+        </ul>
+        <p>先翻一遍五张卡，把每个符号和具体对象绑在一起：</p>
+
+        <div class="widget" id="w1">
+          <div class="w-head"><span class="w-label">交互 · 五元组翻卡</span><span class="w-note">点击卡片翻面</span></div>
+          <div class="w-body"></div>
+          <div class="w-foot">怎么读：<b>写 MDP 就是从现实里挑出这五样东西</b>。挑错了（状态漏信息、奖励错位），后面的算法再漂亮也救不回来。</div>
+        </div>
+
+        <h2>二、马尔可夫性：当前状态就够了</h2>
+        <p>五元组里最容易被当成「数学假设」草草略过的，是<strong>马尔可夫性（Markov property）</strong>：</p>
+        \[ P(s_{t+1}\mid s_t,a_t)=P(s_{t+1}\mid s_0,a_0,\dots,s_t,a_t) \]
+        <p>读法：<strong>给定当前状态，再长的历史也不能提供关于下一步的额外信息</strong>。未来只取决于现在，不取决于怎么来的。</p>
+        <p>这不是说世界真的没有记忆，而是说<strong>我们把「状态」定义得足够大，把有用的历史都装了进去</strong>。台球的状态不只是球的位置，还包括速度——否则两个位置相同、方向相反的球会被当成同一个局面；股票的状态不只是一根价格曲线，还得包含财报、新闻、持仓；多轮对话的状态不是最后一句，而是整段对话。</p>
+        <p>马尔可夫性之所以关键，是因为它让问题<strong>可解</strong>：价值函数只需要以状态为自变量，不必对整段历史做条件；贝尔曼方程才能把「未来」折叠成「下一状态的价值」。没有它，每个历史都要单独估一个值，样本永远不够。</p>
+        <details class="reveal">
+          <summary>先猜一猜：国际象棋里，两个局面的棋子位置完全一样，但一个王还能易位、另一个已经不能。如果状态只记录棋子位置，会出什么问题？</summary>
+          <p>两个「看起来一样」的局面，未来走法集合不同（一个允许王车易位，一个不允许），所以它们其实是两个不同的状态。把它们合并，价值函数只能学到两者的平均，策略在易位问题上会摇摆。正确做法是把「易位权、吃过路兵权、五十步计数」一起放进状态——这正是棋类程序的状态表示比棋盘画面多出几个字段的原因。</p>
+        </details>
+        <div class="co co-pitfall"><span class="co-tag">常见坑</span><p>「模型学不好」有时不是网络不够大，而是状态漏了关键变量。此时同一个状态对应两种不同的未来，价值函数被强行拟合成平均值，策略自然犹豫。先检查状态里有没有该有的历史，再怀疑模型容量。</p></div>
+
+        <h2>三、回报、折扣与价值：γ 是「远视程度」</h2>
+        <p>从时刻 t 出发，把未来所有奖励按折扣加起来，就是<strong>回报（return）</strong>：</p>
+        \[ G_t=r_t+\gamma r_{t+1}+\gamma^2 r_{t+2}+\cdots=\sum_{k=0}^{\infty}\gamma^k r_{t+k} \]
+        <p>折扣因子 \( \gamma \) 干两件事。数学上，它让无穷级数收敛（奖励有界时，\( \gamma&lt;1 \) 保证回报有限）；语义上，它表达「未来的分不如眼前的分可靠」——环境有随机性、模型有误差、拖得越久变数越大。\( \gamma=0 \) 是彻底短视，只看下一步；\( \gamma\to 1 \) 则近乎同等重视未来。</p>
+        <p>一个有用的拇指法则：<strong>有效视野约为 \( 1/(1-\gamma) \) 步</strong>。\( \gamma=0.9 \) 大约看 10 步，\( \gamma=0.99 \) 大约看 100 步。它不是硬截断，而是「再远的奖励权重已经小到可以忽略」。</p>
+        <p>有了回报，就能定义<strong>价值函数（value function）</strong>：</p>
+        \[ V^{\pi}(s)=\mathbb{E}_{\pi}\!\left[G_t\mid s_t=s\right],\qquad Q^{\pi}(s,a)=\mathbb{E}_{\pi}\!\left[G_t\mid s_t=s,a_t=a\right] \]
+        <p>\( V \) 回答「站在这个状态，按策略 \( \pi \) 走下去，平均能拿多少」；\( Q \) 回答「先做这个动作，之后按 \( \pi \) 走，平均能拿多少」。\( Q \) 多一个动作维度，正好用来比较「在这个状态下哪个动作更好」。</p>
+        <p>下面是一条离终点 7 步的走廊。终点 +1，每走一步 −0.1。拖动 γ，看每个位置的价值怎么变——注意远处格子会先变成负数：<strong>如果走到终点的希望太渺茫，每多走一步都是净亏</strong>。</p>
+
+        <div class="widget" id="w2">
+          <div class="w-head"><span class="w-label">交互 · 折扣因子与状态价值</span><span class="w-note">拖动 γ · 固定策略为一直向右</span></div>
+          <div class="w-body"></div>
+          <div class="w-foot">怎么读：<b>γ 越小，价值越只由近处决定，远处状态的 V 趋近于 0 甚至为负</b>；γ 越大，终点奖励能「照亮」更远的地方。</div>
+        </div>
+
+        <h2>四、贝尔曼方程：价值自己指自己</h2>
+        <p>回报是无限长的和，直接算不可能。贝尔曼（Richard Bellman）给了一个折叠办法：<strong>一个状态的价值 = 眼前的奖励 + 打折后的下一状态价值</strong>。写成期望形式：</p>
+        \[ V^{\pi}(s)=\sum_{a}\pi(a\mid s)\sum_{s'}P(s'\mid s,a)\Bigl[R(s,a,s')+\gamma V^{\pi}(s')\Bigr] \]
+        <p>最优版本把「按策略平均」换成「挑最好的动作」：</p>
+        \[ V^{*}(s)=\max_{a}\sum_{s'}P(s'\mid s,a)\Bigl[R(s,a,s')+\gamma V^{*}(s')\Bigr] \]
+        <p>注意 \( V \) 出现在等式两边。这不是循环定义，而是一个<strong>不动点方程</strong>：最优价值是贝尔曼算子的不动点，可以从任意初值出发反复迭代逼近。每一次「把所有分支的价值加权求和、再加即时奖励、再取最大」的操作，叫一次<strong>贝尔曼备份（Bellman backup）</strong>。</p>
+        <div class="co co-math"><span class="co-tag">为什么迭代会收敛</span><p>贝尔曼最优算子 \( T \) 是一个 \( \gamma \)-压缩映射：对任意两个价值表，\( \lVert TV_1-TV_2\rVert_\infty\le\gamma\lVert V_1-V_2\rVert_\infty \)。每迭代一次，误差至少缩小到原来的 \( \gamma \) 倍。\( \gamma&lt;1 \) 时必然收敛到唯一不动点；\( \gamma \) 越接近 1，收敛越慢——这也解释了为什么长视野任务更难训。</p></div>
+        <p>下面的网格世界是一个完整的 MDP：5×4 个格子，墙不可进，右上终点 +1，中间陷阱 −1，每步 −0.04；动作有 80% 按意图执行、各 10% 偏向左右（冰面）。<strong>点「迭代一步」做一次同步备份，点任意格子看它四个动作的 Q 值</strong>。观察价值怎样从终点一圈圈扩散出来，箭头又怎样浮现：</p>
+
+        <div class="widget" id="w3">
+          <div class="w-head"><span class="w-label">交互 · 价值迭代网格</span><span class="w-note">单步 / 自动 · 点格子看备份 · 拖 γ 重置</span></div>
+          <div class="w-body"></div>
+          <div class="w-foot">怎么读：<b>每一轮所有格子同时更新（同步备份）</b>；数字是 V，右上角箭头是当前贪心动作。价值先在最靠近终点的格子长出来，再逐圈向外传播——这就是「信息在状态空间里扩散」。</div>
+        </div>
+
+        <h2>五、已知模型怎么解：策略迭代与价值迭代</h2>
+        <p>如果 \( P \) 和 \( R \) 都已知（像上面的网格），这类问题叫「规划（planning）」，有两套经典解法。</p>
+        <p><strong>策略迭代（policy iteration）</strong>分两步来回倒：先<strong>策略评估</strong>——把当前策略的价值算准（解线性方程组，或反复迭代到收敛）；再<strong>策略改进</strong>——在每个状态选 \( Q(s,a) \) 最大的动作。因为状态和动作有限，每次改进都严格变好或不变，所以有限步内必然停在最优策略上。它迭代次数少，但每次评估很贵。</p>
+        <p><strong>价值迭代（value iteration）</strong>更省事：不把当前策略评估到底，只做<strong>一次</strong>备份就立刻贪心，把「评估」和「改进」压成一步：</p>
+        \[ V_{k+1}(s)=\max_{a}\sum_{s'}P(s'\mid s,a)\Bigl[R(s,a,s')+\gamma V_k(s')\Bigr] \]
+        <p>它等价于「只评估一步的策略迭代」，收敛速度是 \( \gamma^k \)。实践里常用它，因为实现简单、每轮成本低；判断收敛看 \( \max_s|V_{k+1}(s)-V_k(s)| \) 是否小于阈值。</p>
+        <p>上面那个实验就是价值迭代。你可以试试两件事：把 γ 调到 0.8，价值扩散得更快但更短视，策略可能宁愿绕开陷阱走远路；把 γ 调到 0.99，远处终点的吸引力变强，但收敛需要的轮数明显变多。<strong>γ 同时控制「看多远」和「算多久」</strong>，这是它最容易被忽略的一体两面。</p>
+
+        <h2>六、状态不是全部：部分可观测</h2>
+        <p>现实里智能体常常看不到完整状态，只看到带噪、片面的观测。这时模型升级为<strong>部分可观测马尔可夫决策过程（POMDP）</strong>：在五元组之外再加一个观测函数 \( O(o\mid s,a) \)。智能体不能直接读 \( s \)，只能根据观测序列维护一个<strong>信念（belief）</strong>——「我现在可能在哪几种状态，各有多大可能」。</p>
+        <p>工程上有三种常见处理：</p>
+        <ul>
+          <li><strong>把历史塞进状态</strong>：连续几帧画面叠起来、把最近若干轮对话拼进 prompt。简单有效，代价是状态变大。</li>
+          <li><strong>用带记忆的策略</strong>：RNN、Transformer 的隐状态本身承担「历史压缩」的职责。</li>
+          <li><strong>显式维护信念</strong>：做粒子滤波或概率推断，再把信念当状态。理论漂亮，工程复杂。</li>
+        </ul>
+        <div class="co co-warn"><span class="co-tag">放到 LLM 上看</span><p>上下文窗口就是模型的状态。多轮对话里为了省 token 把早期约束裁掉，等于人为制造了一个非马尔可夫状态：模型看不到「只能用中文回答」这条要求，于是「忘了」。这不是记性差，是状态设计把信息丢了。可靠的系统会把关键约束固定在 system prompt 里，而不是指望模型记住整段历史。</p></div>
+
+        <h2>七、生产实践：给 LLM 写一个 MDP</h2>
+        <p>把 RLHF 写成 MDP 时，有五处设计决定会直接影响训练是否稳定：</p>
+        <table class="tbl">
+          <tr><th>设计项</th><th>常见做法</th><th>写错的后果</th></tr>
+          <tr><td>状态</td><td>prompt + 已生成 token 前缀；padding 与 mask 对齐</td><td>价值网络看到被 padding 污染的上下文，V 估计失真</td></tr>
+          <tr><td>动作</td><td>下一个 token（词表分布）；或整段回答（bandit 视角）</td><td>序列级动作无法做 token 级信用分配</td></tr>
+          <tr><td>奖励</td><td>结束时给奖励模型分；逐 token 扣 KL；长度惩罚按需</td><td>奖励只给末尾却按 token 平摊，梯度噪声大</td></tr>
+          <tr><td>折扣 γ</td><td>有限回合常取 1.0；长视界任务取 0.99 左右</td><td>γ 太小，模型只顾收尾、不顾前文论证</td></tr>
+          <tr><td>终止</td><td>区分「自然结束 EOS」与「被长度截断」</td><td>把截断当终止，价值目标被系统性低估</td></tr>
+        </table>
+        <p>最后一条尤其值得展开。回合因为达到最大长度被强行截断时，后面其实还有可能继续拿奖励，只是我们没让它生成完。如果把它当成「自然终止、之后回报为 0」，价值网络会学到「长回答到后面不值钱」，优势估计随之偏移。正确做法是<strong>在截断处用 \( \gamma V(s_T) \) 自举</strong>，把「没走完的未来」折现进来。这个细节在开源 RLHF 实现里经常是 bug 高发区。</p>
+        <div class="co co-prod"><span class="co-tag">生产实践</span><p>调 RL 之前，先把 MDP 写成一张表给同事看：状态里有什么、动作是什么、奖励在哪一刻给、回合怎么结束。很多「模型不听话」的问题，在这一步就能发现是建模错误，而不是算法问题。</p></div>
+
+        <div class="recap">
+          <h3>要点回顾</h3>
+          <ul>
+            <li>MDP = \( (S,A,P,R,\gamma) \)：状态、动作、转移概率、奖励、折扣；它是问题说明书，不是算法。</li>
+            <li>马尔可夫性 = 当前状态已概括对未来有用的全部历史；它是价值函数只依赖状态、贝尔曼方程能递归的前提。</li>
+            <li>回报是折扣后的奖励总和；γ 既保证收敛，又表达远视程度，有效视野约 \( 1/(1-\gamma) \) 步。</li>
+            <li>\( V(s) \) 是状态的价值，\( Q(s,a) \) 是先做某动作的价值；贝尔曼方程把回报折叠成「即时奖励 + 折扣后的未来」。</li>
+            <li>贝尔曼最优算子以 γ 的比例压缩误差；γ 越接近 1，收敛越慢。</li>
+            <li>模型已知时：策略迭代（评估到底再改进）或价值迭代（一次备份就贪心）；后者就是本页网格实验。</li>
+            <li>LLM 的 MDP 里，上下文就是状态；截断历史或把长度截断当终止，都会制造非马尔可夫性与价值偏差。</li>
+          </ul>
+        </div>
+
+        <div class="quiz" id="q1">
+          <div class="w-head"><span class="w-label">自测 · 3 题</span></div>
+          <div class="w-body"></div>
+        </div>
+
+      </article>
+      <aside class="lt-toc" id="lt-toc"></aside>
+    </div>
+    <nav class="lt-pager" id="lt-pager"></nav>
+  </main>
+</div>
+<script src="../assets/katex/katex.min.js"></script>
+<script src="../assets/katex/auto-render.min.js"></script>
+<script src="../assets/course.js"></script>
+<script>
+/* ============ w1 五元组翻卡 ============ */
+LT.flip('w1', [
+  { f: 'S · 状态集', b: '智能体可能处于的全部局面。状态要装下「对未来有用的一切」，漏了关键变量就会破坏马尔可夫性。网格里就是 20 个可站立的格子。' },
+  { f: 'A · 动作集', b: '每个状态下可做的选择。网格里是上、右、下、左；LLM 里是词表中的每一个 token。动作空间可以离散，也可以连续。' },
+  { f: 'P · 转移函数', b: 'P(s′|s,a)：做完动作后世界落到哪的概率。冰面打滑、对手应对、用户行为都写在这里。确定性只是它的特例。' },
+  { f: 'R · 奖励函数', b: '一步的即时分数，常写成 R(s,a,s′)。进终点 +1、踩陷阱 −1、每步 −0.04——奖励的形状直接决定策略的偏好。' },
+  { f: 'γ · 折扣因子', b: '未来奖励的折算率。γ 小=短视，γ 大=远视；它同时决定有效视野（约 1/(1−γ) 步）和迭代收敛速度。' }
+]);
+
+/* ============ w2 折扣因子与状态价值 ============ */
+LT.widget('w2', function (root) {
+  var body = root.querySelector('.w-body');
+  var gamma = 0.9, MAXD = 7;
+  var sG = LT.range({
+    label: '折扣 γ', min: 0.5, max: 0.99, step: 0.01, value: 0.9,
+    fmt: function (v) { return v.toFixed(2); },
+    oninput: function (v) { gamma = v; draw(); }
+  });
+  body.appendChild(sG.el);
+  var host = LT.h('div'); body.appendChild(host);
+  var readout = LT.h('div', { class: 'small muted', style: { marginTop: '8px', lineHeight: '1.75' } });
+  body.appendChild(readout);
+  var ch = LT.chart(host, { h: 225, xr: [0, MAXD + 1], yr: [-0.75, 1.05], xlabel: '离终点的步数 d（策略：一直向右）', ylabel: '状态价值 V' });
+  function valueAt(d) {
+    if (d === 0) return 0;
+    var disc = Math.pow(gamma, d);
+    var cost = 0, p = 1;
+    for (var k = 0; k < d; k++) { cost += 0.1 * p; p *= gamma; }
+    return disc - cost;
+  }
+  function draw() {
+    ch.clear();
+    ch.axes({ xticks: 8, yticks: 4 });
+    ch.hline(0, { color: LT.cssvar('--border'), width: 1.2 });
+    var bars = [];
+    for (var d = 1; d <= MAXD; d++) {
+      var v = valueAt(d);
+      bars.push({ x0: d + 0.14, x1: d + 0.86, v: v, color: v >= 0 ? LT.C.green : LT.C.red });
+    }
+    ch.bars(bars);
+    for (var d2 = 1; d2 <= MAXD; d2++) {
+      var v2 = valueAt(d2);
+      ch.text(d2 + 0.5, v2 >= 0 ? v2 + 0.05 : v2 - 0.05, v2.toFixed(2), {
+        color: v2 >= 0 ? LT.C.green : LT.C.red, align: 'center', size: 10
+      });
+    }
+    var horizon = 1 / (1 - gamma);
+    readout.innerHTML = '有效视野 ≈ <b>' + horizon.toFixed(1) + '</b> 步。离终点 7 步的起点价值 <b>V = ' + valueAt(7).toFixed(3) + '</b>，' +
+      '3 步远处 <b>' + valueAt(3).toFixed(3) + '</b>，1 步远处 <b>' + valueAt(1).toFixed(3) + '</b>。' +
+      (valueAt(MAXD) < 0
+        ? '<br>起点价值已经为负：每走一步都在亏 0.1，而终点的 +1 被 <b>γ<sup>7</sup> = ' + Math.pow(gamma, 7).toFixed(2) + '</b> 折得只剩一小块，走到底不如原地不动。'
+        : '<br>起点价值为正：终点的 +1 折现后仍盖得住 7 步的路费，所以值得走。');
+  }
+  ch.setRedraw(draw);
+});
+
+/* ============ w3 价值迭代网格 ============ */
+LT.widget('w3', function (root) {
+  var body = root.querySelector('.w-body');
+  var COLS = 5, ROWS = 4;
+  var MAP = [
+    ['', '', '', '', 'G'],
+    ['', 'W', '', 'T', ''],
+    ['', '', '', 'W', ''],
+    ['S', '', '', '', '']
+  ];
+  var DIRS = [[-1, 0], [0, 1], [1, 0], [0, -1]];
+  var DNAME = ['上', '右', '下', '左'], ARROW = ['↑', '→', '↓', '←'];
+  var GAMMA = 0.95, V = [], iter = 0, lastDelta = [], sel = null, timer = null;
+
+  function type(r, c) {
+    if (r < 0 || r >= ROWS || c < 0 || c >= COLS) return 'W';
+    return MAP[r][c];
+  }
+  function isTerm(t) { return t === 'G' || t === 'T'; }
+  function idx(r, c) { return r * COLS + c; }
+  function stepCell(r, c, a) {
+    var nr = r + DIRS[a][0], nc = c + DIRS[a][1];
+    if (nr < 0 || nr >= ROWS || nc < 0 || nc >= COLS || MAP[nr][nc] === 'W') return [r, c];
+    return [nr, nc];
+  }
+  function qValue(r, c, a, Vv) {
+    var q = 0, probs = [0.8, 0.1, 0.1], acts = [a, (a + 3) % 4, (a + 1) % 4];
+    for (var k = 0; k < 3; k++) {
+      var t = stepCell(r, c, acts[k]), tr = t[0], tc = t[1], tp = MAP[tr][tc];
+      var rew = tp === 'G' ? 1 : tp === 'T' ? -1 : -0.04;
+      var nextV = isTerm(tp) ? 0 : Vv[idx(tr, tc)];
+      q += probs[k] * (rew + GAMMA * nextV);
+    }
+    return q;
+  }
+  function bestAction(r, c, Vv) {
+    var b = 0, bq = -1e9, qs = [];
+    for (var a = 0; a < 4; a++) { qs.push(qValue(r, c, a, Vv)); if (qs[a] > bq) { bq = qs[a]; b = a; } }
+    return { a: b, q: bq, qs: qs };
+  }
+  function reset() {
+    V = []; lastDelta = [];
+    for (var i = 0; i < COLS * ROWS; i++) { V.push(0); lastDelta.push(0); }
+    iter = 0; sel = null;
+    if (timer) { clearInterval(timer); timer = null; }
+    btnAuto.textContent = '▶ 自动迭代';
+    render();
+  }
+  function sweep() {
+    var nV = V.slice(), delta = 0, dl = [];
+    for (var i = 0; i < COLS * ROWS; i++) dl.push(0);
+    for (var r = 0; r < ROWS; r++) {
+      for (var c = 0; c < COLS; c++) {
+        var tp = MAP[r][c];
+        if (tp === 'W' || isTerm(tp)) continue;
+        var b = bestAction(r, c, V);
+        nV[idx(r, c)] = b.q;
+        var d = Math.abs(b.q - V[idx(r, c)]);
+        dl[idx(r, c)] = d;
+        if (d > delta) delta = d;
+      }
+    }
+    V = nV; lastDelta = dl; iter++;
+    render();
+    return delta;
+  }
+  function pathInfo() {
+    var r = 3, c = 0, out = [], seen = 0;
+    while (!isTerm(MAP[r][c]) && seen < 30) {
+      var b = bestAction(r, c, V);
+      out.push(ARROW[b.a]);
+      var t = stepCell(r, c, b.a);
+      if (t[0] === r && t[1] === c) break;
+      r = t[0]; c = t[1]; seen++;
+    }
+    return { arrows: out.join(' '), n: out.length };
+  }
+
+  var sG = LT.range({
+    label: '折扣 γ', min: 0.8, max: 0.99, step: 0.01, value: GAMMA,
+    fmt: function (v) { return v.toFixed(2); },
+    oninput: function (v) { GAMMA = v; reset(); }
+  });
+  body.appendChild(sG.el);
+  var ctrls = LT.h('div', { class: 'flexrow', style: { marginBottom: '10px' } });
+  var btnStep = LT.btn('迭代一步', function () { sweep(); }, { kind: 'primary' });
+  var btn10 = LT.btn('跑 10 步', function () { for (var i = 0; i < 10; i++) sweep(); });
+  var btnAuto = LT.btn('▶ 自动迭代', function () {
+    if (timer) { clearInterval(timer); timer = null; btnAuto.textContent = '▶ 自动迭代'; return; }
+    btnAuto.textContent = '⏸ 暂停';
+    timer = setInterval(function () {
+      var d = sweep();
+      if (d < 1e-4) { clearInterval(timer); timer = null; btnAuto.textContent = '▶ 自动迭代'; }
+    }, 520);
+  });
+  var btnReset = LT.btn('↺ 重置', function () { reset(); }, { sm: true });
+  ctrls.appendChild(btnStep); ctrls.appendChild(btn10); ctrls.appendChild(btnAuto); ctrls.appendChild(btnReset);
+  body.appendChild(ctrls);
+
+  var wrap = LT.h('div', { class: 'grid2', style: { alignItems: 'start' } });
+  var grid = LT.h('div', { style: { display: 'grid', gridTemplateColumns: 'repeat(5, 1fr)', gap: '4px' } });
+  var cells = [], valEls = [], arEls = [];
+  for (var r0 = 0; r0 < ROWS; r0++) {
+    for (var c0 = 0; c0 < COLS; c0++) {
+      var cell = LT.h('div', {
+        style: {
+          position: 'relative', aspectRatio: '1', borderRadius: '7px', border: '1px solid var(--border)',
+          display: 'flex', alignItems: 'center', justifyContent: 'center', fontFamily: 'var(--mono)',
+          fontSize: '11px', cursor: 'pointer', overflow: 'hidden', background: 'var(--panel-3)'
+        }
+      });
+      var ve = LT.h('span', { style: { fontSize: '11px', color: 'var(--text)' } });
+      var ae = LT.h('span', { style: { position: 'absolute', top: '1px', right: '4px', fontSize: '13px', color: 'var(--hue)', lineHeight: '1' } });
+      cell.appendChild(ve); cell.appendChild(ae);
+      (function (rr, cc) {
+        cell.addEventListener('click', function () { sel = { r: rr, c: cc }; render(); });
+      })(r0, c0);
+      cells.push(cell); valEls.push(ve); arEls.push(ae);
+      grid.appendChild(cell);
+    }
+  }
+  var side = LT.h('div');
+  var inspect = LT.h('div', { class: 'small', style: { lineHeight: '1.7', minHeight: '150px' } });
+  var stats = LT.h('div', { class: 'small muted', style: { marginTop: '8px', lineHeight: '1.75' } });
+  side.appendChild(LT.h('div', { class: 'small', style: { marginBottom: '4px', color: 'var(--text-2)', fontWeight: '600' } }, '单格贝尔曼备份'));
+  side.appendChild(inspect);
+  wrap.appendChild(grid); wrap.appendChild(side);
+  body.appendChild(wrap);
+  body.appendChild(stats);
+
+  function render() {
+    var maxAbs = 0.05;
+    for (var i = 0; i < V.length; i++) maxAbs = Math.max(maxAbs, Math.abs(V[i]));
+    for (var r = 0; r < ROWS; r++) {
+      for (var c = 0; c < COLS; c++) {
+        var k = idx(r, c), tp = MAP[r][c], cell = cells[k];
+        if (tp === 'W') {
+          cell.style.background = 'var(--panel-3)';
+          cell.style.borderColor = 'var(--border-soft)';
+          valEls[k].textContent = '';
+          arEls[k].textContent = '';
+          continue;
+        }
+        if (isTerm(tp)) {
+          cell.style.background = tp === 'G'
+            ? 'color-mix(in srgb, var(--ok) 24%, var(--panel-3))'
+            : 'color-mix(in srgb, var(--bad) 22%, var(--panel-3))';
+          valEls[k].textContent = tp === 'G' ? '终点' : '陷阱';
+          valEls[k].style.fontSize = '10px';
+          arEls[k].textContent = '';
+        } else {
+          var v = V[k], a = Math.min(1, Math.abs(v) / maxAbs);
+          var tone = v >= 0 ? 'var(--hue)' : 'var(--bad)';
+          cell.style.background = 'color-mix(in srgb, ' + tone + ' ' + Math.round(6 + a * 34) + '%, var(--panel-3))';
+          valEls[k].textContent = v.toFixed(2);
+          valEls[k].style.fontSize = '11px';
+          var b = bestAction(r, c, V);
+          var spread = Math.max.apply(null, b.qs) - Math.min.apply(null, b.qs);
+          arEls[k].textContent = spread > 1e-5 ? ARROW[b.a] : '';
+        }
+        cell.style.borderColor = lastDelta[k] > 1e-3 ? 'var(--warn)' : 'var(--border)';
+        if (sel && sel.r === r && sel.c === c) cell.style.borderColor = 'var(--hue)';
+      }
+    }
+    // 单格检视
+    if (!sel) {
+      inspect.innerHTML = '<span class="muted">点左边任意格子，查看它在当前 V 下的四个 Q 值，以及取 max 后的备份结果。</span>';
+    } else {
+      var tp2 = MAP[sel.r][sel.c];
+      if (tp2 === 'W') inspect.innerHTML = '墙：不可进入，没有价值。';
+      else if (isTerm(tp2)) inspect.innerHTML = (tp2 === 'G' ? '终点' : '陷阱') + '：回合在此结束，之后不再有奖励，所以 V 固定为 0（进入时的那次奖励已经记在转移里）。';
+      else {
+        var bb = bestAction(sel.r, sel.c, V);
+        var rows = '';
+        for (var a2 = 0; a2 < 4; a2++) {
+          rows += '<tr><td>' + DNAME[a2] + '</td><td class="num">' + bb.qs[a2].toFixed(3) + '</td><td>' + (a2 === bb.a ? '<span style="color:var(--hue)">← max</span>' : '') + '</td></tr>';
+        }
+        inspect.innerHTML = '格子 (' + sel.c + ',' + sel.r + ') · 当前 V = <b>' + V[idx(sel.r, sel.c)].toFixed(3) + '</b>' +
+          '<table class="tbl" style="margin:6px 0"><tr><th>动作</th><th class="num">Q = R + γΣPV′</th><th></th></tr>' + rows + '</table>' +
+          '备份：V ← max Q = <b style="color:var(--hue)">' + bb.q.toFixed(3) + '</b>';
+      }
+    }
+    var p = pathInfo();
+    stats.innerHTML = '迭代 <b>' + iter + '</b> 次 · 本轮最大变化 <b>' + (iter ? Math.max.apply(null, lastDelta).toFixed(4) : '0.0000') + '</b>' +
+      ' · 起点 V = <b>' + V[idx(3, 0)].toFixed(3) + '</b>' +
+      '<br>起点贪心路径（' + p.n + ' 步）：<span class="mono">' + (p.arrows || '—') + '</span>';
+  }
+  reset();
+});
+
+/* ============ 自测 ============ */
+LT.quiz('q1', {
+  questions: [
+    { q: '为什么「马尔可夫性」能让一个决策问题变得可解？', opts: ['因为它保证奖励一定是正的', '因为它让未来只依赖当前状态，价值函数不必以整段历史为输入，贝尔曼方程才能递归', '因为它保证环境是确定性的'], a: 1,
+      why: '马尔可夫性把「未来取决于整段历史」压缩成「未来只取决于当前状态」。于是价值函数只需定义在状态上，贝尔曼方程可以把长回报折叠成「即时奖励 + 下一状态价值」，样本才能被复用。它和奖励正负、环境是否确定无关。' },
+    { q: '折扣因子 γ 从 0.9 调到 0.99，最直接的两个后果是什么？', opts: ['有效视野变长，价值迭代收敛变慢', '有效视野变短，收敛变快', '奖励变多，动作空间变大'], a: 0,
+      why: '有效视野约 1/(1−γ)：0.9 约 10 步，0.99 约 100 步。同时贝尔曼算子的压缩率就是 γ，γ 越接近 1，每次迭代误差缩得越慢，收敛所需轮数越多。' },
+    { q: '价值迭代和策略迭代的核心区别是？', opts: ['价值迭代不需要奖励函数', '价值迭代每次只做一次备份就立刻贪心，策略迭代则先把当前策略评估到收敛', '策略迭代只能用于连续动作'], a: 1,
+      why: '策略迭代 = 完整策略评估 + 策略改进，迭代轮数少但每轮贵；价值迭代把评估截断成一次贝尔曼备份，立刻取 max 改进，每轮便宜但轮数多。两者都收敛到同一个最优价值。' }
+  ]
+});
+</script>
+</body>
+</html>

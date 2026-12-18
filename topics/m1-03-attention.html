@@ -1,0 +1,289 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>注意力变体：谁能看谁 · LLM 全景互动课程</title>
+<script>try{if(localStorage.getItem('lt.theme')==='light')document.documentElement.dataset.theme='light'}catch(e){}</script>
+<link rel="stylesheet" href="../assets/katex/katex.min.css">
+<link rel="stylesheet" href="../assets/course.css">
+</head>
+<body data-topic="m1-03" data-module="1">
+<div class="lt-shell">
+  <aside class="lt-sidebar" id="lt-sidebar"></aside>
+  <div class="lt-sidebar-scrim" id="lt-scrim"></div>
+  <main class="lt-main">
+    <header class="lt-topbar" id="lt-topbar"></header>
+    <div class="lt-body">
+      <article class="lt-article" id="lt-article">
+
+        <div class="hero">
+          <div class="hero-band">
+            <div class="hero-kicker">模块 1 · LLM 训练管线 · 第 03 课</div>
+            <h1>注意力变体：谁能看谁</h1>
+            <div class="hero-sub">从「人人看人人」到「有策略地省」——变体全部是同一套公式上的旋钮。</div>
+            <div class="hero-en">Attention Variants · masks / KV sharing / FlashAttention</div>
+          </div>
+          <div class="hero-body">
+            <div class="co co-intuition"><span class="co-tag">一句话直觉</span><p>所有注意力变体底下都是同一个算子：<strong>算分 → softmax → 加权取 V</strong>。区别只在四个旋钮——<strong>谁能看谁</strong>（掩码）、<strong>几个 K/V 头</strong>（省显存）、<strong>跳过哪些远距离</strong>（稀疏）、<strong>怎么把数学映射到 GPU</strong>（内核）。</p></div>
+            <div class="co co-note"><span class="co-tag">前置知识</span><p><a href="m1-02-transformer.html">《Transformer 架构》</a>里的缩放点积注意力、因果掩码、多头——本课在它上面加变体。</p></div>
+            <div class="co co-analogy"><span class="co-tag">打个比方</span><p>像一间会议室：<strong>掩码</strong>决定谁能跟谁交头接耳；<strong>头共享</strong>决定要几个速记员（少几个就能省一大摞会议记录）；<strong>稀疏</strong>决定跳过哪些远房同事；<strong>FlashAttention</strong> 则是「换个记录方式」，不改会议内容，只让记录更快更省。</p></div>
+          </div>
+        </div>
+
+        <h2>一句话回顾：不变的底层算子</h2>
+        <p>把掩码当成一个加在分数上的矩阵 \( M \)（允许处填 0，禁止处填 \( -\infty \)，softmax 后自然变 0），所有变体共用同一个式子：</p>
+        \[ \mathrm{Attn}(Q,K,V)=\mathrm{softmax}\!\Bigl(\frac{QK^\top+M}{\sqrt{d_k}}\Bigr)V \]
+        <p>记住这句话就够走完本课：<strong>换掩码就是换「连通性」，换 K/V 头数就是换「显存账」，换内核就是换「访问顺序」</strong>。下面四条线依次展开。</p>
+
+        <h2>连通性：谁能看谁（掩码矩阵视角）</h2>
+        <p>把 \( T\times T \) 的掩码画成方阵：<strong>行是「发问」的词元（query），列是被「看」的词元（key）</strong>，点亮的格子表示允许注意。改的只是这个矩阵，就得到了几个主要家族：</p>
+        <ul>
+          <li><strong>全连接（双向）</strong>：每个词元看所有人。适合<strong>理解</strong>整段输入——编码器（BERT 类）、嵌入模型、分类器、多模态里的视觉编码器。</li>
+          <li><strong>因果</strong>：位置 \( t \) 只看 \( \le t \)（下三角）。让「预测下一个词」保持诚实，是所有生成式 LLM 的默认；也正是它让 KV cache 成立（过去的 K/V 永不变，可复用）。</li>
+          <li><strong>滑动窗口</strong>：只看最近 \( w \) 个，复杂度从 \( O(T^2) \) 降到 \( O(T\cdot w) \)。单层很「近视」，但层能叠——第 \( \ell \) 层就能回看 \( \ell\cdot w \) 个词元。</li>
+          <li><strong>膨胀 / 跨步</strong>：每隔 \( s \) 个看一个，用少量连接覆盖很长范围。</li>
+          <li><strong>全局 + 局部</strong>：绝大多数词元保持局部，少数<strong>全局 token</strong>（通常是句首 / CLS / 任务 token）跟所有人互相可见，留一条全局信息通道。Longformer、BigBird 就是这个配方。</li>
+        </ul>
+        <p>亲手拨这些旋钮，看矩阵实时变形：</p>
+        <div class="widget" id="w1">
+          <div class="w-head"><span class="w-label">交互 · 掩码矩阵实验室</span><span class="w-note">切变体 · 调窗口 / 膨胀 / 全局数</span></div>
+          <div class="w-body"></div>
+          <div class="w-foot">怎么读：<b>行 = 谁在问，列 = 看谁；点亮的格子才允许注意</b>。切到「滑动窗口 / 膨胀 / 全局+局部」，看允许连边数怎么从满格的 144 一路掉下来——省的就是这块。</div>
+        </div>
+        <details class="reveal">
+          <summary>先猜一猜：滑动窗口只看最近 w 个词元，模型怎么还有长程记忆？</summary>
+          <p>两个机制叠加。其一，<strong>信息逐层传播</strong>：第 1 层每个词元只看 \( w \) 个，但到第 \( \ell \) 层，它已经能间接「够到」约 \( \ell\cdot w \) 个词元——堆得够深，感受野就铺满全文。其二，<strong>全局通道</strong>：Longformer / BigBird 特意留几个全局 token，跟谁都能直连，保证关键信息一键直达。所以「局部 + 堆深 + 少数全局」是一套能用的长文方案，代价是精度略逊于全连接。</p>
+        </details>
+
+        <h2>自注意力 vs 交叉注意力：Q 从哪来</h2>
+        <p>到目前为止 Q、K、V 都来自<strong>同一段序列</strong>，这叫<strong>自注意力（self-attention）</strong>。另有一种<strong>交叉注意力（cross-attention）</strong>：query 来自目标序列，key 和 value 来自另一段源序列——每一步生成都能回头「看」整段源句。它是编码器-解码器（T5、翻译、Whisper）的桥，也是多模态里「文本 query 去看图像特征」的桥：</p>
+        \[ \mathrm{CrossAttn}=\mathrm{softmax}\!\Bigl(\frac{Q_{\text{dec}}K_{\text{enc}}^\top}{\sqrt{d_k}}\Bigr)V_{\text{enc}} \]
+        <p>而 decoder-only 的 LLM 干脆把编码器和交叉注意力都删了：「源」被拼进同一条因果流里当 prompt。这个简化是它好扩展、成为主流的关键（<a href="m1-04-architectures.html">《模型家族》</a>里细讲）。</p>
+        <div class="co co-note"><span class="co-tag">一个观察</span><p>还有一种<strong>前缀 LM（prefix-LM）</strong>掩码：prompt 段用双向、续写段用因果。它是在单一 decoder 里「把 prompt 读全再往下写」的折中，UL2、T5 系用过。</p></div>
+
+        <h2>KV cache 与头共享：MHA → MQA → GQA → MLA</h2>
+        <p>生成是自回归的：要产出第 \( t+1 \) 个词，得重新注意前面所有词。若每步都重算它们的 K/V，成本是平方级——所以它们被存起来，就是 <strong>KV cache</strong>。长上下文、大 batch 时，<strong>缓存的显存常常压过模型权重本身</strong>：</p>
+        \[ \text{cache}=2\cdot b\cdot L\cdot n_{kv}\cdot d_h\cdot n_{layers}\cdot\text{bytes} \]
+        <p>读法：两个 \( 2 \)（K 和 V 各存一份）、batch \( b \)、序列长度 \( L \)、K/V 头数 \( n_{kv} \)、每头维度 \( d_h \)、层数、每元素字节数。这里唯一能<strong>便宜地砍掉</strong>的，是 \( n_{kv} \)——因为多个 query 头可以<strong>共享</strong>同一个 K/V 头、却仍然各自独立地注意。就这一招，长出了整个家族：</p>
+        <ul>
+          <li><strong>MHA</strong>：每个 query 头配一个 K/V 头（\( n_{kv}=n_q \)）。完整质量、完整缓存——原始 Transformer 的做法。</li>
+          <li><strong>MQA</strong>：所有 query 头共用一个 K/V 头（\( n_{kv}=1 \)）。缓存最小、解码最快，但质量可能掉、训练可能不稳。</li>
+          <li><strong>GQA</strong>：query 头分 \( G \) 组、组内共享一组 K/V（\( 1&lt;G&lt;n_q \)）。是务实的中间路线，几乎追回 MHA 的质量、缓存只剩几分之一——<strong>现在是绝大多数开源模型的默认</strong>。</li>
+          <li><strong>MLA</strong>：换思路，不共享而是<strong>压缩</strong>——把 K/V 压成一个小 latent，按需再还原（DeepSeek 系）。比 GQA 还省。</li>
+        </ul>
+        <div class="widget" id="w2">
+          <div class="w-head"><span class="w-label">交互 · KV cache 计算器</span><span class="w-note">切头共享方案 · 拖序列长度看缓存暴涨</span></div>
+          <div class="w-body"></div>
+          <div class="w-foot">怎么读：<b>缓存随序列长度线性长</b>——所以长上下文贵在这里，不在权重。切成 GQA / MQA / MLA，看同一条件下缓存缩到多少；注意四个方案里 query 头数始终不变，变的只是 K/V 头。</div>
+        </div>
+        <div class="co co-math"><span class="co-tag">MLA 怎么压缩</span><p>每个词元的隐状态 \( h_t \) 先投影成一个小 latent \( c_t \)，各头的 K/V 再从它上投影回来：\( c_t=W^{DKV}h_t,\ k_t=W^{UK}c_t,\ v_t=W^{UV}c_t \)。只把 <strong>小小的 \( c_t \) 放进缓存</strong>即可。DeepSeek 的消融里，MLA 的质量与标准多头持平甚至更好，而缓存只有原来的一小部分。</p></div>
+
+        <h2>FlashAttention：不改结果，只改访问顺序</h2>
+        <p>标准注意力的瓶颈常常不是算力、而是<strong>访存</strong>：它要把 \( T\times T \) 的分数矩阵写进显存（HBM）、读回来做 softmax、再写、再读去乘 \( V \)。GPU 内存是分层的——外面是大而慢的 HBM（几十 GB），片上是一小块但快十倍的 SRAM（几十 MB）。FlashAttention 让计算始终待在 SRAM，<strong>从不把整张分数矩阵写出去</strong>，靠两个办法：</p>
+        <ul>
+          <li><strong>分块（tiling）</strong>：把 Q/K/V 切成小块，每块 Q 对应的 K/V 像流水一样经过 SRAM，一块一块算。</li>
+          <li><strong>在线 softmax（online softmax）</strong>：难点是 softmax 需要「整行的最大值和分母」，而你还没看完所有 key。于是维护三个<strong>滚动量</strong>——当前最大值 \( m \)、当前分母 \( \ell \)、当前输出 \( o \)——每来一个新块就把旧值按 \( e^{m_{\text{old}}-m_{\text{new}}} \) 重缩放，再加进新块贡献：</li>
+        </ul>
+        \[ m_{\text{new}}=\max(m,\tilde m),\qquad \ell_{\text{new}}=e^{\,m-m_{\text{new}}}\,\ell+\sum e^{\,s-m_{\text{new}}} \]
+        <p>亲手走一遍分块流程，看那三个滚动量如何更新（分数和分母都是现场算的）：</p>
+        <div class="widget" id="w3">
+          <div class="w-head"><span class="w-label">交互 · FlashAttention 分块流</span><span class="w-note">逐步走 · 4 个 K/V 块依次流过</span></div>
+          <div class="w-body"></div>
+          <div class="w-foot">怎么读：<b>整张 T×T 分数矩阵从未出现</b>，内存里只有 m、ℓ、o 三个数（这里为看清用 8 个分数举例）。第 ③ 步的表就是 online softmax 的核心：旧统计被重缩放后叠加新块。结果与一次性大 softmax 完全一致。</div>
+        </div>
+        <div class="co co-pitfall"><span class="co-tag">常见坑</span><p>「FlashAttention 更快，是不是把注意力算得更糙了？」<strong>不是。</strong>它<strong>省的是显存、快的是访存，FLOPs 基本没变</strong>——输出与朴素实现逐位接近（只差浮点舍入）。真正改变数学的是稀疏 / 近似那一支，别把两件事混为一谈。反向传播时它还会重算块以省内存，思路同激活重计算。</p></div>
+
+        <h2>稀疏与长上下文：X-former 家族在赌什么</h2>
+        <p>上面这些要么改连通性、要么改访存。还有一条线，直接改<strong>计算的量级</strong>——把 \( O(T^2) \) 砍到近线性，代价通常是<strong>牺牲精确性</strong>：</p>
+        <table class="tbl">
+          <tr><th>家族</th><th>代表</th><th>核心想法</th><th>复杂度</th><th>精确？</th></tr>
+          <tr><td>全连接</td><td>原始 Transformer</td><td>每个词元看每个词元</td><td>\( O(T^2) \)</td><td>✓</td></tr>
+          <tr><td>稀疏</td><td>Longformer · BigBird</td><td>固定局部 + 少数全局 / 随机连接</td><td>\( O(T) \)</td><td>≈</td></tr>
+          <tr><td>低秩</td><td>Linformer</td><td>把 K/V 沿序列轴压到固定长度</td><td>\( O(T) \)</td><td>≈</td></tr>
+          <tr><td>核 / 线性</td><td>Performer</td><td>用特征映射 \( \varphi \) 重排矩阵乘</td><td>\( O(T) \)</td><td>≈</td></tr>
+          <tr><td>哈希</td><td>Reformer</td><td>用 LSH 把相近 query/key 分桶后再比</td><td>\( O(T\log T) \)</td><td>≈</td></tr>
+          <tr><td>IO 感知但精确</td><td>FlashAttention</td><td>分块 + online softmax，不落 N×N</td><td>省显存</td><td>✓</td></tr>
+        </table>
+        <p>长文里还有两个常被提起的技巧：<strong>注意力汇（attention sink）</strong>——模型总会把很大比例注意力分给最开头几个 token（softmax 总得把概率放某处），所以只保留四个开头 token 加一段滑动窗口，就能稳定地流式处理超长文本；<strong>环形注意力（ring attention）</strong>——把序列切到多张卡上，K/V 块沿着一个「环」在卡间传递，每张卡继续算自己那块 Q，结果精确。</p>
+        <div class="widget" id="w4">
+          <div class="w-head"><span class="w-label">交互 · 四个「省法」翻卡</span><span class="w-note">点击翻面</span></div>
+          <div class="w-body"></div>
+          <div class="w-foot">怎么读：<b>四张卡是四条独立的省钱路线</b>——GQA/MLA 省 KV 缓存，滑动窗口省连边，FlashAttention 省访存；它们可以叠加，互不冲突。</div>
+        </div>
+        <div class="co co-warn"><span class="co-tag">顺带澄清</span><p><strong>xFormers</strong>（小写 x，Meta 的库）是「高效注意力积木工具箱」，里面有 FlashAttention 风格的内核；和上面「X-former 研究家族」不是一回事——一个是工具，一个是模型架构的统称。</p></div>
+
+        <h2>生产实践：今天的标准配方</h2>
+        <p>把上面的旋钮合起来，2024-2026 年主流开源模型的注意力几乎长一个样：</p>
+        <table class="tbl">
+          <tr><th>维度</th><th>主流选择</th><th>为什么</th></tr>
+          <tr><td>连通性</td><td>因果掩码（生成式默认）</td><td>让下一词预测诚实，也让 KV cache 成立</td></tr>
+          <tr><td>头共享</td><td>GQA（Llama 3、Qwen、Mistral）；长文用 MLA</td><td>几乎不掉质量，缓存缩到数分之一</td></tr>
+          <tr><td>内核</td><td>FlashAttention（-2 / -3）</td><td>训练与服务栈的默认，精确且省显存</td></tr>
+          <tr><td>长文</td><td>滑动窗口层与全局层交替，或 MLA</td><td>在有限预算里把有效上下文拉长</td></tr>
+        </table>
+        <div class="co co-prod"><span class="co-tag">生产实践</span><p>工程上要盯的是<strong>显存账</strong>：把 \( n_{kv} \) 砍一半，长上下文推理就能多塞一倍的 batch；这也是为什么团队宁可接受 GQA 那一点点质量差，也不愿在 KV cache 上烧钱。反过来说，若硬件充足、任务对长程依赖极敏感，前沿模型仍然偏向「精确 + 高效」（FlashAttention + GQA + 偶尔滑动窗口），而不是用近似换速度——近似在<strong>最难的长程依赖</strong>上往往最先掉链子。</p></div>
+
+        <div class="recap">
+          <h3>要点回顾</h3>
+          <ul>
+            <li>所有变体共用一个式子：<strong>换掩码 = 换连通性，换 K/V 头 = 换显存，换内核 = 换访问顺序</strong>。</li>
+            <li>掩码矩阵视角：全连接 / 因果 / 滑动窗口 / 膨胀 / 全局+局部，改的只是方阵里点亮的格子。</li>
+            <li>自注意力 Q/K/V 同源；交叉注意力 Q 来自目标、K/V 来自源，是编码器-解码器与多模态的桥。</li>
+            <li>KV cache 随序列长度线性膨胀，是可砍的显存大头；砍 \( n_{kv} \) 生出 MHA → MQA → GQA → MLA。</li>
+            <li>GQA = 组内共享 K/V，质量近 MHA、缓存只剩零头（约 1/G），是现在默认；MLA 靠压缩更省。</li>
+            <li>FlashAttention 分块 + online softmax：不改结果、省显存不省 FLOPs，靠的是少访问慢内存。</li>
+            <li>X-former 家族用近似换近线性复杂度，大多牺牲精确性；前沿更偏好「精确但高效」。</li>
+          </ul>
+        </div>
+
+        <div class="quiz" id="q1">
+          <div class="w-head"><span class="w-label">自测 · 3 题</span></div>
+          <div class="w-body"></div>
+        </div>
+
+      </article>
+      <aside class="lt-toc" id="lt-toc"></aside>
+    </div>
+    <nav class="lt-pager" id="lt-pager"></nav>
+  </main>
+</div>
+<script src="../assets/katex/katex.min.js"></script>
+<script src="../assets/katex/auto-render.min.js"></script>
+<script src="../assets/course.js"></script>
+<script>
+/* ============ w1 掩码矩阵实验室 ============ */
+LT.widget('w1', function (root) {
+  var body = root.querySelector('.w-body');
+  var N = 12;
+  var labels = []; for (var i = 0; i < N; i++) labels.push(String(i));
+  var variant = 'causal', win = 3, stride = 2, gtok = 2;
+  var g = LT.makeGrid(body, { r: N, c: N, rowLab: labels, colLab: labels, cellPx: 24 });
+  var seg = LT.seg(['全连接', '因果', '滑动窗口', '膨胀', '全局+局部'], { onchange: function (v, i) { variant = ['full', 'causal', 'window', 'dilated', 'global'][i]; draw(); } });
+  body.appendChild(LT.h('div', { class: 'flexrow', style: { margin: '10px 0 6px' } }, seg.el));
+  var sW = LT.range({ label: '窗口 w（滑动窗口用）', min: 2, max: 8, step: 1, value: 3, fmt: function (v) { return String(v | 0); }, oninput: function (v) { win = v; draw(); } });
+  var sS = LT.range({ label: '膨胀步长 s（膨胀用）', min: 1, max: 4, step: 1, value: 2, fmt: function (v) { return String(v | 0); }, oninput: function (v) { stride = v; draw(); } });
+  var sG = LT.range({ label: '全局 token 数 g（全局+局部用）', min: 1, max: 4, step: 1, value: 2, fmt: function (v) { return String(v | 0); }, oninput: function (v) { gtok = v; draw(); } });
+  body.appendChild(sW.el); body.appendChild(sS.el); body.appendChild(sG.el);
+  var readout = LT.h('div', { class: 'small', style: { marginTop: '6px' } }); body.appendChild(readout);
+  function allowed(i, j) {
+    if (variant === 'full') return true;
+    if (variant === 'causal') return j <= i;
+    if (variant === 'window') return j <= i && (i - j) < win;
+    if (variant === 'dilated') return j <= i && ((i - j) % stride === 0);
+    if (variant === 'global') { if (i < gtok || j < gtok) return true; return j <= i && (i - j) < win; }
+    return j <= i;
+  }
+  function draw() {
+    var on = 0;
+    for (var i = 0; i < N; i++) {
+      for (var j = 0; j < N; j++) {
+        var ok = allowed(i, j), cell = g.cells[i][j];
+        if (ok) on++;
+        cell.style.background = ok ? 'color-mix(in srgb, var(--hue) 72%, var(--panel-3))' : 'var(--panel-3)';
+        cell.style.outline = (i === j) ? '1px solid var(--text-3)' : '';
+        cell.title = 'q' + i + ' → k' + j + (ok ? ' 允许' : ' 屏蔽');
+      }
+    }
+    var name = { full: '全连接（双向）', causal: '因果（下三角）', window: '滑动窗口 w=' + win, dilated: '膨胀 s=' + stride, global: '全局+局部 g=' + gtok + ' · w=' + win }[variant];
+    var cost = { full: 'O(T²)', causal: 'O(T²)', window: 'O(T·w)', dilated: 'O(T²/s)', global: 'O(T·w + T·g)' }[variant];
+    readout.innerHTML = '当前：<b style="color:var(--hue)">' + name + '</b> · 允许连边 <b>' + on + '</b> / ' + (N * N) + ' · 计算量约 <b>' + cost + '</b>' +
+      (variant !== 'full' ? '　<span class="muted">（省下来的连边就是省下来的算力与显存）</span>' : '');
+  }
+  draw();
+});
+
+/* ============ w2 KV cache 计算器 ============ */
+LT.widget('w2', function (root) {
+  var body = root.querySelector('.w-body');
+  var layers = 32, seq = 8192, dmodel = 4096, nh = 32, mode = 1;
+  var sL = LT.range({ label: '层数', min: 12, max: 80, step: 2, value: 32, fmt: function (v) { return LT.fmt(v, 0); }, oninput: function (v) { layers = v; draw(); } });
+  var sS = LT.range({ label: '序列长度 L', min: 1024, max: 32768, step: 1024, value: 8192, fmt: function (v) { return (v / 1024).toFixed(0) + 'k'; }, oninput: function (v) { seq = v; draw(); } });
+  var sD = LT.range({ label: 'd_model', min: 2048, max: 8192, step: 512, value: 4096, fmt: function (v) { return LT.fmt(v, 0); }, oninput: function (v) { dmodel = v; draw(); } });
+  var sH = LT.range({ label: 'query 头数 n_q（不变）', min: 8, max: 64, step: 4, value: 32, fmt: function (v) { return LT.fmt(v, 0); }, oninput: function (v) { nh = v; draw(); } });
+  body.appendChild(sL.el); body.appendChild(sS.el); body.appendChild(sD.el); body.appendChild(sH.el);
+  var seg = LT.seg(['MHA', 'GQA', 'MQA', 'MLA'], { value: 1, onchange: function (v, i) { mode = i; draw(); } });
+  body.appendChild(LT.h('div', { class: 'flexrow', style: { margin: '4px 0 8px' } }, seg.el));
+  var host = LT.h('div'); body.appendChild(host);
+  var readout = LT.h('div', { class: 'small', style: { marginTop: '8px' } }); body.appendChild(readout);
+  function nkvOf(m) {
+    if (m === 0) return nh;
+    if (m === 1) return Math.max(1, Math.round(nh / 4));
+    if (m === 2) return 1;
+    return Math.max(1, nh * 0.12);
+  }
+  function cacheGB(m) { var nkv = nkvOf(m), dh = dmodel / nh; return 2 * 1 * seq * nkv * dh * layers * 2 / 1e9; }
+  var NAMES = ['MHA', 'GQA（4 组）', 'MQA', 'MLA（示意 ~12%）'];
+  function draw() {
+    var base = cacheGB(0);
+    var items = [0, 1, 2, 3].map(function (m) { return { m: m, gb: cacheGB(m) }; });
+    host.innerHTML = '';
+    var hb = LT.h('div', { class: 'hbars' });
+    items.forEach(function (it) {
+      var pct = it.gb / base * 100;
+      var row = LT.h('div', { class: 'hb' },
+        LT.h('span', { class: 'small' }, NAMES[it.m] + (it.m === mode ? ' ◀' : '')),
+        LT.h('i', { style: { width: Math.max(1.5, pct).toFixed(1) + '%' } }),
+        LT.h('b', null, it.gb.toFixed(2) + ' GB'));
+      if (it.m === mode) row.querySelector('i').style.background = 'color-mix(in srgb, ' + LT.C.amber + ' 70%, transparent)';
+      hb.appendChild(row);
+    });
+    host.appendChild(hb);
+    var cur = items[mode].gb;
+    readout.innerHTML = '当前方案 <b style="color:var(--hue)">' + NAMES[mode] + '</b>：KV cache ≈ <b>' + cur.toFixed(2) + ' GB</b>（= MHA 的 ' + (cur / base * 100).toFixed(1) + '%）· K/V 头数 n_kv = ' +
+      Math.round(nkvOf(mode)) + '（query 头始终 ' + nh + '）。<span class="muted">按 batch=1、fp16（2 字节）估算，示意量级。</span>';
+  }
+  draw();
+});
+
+/* ============ w3 FlashAttention 分块流 ============ */
+(function () {
+  var SCORES = [2.0, 1.0, 0.5, 3.0, 1.5, 0.5, 2.2, 0.8];
+  var BLOCKS = [[0, 1], [2, 3], [4, 5], [6, 7]];
+  function flow(list) { return list.map(function (x, i) { return (i ? '<span class="muted"> → </span>' : '') + '<span class="pill">' + x + '</span>'; }).join(''); }
+  function onlineTable() {
+    var rows = ['<table class="tbl"><tr><th>K/V 块</th><th class="num">块内分数</th><th class="num">块内 max</th><th class="num">更新后 m</th><th class="num">更新后 ℓ（分母）</th></tr>'];
+    var m = -Infinity, l = 0;
+    BLOCKS.forEach(function (b, bi) {
+      var blockMax = Math.max(SCORES[b[0]], SCORES[b[1]]);
+      var mNew = Math.max(m, blockMax);
+      var add = 0;
+      if (m === -Infinity) { l = Math.exp(SCORES[b[0]] - mNew) + Math.exp(SCORES[b[1]] - mNew); }
+      else { l = l * Math.exp(m - mNew) + Math.exp(SCORES[b[0]] - mNew) + Math.exp(SCORES[b[1]] - mNew); }
+      m = mNew;
+      rows.push('<tr><td>块 ' + bi + '</td><td class="num">' + SCORES[b[0]].toFixed(1) + ', ' + SCORES[b[1]].toFixed(1) + '</td><td class="num">' + blockMax.toFixed(1) + '</td><td class="num">' + m.toFixed(1) + '</td><td class="num"><b>' + l.toFixed(4) + '</b></td></tr>');
+    });
+    rows.push('</table>');
+    rows.push('<p class="small muted">最终 softmax 分母 ℓ = ' + l.toFixed(4) + '——与把 8 个分数一次性做 softmax 得到的分母完全一致（即可验证无偏）。</p>');
+    return rows.join('');
+  }
+  LT.stepper('w3', {
+    steps: [
+      { label: '① 问题：T×T 分数矩阵', html: '<p>标准注意力先算 \\( S=QK^\\top \\)，把整张 \\( T\\times T \\) 分数矩阵<strong>写进显存</strong>，读回来 softmax、再写、再读去乘 \\( V \\)。长序列下这张矩阵巨大，来回搬运慢得出奇。</p><p class="mono small">' + flow(['QKᵀ', '写 HBM', 'softmax', '写回', '乘 V']) + '</p>' },
+      { label: '② 分块：让数据待在 SRAM', html: '<p>把 Q/K/V 切成小块，每块 Q 对应的 K/V 像流水一样经过片上 SRAM，一块一块算。大而慢的分数矩阵<strong>再也不落地</strong>。</p><p class="mono small">' + flow(['Q 块', 'K/V 块流经 SRAM', '算出局部结果']) + '</p>' },
+      { label: '③ online softmax：三个滚动量', render: function (st) { st.innerHTML = '<p>softmax 需要整行的 max 和分母，可你还没看完所有 key。于是维护 \\( m \\)（运行最大）、\\( \\ell \\)（运行分母）、\\( o \\)（运行输出）；每来一块，先按 \\( e^{m_{old}-m_{new}} \\) 把旧统计<strong>重缩放</strong>，再叠加新块贡献：</p>' + onlineTable(); } },
+      { label: '④ 结果等价，省的是带宽', html: '<p>输出与一次性大 softmax 逐位接近，只差浮点舍入——<strong>数学没变，变的只是访问模式</strong>。内存从 \\( O(T^2) \\) 降到 \\( O(T) \\)，实测提速 2-4 倍，全来自少访问慢内存；FLOPs 几乎不变。</p><p class="small muted">反向传播时它重算块来省内存，思路同激活重计算；FlashAttention-2/3 继续优化工作划分与硬件特性。</p>' }
+    ]
+  });
+})();
+
+/* ============ w4 四个省法翻卡 ============ */
+LT.flip('w4', [
+  { f: 'GQA（分组查询）', b: '多个 query 头共享一组 K/V，KV cache 缩到数分之一、质量几乎不掉——现在开源模型的默认。' },
+  { f: 'MLA（潜在注意力）', b: '把 K/V 压成一个小 latent 再按需还原，比 GQA 省得更多；DeepSeek 系在用。' },
+  { f: '滑动窗口', b: '每个词元只看最近 w 个，连边降到 O(T·w)；靠堆层把回看范围乘上去，长文省钱。' },
+  { f: 'FlashAttention', b: '分块 + online softmax，永不把 T×T 写进显存；结果不变，省显存不省 FLOPs。' }
+]);
+
+/* ============ 自测 ============ */
+LT.quiz('q1', { questions: [
+  { q: 'GQA 相比 MHA，省下来的主要是哪块内存？', opts: ['模型权重', 'KV cache——多个 query 头共享 K/V，缓存随 n_kv 缩小', '前向的激活值'], a: 1,
+    why: 'KV cache 的公式里 \\( n_{kv} \\) 是唯一能便宜砍掉的项：query 头数不变、注意力照常算，只是多个 query 头共享同一组 K/V，于是缓存降到约 1/G。权重与激活不受影响。' },
+  { q: 'FlashAttention 为什么不改变注意力的输出？', opts: ['因为它只是把相同的数学换了一种访问顺序：分块 + online softmax，重缩放后结果一致', '因为它在训练时冻结了注意力权重', '因为它用了更低的精度'], a: 0,
+    why: 'online softmax 用滚动 max/分母/输出，每来一块就按指数因子重缩放旧统计再加新块，得到的正是同一个 softmax；全程不落地 T×T 矩阵，省的是显存与带宽，不是精度。这也是它和「稀疏/近似」方法的本质区别。' },
+  { q: '滑动窗口注意力单层只看最近 w 个词元，为什么深层模型还能处理长依赖？', opts: ['因为它在窗口外偷偷用了全连接', '因为信息逐层传播：第 ℓ 层能间接回看约 ℓ·w 个词元，且常有少数全局 token 直连', '因为它把序列截断了'], a: 1,
+    why: '局部注意力的感受野随层数线性放大，堆得够深就能覆盖长程；Longformer/BigBird 等再补上几个信息量大的全局 token，保证关键信息一键直达。代价是精度略逊于全连接。' }
+]});
+</script>
+</body>
+</html>

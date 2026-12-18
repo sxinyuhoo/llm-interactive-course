@@ -1,0 +1,338 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Transformer 架构 · LLM 全景互动课程</title>
+<script>try{if(localStorage.getItem('lt.theme')==='light')document.documentElement.dataset.theme='light'}catch(e){}</script>
+<link rel="stylesheet" href="../assets/katex/katex.min.css">
+<link rel="stylesheet" href="../assets/course.css">
+</head>
+<body data-topic="m1-02" data-module="1">
+<div class="lt-shell">
+  <aside class="lt-sidebar" id="lt-sidebar"></aside>
+  <div class="lt-sidebar-scrim" id="lt-scrim"></div>
+  <main class="lt-main">
+    <header class="lt-topbar" id="lt-topbar"></header>
+    <div class="lt-body">
+      <article class="lt-article" id="lt-article">
+
+        <div class="hero">
+          <div class="hero-band">
+            <div class="hero-kicker">模块 1 · LLM 训练管线 · 第 02 课</div>
+            <h1>Transformer 架构</h1>
+            <div class="hero-sub">一句话进来，下一个词出去——中间那块"积木"到底是怎么搭的。</div>
+            <div class="hero-en">Transformer Architecture · 注意力、FFN、残差，组装出一个能叠 100 层的块</div>
+          </div>
+          <div class="hero-body">
+            <div class="co co-intuition"><span class="co-tag">一句话直觉</span><p>Transformer 的核心公式只有一句：<strong>每个位置的词，向所有位置"看一眼"，按相关性加权，把看到的信息混进自己的表示里</strong>。看谁、看多重，由数据学出来。</p></div>
+            <div class="co co-note"><span class="co-tag">前置知识</span><p>上一课<a href="m1-01-basics.html">《构建块》</a>里的向量、softmax、LayerNorm——本课直接拿来用。</p></div>
+            <div class="co co-analogy"><span class="co-tag">打个比方</span><p>像一屋子人开会：每个人（位置）先把自己的问题写下来（query），再听全场谁说的话题跟自己有关（key），相关的人说话时自己就听得更认真，并把听到的内容记进笔记（value）。开完会笔记更新一轮——这就是"一层"。</p></div>
+          </div>
+        </div>
+
+        <h2>先看全景：从一句话到"下一个词"</h2>
+        <p>一个 decoder-only 的 Transformer（GPT、Llama 都属于此家族）只有一条主干道：</p>
+        <p class="mono small" style="line-height:2.2">
+          <span class="pill">文本</span> → 分词 → <span class="pill">词元 id</span> → 嵌入查表 → <span class="pill">N × Transformer 块</span> → LM head → <span class="pill">softmax</span> → 下一个词的概率
+        </p>
+        <p>其中 <strong>Transformer 块</strong>是唯一被反复堆叠的部件，一个块里就两件正事：<strong>注意力</strong>（把别的词的信息混进来）和 <strong>FFN/前馈网络</strong>（把混进来的信息加工一遍）。两块之外所有的"边角料"（残差、归一化）都是为了让这条通道能叠得深、训得稳。</p>
+        <p>先亲手走一遍这条路，点每一步看它干什么：</p>
+
+        <div class="widget" id="w1">
+          <div class="w-head"><span class="w-label">交互 · 走一遍前向传播</span><span class="w-note">点「下一步」或自动播放</span></div>
+          <div class="w-body"></div>
+          <div class="w-foot">怎么读：<b>整条链上只有"块"是重复的</b>。一个 7B 模型就是这条链 ×32 层，参数几乎全在块里。</div>
+        </div>
+
+        <h2>注意力：这一步是"看"</h2>
+        <p>把每个位置的向量 \( \mathbf{x}_i \) 乘上三个学出来的矩阵，得到三样东西：</p>
+        <ul>
+          <li><strong>Query（查询）\( \mathbf{q}_i \)</strong>：我这个位置<em>想找什么</em>；</li>
+          <li><strong>Key（键）\( \mathbf{k}_j \)</strong>：我这个位置<em>能被找到的标签</em>；</li>
+          <li><strong>Value（值）\( \mathbf{v}_j \)</strong>：我这个位置<em>被看中后给出的内容</em>。</li>
+        </ul>
+        <p>然后两两打分：查询和键的点积越大，说明"你找的正好是我这有的"。分数做 softmax 变成注意力权重（每行加起来为 1），再用权重对所有 value 加权求和：</p>
+        \[ \mathrm{Attention}(Q,K,V)=\mathrm{softmax}\!\left(\frac{QK^\top}{\sqrt{d_k}}\right)V \]
+        <div class="co co-math"><span class="co-tag">为什么除以 √d_k</span><p>点积的方差随维度 \( d_k \) 线性增长，分数一大，softmax 就会"饱和"——最大值趋近 1，其余趋近 0，梯度几乎消失。除以 \( \sqrt{d_k} \) 把方差拉回 1 附近，让 softmax 工作在"敏感区"。下面的实验里可以亲手关掉它看看后果。</p></div>
+        <p>还有一个约束：<strong>因果掩码（causal mask）</strong>。生成第 t 个词时未来还没发生，所以位置 t 只能看 t 及之前——把未来位置的分数设为 \( -\infty \)，softmax 后自然变成 0（"用贴纸盖住右边的格子"）。</p>
+
+        <div class="widget" id="w2">
+          <div class="w-head"><span class="w-label">交互 · 注意力矩阵实验室</span><span class="w-note">拖动滑块 · 悬停任意行看它"看向"谁</span></div>
+          <div class="w-body"></div>
+          <div class="w-foot">怎么读：<b>每一行是一个位置"看向全场"的注意力分配</b>——颜色越亮看得越重；悬停一行，下方便拆出它最关注的几个位置。</div>
+        </div>
+
+        <details class="reveal">
+          <summary>先猜一猜：上面矩阵里的"因果遮蔽"如果拿掉，模型在生成时会发生什么？</summary>
+          <p>拿走因果掩码，训练时模型能"偷看"答案（下一位置的真词全在眼前），损失掉到接近 0——看起来完美。可一到推理，未来根本不存在（还没生成），模型完全不知道怎么续写，直接报废。这就是为什么取 mask 缩放权重之外，<strong>掩码本身就是"语言模型"四个字的定义所在</strong>。</p>
+        </details>
+
+        <h2>把矩阵算一遍（小到一个能口算的例子）</h2>
+        <p>公式里都是矩阵，乍看吓人。但把维度压到 3 个词元、每个词元 2 维，"注意力"就只是几次乘法加一个 softmax。下面用「我 / 爱 / 你」三个词亲自走一遍：</p>
+
+        <div class="widget" id="w3">
+          <div class="w-head"><span class="w-label">交互 · 四步拆解注意力</span><span class="w-note">逐步走 · 数字为简化示例</span></div>
+          <div class="w-body"></div>
+          <div class="w-foot">怎么读：<b>四步分别是"打分 → 缩放 → 归一 → 取内容"</b>。真实模型的区别只是：1 个词元换成了几千维向量、行数换成了几万。</div>
+        </div>
+
+        <h2>多头：同时"看"多种关系</h2>
+        <p>一组 Q/K/V 只能学一种"看"法：上一个词、句子的主语、配对的括号……都要看。于是把 \( d_{model} \) 切成 \( h \) 份，每份自己学一套 Q/K/V，并行算 \( h \) 个注意力（<strong>头，head</strong>，每头 \( d_k = d_{model}/h \)），最后拼接起来再过一个输出投影：</p>
+        \[ \mathrm{MHA}(X)=\bigl[\mathrm{head}_1;\dots;\mathrm{head}_h\bigr]W_O \]
+        <p>表现上：有的头专盯前一个词（previous-token head），有的头盯句法结构，有的瞄远处实体——没人显式设计过，全是数据里长出来的。多头还有一个漂亮的性价比：\( h \) 个头各自的 \( d_k \) 更小，算力总量和单头几乎一样。</p>
+
+        <h2>块里剩下的零件：FFN、残差、归一化</h2>
+        <p><strong>FFN（前馈网络）</strong>挨个位置独立地把向量"加工"一遍：升维约 4 倍 → 激活 → 再降回来。注意力负责"交流"，FFN 负责"消化"——公认的主要知识存储区。</p>
+        <p><strong>残差连接</strong>把子层的输入 \( X \) 原样加回输出 \( X+Z \)：让"改动"而不是"重写"成为默认姿态，梯度也能沿加法通道直通到底层——这是能叠 100 层不散架的物理基础。</p>
+        <p><strong>归一化</strong>每步把每行向量的尺度校准一遍。现代的块普遍用 <strong>Pre-Norm</strong> 布局（先归一化、再进子层），比原始论文的 Post-Norm 好训得多。</p>
+        <div class="co co-pitfall"><span class="co-tag">常见坑</span><p>"我引的是 Transformer 论文，所以先注意力后 FFN 就完了"——布局细节（Pre/Post-Norm 放哪）在论文里换一换就是两种命运：Post-Norm 时代大家要靠学习率预热几千步才能训稳，Pre-Norm 普及后训练稳定性的门槛直接降了一个台阶。</p></div>
+        <p>把上面所有零件组装回一个块，重复 N 次——<strong>这就是全部</strong>：</p>
+        <pre><code>一个 Transformer 块（Pre-Norm, decoder-only）：
+  X = X + 多头注意力( LayerNorm(X) · 因果掩码 )
+  X = X + FFN( LayerNorm(X) )
+堆 N 个块后：
+  logits = LM_head( LayerNorm(X) )
+  probs  = softmax(logits)       # 下一个词的概率分布</code></pre>
+
+        <details class="reveal">
+          <summary>先猜一猜：这样一个块里，参数都花在哪？注意力还是 FFN？</summary>
+          <p>以 \( d_{model}=d \)、FFN 隐层 \( 4d \) 计：注意力四个投影约 \( 4d^2 \) 参数，FFN 两个矩阵约 \( 8d^2 \)——<strong>FFN 大约是注意力的两倍</strong>。下面亲手调一调：</p>
+        </details>
+
+        <div class="widget" id="w4">
+          <div class="w-head"><span class="w-label">交互 · 参数量分配计算器</span><span class="w-note">拖动滑块看参数去哪了</span></div>
+          <div class="w-body"></div>
+          <div class="w-foot">怎么读：<b>每层里 FFN 吃掉约 2/3 的参数</b>；词表很大时，嵌入表本身也是大头（有些模型把输出头与嵌入共享权重来省参数）。</div>
+        </div>
+
+        <h2>生产实践：真实模型里的这些零件</h2>
+        <p>把本课零件对照到 2024-2026 年的主流开源模型（Llama/GPT 系、Qwen、DeepSeek 等），会发现配方高度统一：</p>
+        <table class="tbl">
+          <tr><th>零件</th><th>主流做法</th><th>为什么</th></tr>
+          <tr><td>布局</td><td>Pre-Norm（先归一再子层）</td><td>深网络好训，几乎不再需要精调预热曲线</td></tr>
+          <tr><td>注意力</td><td>因果多头 + RoPE 位置编码；常用 GQA（多个查询共享一组 KV）</td><td>推理时 KV cache 是显存大头，GQA 直接把缓存缩小数倍</td></tr>
+          <tr><td>实现</td><td>FlashAttention 等 IO 感知内核</td><td>语义一字不改，只是改变计算顺序，加速省显存（详见<a href="m1-03-attention.html">《注意力变体》</a>）</td></tr>
+          <tr><td>FFN</td><td>门控变体（SwiGLU 等）：两条支路相乘</td><td>同参数量下质量更好，已是事实标准</td></tr>
+          <tr><td>归一化</td><td>RMSNorm（去掉去均值那步）</td><td>更便宜，效果无显著损失</td></tr>
+          <tr><td>输出头</td><td>与嵌入矩阵共享权重（tied）</td><td>大词表下省一大块参数</td></tr>
+        </table>
+        <div class="co co-prod"><span class="co-tag">生产实践</span><p>真实训练里，单层都没变；变的全是<b>系统</b>：并行切分、激活重计算、混合精度、KV cache 管理。下一课讲"谁能看谁"的变体，第 6 课讲"几千张卡怎么把这一层同时跑起来"。</p></div>
+
+        <div class="recap">
+          <h3>要点回顾</h3>
+          <ul>
+            <li>主干：嵌入 → N × 块 → LM head；<strong>块=注意力+FFN+残差+归一化</strong>，其余都是包装。</li>
+            <li>注意力=软检索：Q 问、K 答"匹配度"、softmax 出权重、加权取 V；除以 √d_k 防饱和。</li>
+            <li>因果掩码把未来分数压成 0——"只能看过去"是语言模型的定义，不是可选项。</li>
+            <li>多头=并行多套"看"法；每头 d_k 更小，算力几乎不涨。</li>
+            <li>FFN 占每层约 2/3 参数，是知识的主要存储区；残差让深网络可训，Pre-Norm 是默认。</li>
+            <li>现代配方：RoPE + GQA + SwiGLU + RMSNorm + FlashAttention。</li>
+          </ul>
+        </div>
+
+        <div class="quiz" id="q1">
+          <div class="w-head"><span class="w-label">自测 · 3 题</span></div>
+          <div class="w-body"></div>
+        </div>
+
+      </article>
+      <aside class="lt-toc" id="lt-toc"></aside>
+    </div>
+    <nav class="lt-pager" id="lt-pager"></nav>
+  </main>
+</div>
+<script src="../assets/katex/katex.min.js"></script>
+<script src="../assets/katex/auto-render.min.js"></script>
+<script src="../assets/course.js"></script>
+<script>
+/* ============ w1 走一遍前向传播 ============ */
+(function () {
+  function flow(list) {
+    return list.map(function (x, i) {
+      return (i ? '<span class="muted"> → </span>' : '') + '<span class="pill">' + x + '</span>';
+    }).join('');
+  }
+  LT.stepper('w1', {
+    title: '',
+    steps: [
+      { label: '① 文本 → 词元', html: '<p>「小猫在睡觉」先被分词器切成词元（token），再换成整数 id。这一步不懂模型，纯查表。</p>' + '<p class="mono small">' + flow(['小猫', '在', '睡觉']) + ' → ' + flow(['18492', '1034', '6528']) + '</p>' },
+      { label: '② id → 向量', render: function (st) { st.innerHTML = '<p>每个 id 到嵌入表里取出一行向量（如 4096 维）。语义相近的词，学到的向量也相近——这是"可学习的字典"。</p><p class="mono small">' + flow(['18492', '1034', '6528']) + ' → ' + flow(['vec₁', 'vec₂', 'vec₃']) + '</p>'; } },
+      { label: '③ 进块：先"看"', render: function (st) { st.innerHTML = '<p>三个向量进入第 1 层注意力：每个位置算出自己的 Q/K/V，做完加权混合后，每个位置都拿到了"上下文里与我相关的信息"。</p><p class="muted small">比如「睡觉」的表示里，现在混进了「小猫」的信息——"谁在睡觉"被编码进来了。</p>'; } },
+      { label: '④ 再"想"：FFN', render: function (st) { st.innerHTML = '<p>每个位置的向量进 FFN 独立加工：升 4 倍 → 激活 → 降回原维。注意力负责交流，FFN 负责消化与存储。</p>'; } },
+      { label: '⑤ 重复 N 层', render: function (st) { st.innerHTML = '<p>把 ③④ 打包成"块"，堆 N 层（7B 模型约 32 层）。信息逐层抽象：从词形 → 句法 → 语义 → 知识。</p><p class="muted small">注意：每层都还留着残差通道——原始信息可以"直达"任意深度。</p>'; } },
+      { label: '⑥ 输出：下一个词', render: function (st) { st.innerHTML = '<p>最后一层的向量（只看最后一个位置）经过 LM head → softmax，得到全词表上的概率分布，采样出下一个词。把新词接上，重复整条链——这就是"生成"。</p><p class="mono small">P(下一个词) = softmax(W·x<sub>末</sub>)，例如 <span class="pill">睡觉 0.31</span> <span class="pill">打盹 0.12</span> <span class="pill">做梦 0.08</span> …</p>'; } }
+    ]
+  });
+})();
+
+/* ============ w2 注意力矩阵实验室 ============ */
+LT.widget('w2', function (root) {
+  var body = root.querySelector('.w-body');
+  var TOKS = ['深', '度', '学', '习', '让', '模', '型', '会', '写', '字'];
+  var N = TOKS.length, D = 8;
+  var rnd = LT.rng(20260701);
+  var V = [], i, j;
+  for (i = 0; i < N; i++) { var v = []; for (j = 0; j < D; j++) v.push(LT.gauss(rnd)); V.push(v); }
+  function attentionMatrix(scaleOn, maskOn) {
+    var sc = scaleOn ? Math.sqrt(D) : 1, W = [];
+    for (i = 0; i < N; i++) {
+      var row = [];
+      for (j = 0; j < N; j++) {
+        if (maskOn && j > i) { row.push(0); continue; }
+        var d = 0; for (var k = 0; k < D; k++) d += V[i][k] * V[j][k];
+        row.push(d / sc);
+      }
+      var m = -1 / 0, ex = row.map(function (x) { m = Math.max(m, x); return x; });
+      var s = 0, xs = row.map(function (x) { var e = Math.exp(x - m); s += e; return e; });
+      W.push(xs.map(function (e) { return e / s; }));
+    }
+    return W;
+  }
+  var maskOn = 1, scaleOn = 1;
+  var segMask = LT.seg(['因果掩码：开', '关'], { onchange: function (v) { maskOn = (v === 0) ? 1 : 0; render(); } });
+  var segScale = LT.seg(['缩放：开（÷√d）', '关'], { onchange: function (v) { scaleOn = (v === 0) ? 1 : 0; render(); } });
+  var ctlRow = LT.h('div', { class: 'flexrow', style: { marginBottom: '10px' } }, segMask.el, segScale.el);
+  body.appendChild(ctlRow);
+  var gridHost = LT.h('div'); body.appendChild(gridHost);
+  var readout = LT.h('div', { class: 'small muted', style: { marginTop: '8px' } }); body.appendChild(readout);
+  var barsHost = LT.h('div'); body.appendChild(barsHost);
+  var g = LT.makeGrid(gridHost, { r: N, c: N, rowLab: TOKS, colLab: TOKS });
+  function hue(a) { return 'color-mix(in srgb, var(--hue) ' + Math.round(6 + a * 220) + '%, var(--panel-2))'; }
+  function render() {
+    var W = attentionMatrix(!!scaleOn, !!maskOn);
+    var maxW = 0;
+    for (i = 0; i < N; i++) for (j = 0; j < N; j++) {
+      var a = W[i][j]; maxW = Math.max(maxW, a);
+      var cell = g.cells[i][j];
+      cell.style.background = hue(a);
+      cell.title = TOKS[i] + ' → ' + TOKS[j] + '：' + (a * 100).toFixed(1) + '%';
+    }
+    readout.innerHTML = '当前模式：' + (maskOn ? '因果掩码开（只看过去）' : '无掩码（全可见）') + ' · ' + (scaleOn ? '已缩放 ÷√8' : '未缩放') +
+      ' ｜ 全场最大权重 <b style="color:var(--hue)">' + (maxW * 100).toFixed(1) + '%</b>' +
+      (scaleOn ? '（分布更平缓，梯度更健康）' : '（softmax 饱和，最大值趋近 1，其余趋近 0）');
+    hookRows(W);
+    showRow(4, W);
+  }
+  var cellHandlers = [];
+  function hookRows(W) {
+    for (i = 0; i < N; i++) (function (ri) {
+      for (j = 0; j < N; j++) (function (cj) {
+        var cell = g.cells[ri][cj];
+        if (cell._hooked) return; cell._hooked = true;
+        cell.addEventListener('mouseenter', function () { showRow(ri, W); });
+      })(j);
+    })(i);
+  }
+  function showRow(ri, W) {
+    var row = W[ri], order = row.map(function (a, jj) { return [a, jj]; }).sort(function (a, b) { return b[0] - a[0]; }).slice(0, 4);
+    barsHost.innerHTML = '';
+    var wrap = LT.h('div');
+    wrap.appendChild(LT.h('div', { class: 'small', style: { margin: '6px 0 2px' } }, '位置「' + TOKS[ri] + '」看向谁（注意力权重 Top 4）：'));
+    var hb = LT.h('div', { class: 'hbars' });
+    order.forEach(function (o) {
+      hb.appendChild(LT.h('div', { class: 'hb' },
+        LT.h('span', null, '「' + TOKS[o[1]] + '」' + (o[1] === ri ? '（自己）' : '')),
+        LT.h('i', { style: { width: (o[0] * 100).toFixed(1) + '%' } }),
+        LT.h('b', null, (o[0] * 100).toFixed(1) + '%')));
+    });
+    wrap.appendChild(hb);
+    barsHost.appendChild(wrap);
+    // 行高亮
+    for (var jj2 = 0; jj2 < N; jj2++) g.cells[ri][jj2].style.outline = '1px solid var(--hue)';
+    setTimeout(function () {
+      for (var jj3 = 0; jj3 < N; jj3++) g.cells[ri][jj3].style.outline = '';
+    }, 1200);
+  }
+  render();
+});
+
+/* ============ w3 四步拆解注意力 ============ */
+(function () {
+  var TOKS = ['我', '爱', '你'];
+  var Q = [[1, 0], [0, 1], [1, 1]];
+  var K = [[1, 0], [0, 1], [1, 1]];
+  var Vv = [[1, 0], [0, 1], [1, 1]];
+  var dk = 2;
+  function mat(A, B) {
+    var C = [];
+    for (var i = 0; i < A.length; i++) { C.push([]); for (var j = 0; j < B[0].length; j++) { var s = 0; for (var k = 0; k < B.length; k++) s += A[i][k] * B[k][j]; C[i].push(s); } }
+    return C;
+  }
+  function transpose(A) { return A[0].map(function (_, j) { return A.map(function (r) { return r[j]; }); }); }
+  var S = mat(Q, transpose(K));                       // 3×3 原始分数
+  var Ss = S.map(function (r) { return r.map(function (x) { return x / Math.sqrt(dk); }); });
+  var P = Ss.map(function (r) { return LT.softmax(r, 1); });
+  var O = mat(P, Vv);
+  function tbl(A, fmt, colHead) {
+    var t = '<table class="tbl"><tr><th></th>' + TOKS.map(function (t2) { return '<th class="num">' + t2 + '</th>'; }).join('') + (colHead ? '<th>' + colHead + '</th>' : '') + '</tr>';
+    for (var i = 0; i < A.length; i++) {
+      t += '<tr><th class="num">' + TOKS[i] + '</th>' + A[i].map(function (x) { return '<td class="num">' + fmt(x) + '</td>'; }).join('') + '</tr>';
+    }
+    return t + '</table>';
+  }
+  var steps = [
+    { label: '① 打分：Q · Kᵀ', render: function (st) {
+      st.innerHTML = '<p>每个查询和每个键做点积——"你找的"和"我有的"有多匹配。这里假设 \\( \\mathbf{q}=\\mathbf{k}=\\mathbf{v} \\)，只为看清数字。</p>' + tbl(S, function (x) { return LT.fmt(x, 0); });
+    }},
+    { label: '② 缩放：÷ √d_k', render: function (st) {
+      st.innerHTML = '<p>除以 \\( \\sqrt{d_k}=\\sqrt{2}\\approx1.41 \\)，把分数拉回 softmax 的"敏感区"。</p>' + tbl(Ss, function (x) { return LT.fmt(x, 2); });
+    }},
+    { label: '③ 归一：softmax 逐行', render: function (st) {
+      st.innerHTML = '<p>每一行做 softmax，变成"看向各位置的权重"，行和 = 1。<br><span class="muted">（这里未加因果掩码：三行都能看全场。真实生成里第 2、3 行要遮掉右侧。）</span></p>' + tbl(P, function (x) { return LT.fmt(x, 2); });
+    }},
+    { label: '④ 取值：权重 · V', render: function (st) {
+      st.innerHTML = '<p>用权重对所有 value 加权求和。看第 1 行：「我」的新表示 ≈ 0.35×v₁ + 0.27×v₂ + 0.37×v₃——<b>每个位置的新向量，都是全场内容的加权混合</b>。</p>' + tbl(O, function (x) { return LT.fmt(x, 2); });
+    }}
+  ];
+  LT.stepper('w3', { steps: steps });
+})();
+
+/* ============ w4 参数量计算器 ============ */
+LT.widget('w4', function (root) {
+  var body = root.querySelector('.w-body');
+  var dS = LT.range({ label: 'd_model（向量维度）', min: 1024, max: 8192, step: 256, value: 4096, fmt: function (v) { return LT.fmt(v, 0); }, oninput: draw });
+  var lS = LT.range({ label: '层数 N', min: 12, max: 80, step: 2, value: 32, fmt: function (v) { return LT.fmt(v, 0); }, oninput: draw });
+  var vS = LT.range({ label: '词表大小', min: 32000, max: 256000, step: 8000, value: 128000, fmt: function (v) { return (v / 1000) + 'k'; }, oninput: draw });
+  body.appendChild(dS.el); body.appendChild(lS.el); body.appendChild(vS.el);
+  var host = LT.h('div'); body.appendChild(host);
+  var readout = LT.h('div', { class: 'small muted', style: { marginTop: '6px' } }); body.appendChild(readout);
+  function draw() {
+    var d = dS.value(), L = lS.value(), vocab = vS.value();
+    var attn = 4 * d * d * L;          // QKVO
+    var ffn = 8 * d * d * L;           // 4d 升维
+    var emb = vocab * d;               // 嵌入（输出头共享）
+    var total = attn + ffn + emb;
+    var items = [
+      { k: '注意力（每层 QKVO ≈ 4d²）', v: attn },
+      { k: 'FFN（每层 ≈ 8d²）', v: ffn },
+      { k: '嵌入表（词表 × d，输出头共享）', v: emb }
+    ];
+    host.innerHTML = '';
+    var hb = LT.h('div', { class: 'hbars' });
+    items.forEach(function (it) {
+      var pctv = it.v / total * 100;
+      hb.appendChild(LT.h('div', { class: 'hb' },
+        LT.h('span', { class: 'small' }, it.k),
+        LT.h('i', { style: { width: pctv.toFixed(1) + '%' } }),
+        LT.h('b', null, (it.v / 1e9).toFixed(2) + ' B (' + pctv.toFixed(0) + '%)')));
+    });
+    host.appendChild(hb);
+    readout.innerHTML = '总参数量 ≈ <b style="color:var(--hue)">' + (total / 1e9).toFixed(2) + ' B</b>（= ' + (total / 1e6).toFixed(0) + ' M）。' +
+      '单看一层：注意力 ' + (4 * d * d / 1e6).toFixed(1) + 'M，FFN ' + (8 * d * d / 1e6).toFixed(1) + 'M——FFN 是注意力的两倍。';
+  }
+  draw();
+});
+
+/* ============ 自测 ============ */
+LT.quiz('q1', { questions: [
+  { q: '注意力里为什么要把分数除以 \\( \\sqrt{d_k} \\)？', opts: ['为了让矩阵更小、省显存', '防止点积随维度变大导致 softmax 饱和、梯度消失', '让注意力权重不能为负'], a: 1,
+    why: '点积的方差与维度 d_k 成正比，分数过大会把 softmax 推到饱和区（一个 1，其余 0），梯度随之消失。除以 √d_k 把方差归一化到 1 附近。' },
+  { q: '实现因果掩码最常用的手法是？', opts: ['把未来位置的输出直接删掉', '在 softmax 之前把未来位置的分数设为 −∞', '训练时用两套权重'], a: 1,
+    why: '分数设 −∞ 经过 softmax 后权重恰为 0——未来位置被"温柔地"归零，其余位置的权重仍能正常归一。' },
+  { q: '多头注意力里的"多"，主要带来什么？', opts: ['更多参数、更强表达（每头独立一套 Q/K/V，且各头能学不同关系）', '更快的推理速度', '减少 KV cache 显存'], a: 0,
+    why: '每个头在自己的子空间里学一种"看"法（前词、句法、长程……），拼接后混合成更丰富的表示；而因为每头 d_k 变小，总算力与单头差异不大。省 KV cache 是 GQA/MQA 的事，不是多头的本意。' }
+]});
+</script>
+</body>
+</html>

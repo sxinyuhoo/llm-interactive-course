@@ -1,0 +1,125 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>模块 2 测验：强化学习基础 · LLM 全景互动课程</title>
+<script>try{if(localStorage.getItem('lt.theme')==='light')document.documentElement.dataset.theme='light'}catch(e){}</script>
+<link rel="stylesheet" href="../assets/katex/katex.min.css">
+<link rel="stylesheet" href="../assets/course.css">
+</head>
+<body data-quiz="quiz-m2" data-module="2">
+<div class="lt-shell">
+  <aside class="lt-sidebar" id="lt-sidebar"></aside>
+  <div class="lt-sidebar-scrim" id="lt-scrim"></div>
+  <main class="lt-main">
+    <header class="lt-topbar" id="lt-topbar"></header>
+    <div class="lt-body">
+      <article class="lt-article" id="lt-article">
+
+        <div class="hero">
+          <div class="hero-band">
+            <div class="hero-kicker">模块 2 · 强化学习基础 · 模块测验</div>
+            <h1>模块 2 测验：强化学习基础</h1>
+            <div class="hero-sub">15 道题，检查你是否真的能把「评价性反馈」推演成算法，而不是只记住了名词。</div>
+            <div class="hero-en">Module 2 Quiz · RL Foundations · 15 questions in two parts</div>
+          </div>
+          <div class="hero-body">
+            <div class="co co-intuition"><span class="co-tag">怎么用</span><p>两段各 7–8 题，答完立刻看到解析。错题不要只记答案，按最后一节的「错题复盘」回到对应主题页，把那一小节重读一遍。</p></div>
+            <div class="co co-note"><span class="co-tag">覆盖范围</span><p>RL 与监督学习的差别、MDP 与马尔可夫性、折扣与贝尔曼方程、遗憾与 UCB、Q-learning 与 TD、SARSA、策略梯度与基线、重要性采样、熵正则、RLHF 映射。</p></div>
+            <div class="co co-analogy"><span class="co-tag">建议</span><p>先不看笔记做一遍，再带着错题回原文。测验的价值不在分数，而在「哪一步推不出来」——那正是理解断掉的地方。</p></div>
+          </div>
+        </div>
+
+        <h2>第一部分：概念与 MDP（7 题）</h2>
+        <p>这一段考「问题怎么写」。如果五元组、马尔可夫性、价值函数这些地基不稳，后面的算法只会变成公式默写。</p>
+
+        <div class="quiz" id="q1">
+          <div class="w-head"><span class="w-label">测验 · 第一部分 · 7 题</span></div>
+          <div class="w-body"></div>
+        </div>
+
+        <h2>第二部分：算法与训练（8 题）</h2>
+        <p>这一段考「问题怎么解」：探索、Q-learning、策略梯度，以及它们怎样落到 LLM 的 RLHF 里。</p>
+
+        <div class="quiz" id="q2">
+          <div class="w-head"><span class="w-label">测验 · 第二部分 · 8 题</span></div>
+          <div class="w-body"></div>
+        </div>
+
+        <h2>错题复盘：按题号回到原文</h2>
+        <p>对完答案后，按下面这张表回到对应小节。别只重读解析——解析是结论，原文里的推演过程才是你真正缺的那一块。</p>
+        <table class="tbl">
+          <tr><th>题号</th><th>复习页</th><th>该回看什么</th></tr>
+          <tr><td>Q1–Q2</td><td><a href="../topics/m2-01-rl.html">《强化学习总览》</a></td><td>评价性 vs 指导性反馈；稀疏、延迟、带噪；信用分配</td></tr>
+          <tr><td>Q3–Q7</td><td><a href="../topics/m2-02-mdp.html">《MDP》</a></td><td>五元组；马尔可夫性；γ 与有效视野；V/Q；贝尔曼备份与价值迭代</td></tr>
+          <tr><td>Q8</td><td><a href="../topics/m2-03-explore.html">《探索与利用》</a></td><td>遗憾的定义；UCB 的「乐观面对不确定性」；固定 ε 为何线性遗憾</td></tr>
+          <tr><td>Q9–Q10</td><td><a href="../topics/m2-04-qlearn.html">《Q-Learning》</a></td><td>TD 目标与 TD 误差；自举；off-policy 与 SARSA 的差别</td></tr>
+          <tr><td>Q11–Q14</td><td><a href="../topics/m2-05-pg.html">《策略梯度》</a></td><td>log 技巧；基线为何无偏；重要性采样的方差；熵正则的取舍</td></tr>
+          <tr><td>Q15</td><td><a href="../topics/m2-01-rl.html">《强化学习总览》</a> 第五节</td><td>token=动作、prompt+前缀=状态、整段回答=轨迹、末尾打分=奖励</td></tr>
+        </table>
+
+        <div class="recap">
+          <h3>复盘清单</h3>
+          <ul>
+            <li>错 1–2 题：回看对应小节，确认是「名词记混」还是「推演断链」。</li>
+            <li>错 3–5 题：把 MDP 五元组默写一遍，再用自己的例子填一次。</li>
+            <li>错 6 题以上：别急着做下一模块。回到第 14 课的网格实验，亲手跑一次价值迭代，比读三遍公式有用。</li>
+            <li>无论分数：能用自己的话解释「为什么减去基线不引入偏差」，才算真正过了策略梯度这一关。</li>
+          </ul>
+        </div>
+
+      </article>
+      <aside class="lt-toc" id="lt-toc"></aside>
+    </div>
+    <nav class="lt-pager" id="lt-pager"></nav>
+  </main>
+</div>
+<script src="../assets/katex/katex.min.js"></script>
+<script src="../assets/katex/auto-render.min.js"></script>
+<script src="../assets/course.js"></script>
+<script>
+/* ============ 第一部分 ============ */
+LT.quiz('q1', {
+  questions: [
+    { q: '强化学习与监督学习最本质的反馈差别是？', opts: ['RL 的样本一定更少', '监督学习给「应该输出什么」的指导性反馈，RL 只给「这次有多好」的评价性反馈', 'RL 没有损失函数'], a: 1,
+      why: '指导性反馈直接给出目标输出，损失能逐维指出方向；评价性反馈只有一个标量，模型必须自己推断哪些动作贡献了得分。样本多少、有没有损失函数都不是本质区别。' },
+    { q: '一段 500 字的回答只在结尾拿到一个分数。这首先造成什么困难？', opts: ['显存不够', '信用分配：不知道几百个 token 里哪些该为这个分数负责', '奖励一定是负的'], a: 1,
+      why: '奖励稀疏且延迟，最终分数与中间每个动作之间没有直接标注。平摊、折扣、优势函数都是不同的「分配功劳」假设；这也是过程奖励模型存在的理由。' },
+    { q: '下列哪一项<strong>不属于</strong> MDP 的五元组？', opts: ['状态集 \\( S \\)', '转移概率 \\( P(s\'\\mid s,a) \\)', '策略 \\( \\pi(a\\mid s) \\)', '折扣因子 \\( \\gamma \\)'], a: 2,
+      why: '五元组是 \\( (S,A,P,R,\\gamma) \\)：状态、动作、转移、奖励、折扣。策略是「待求的解法」，不是问题定义的一部分——同一个 MDP 可以有不同的策略。' },
+    { q: '「马尔可夫性」的确切含义是？', opts: ['环境一定是确定性的', '给定当前状态，历史不再提供关于未来的额外信息', '奖励只取决于当前动作'], a: 1,
+      why: '马尔可夫性是对状态表示的假设：\\( P(s_{t+1}\\mid s_t,a_t) \\) 已经包含预测未来所需的全部信息。它让价值函数只依赖状态，贝尔曼方程才能递归。环境仍可以是随机的。' },
+    { q: '折扣因子从 0.9 调到 0.99，最直接的影响是？', opts: ['有效视野变长，价值迭代收敛变慢', '有效视野变短，收敛变快', '动作空间变大'], a: 0,
+      why: '有效视野约 \\( 1/(1-\\gamma) \\)：0.9 约 10 步，0.99 约 100 步。贝尔曼算子的压缩率就是 γ，γ 越接近 1，每轮误差缩得越慢，收敛轮数越多。' },
+    { q: '\\( Q(s,a) \\) 与 \\( V(s) \\) 的区别是？', opts: ['Q 只用于连续动作', 'Q 是「先做动作 a、之后按策略走」的期望回报；V 是「直接按策略走」的期望回报', 'V 一定大于 Q'], a: 1,
+      why: 'Q 多了一个「先选哪个动作」的条件，因此能直接比较同一状态下不同动作的优劣；V 是对动作按策略平均后的结果。二者关系是 \\( V(s)=\\sum_a\\pi(a\\mid s)Q(s,a) \\)。' },
+    { q: '价值迭代的一轮「同步备份」具体做什么？', opts: ['只更新起点一个格子', '用当前 V 算出每个状态所有动作的 Q，取最大值作为该状态的新 V，全部算完再一起替换', '随机挑一个状态改成奖励值'], a: 1,
+      why: '同步更新要求用同一份旧 V 计算所有状态的新值，避免「先算的格子」影响「后算的格子」。这正是贝尔曼最优备份 \\( V_{k+1}(s)=\\max_a\\sum_{s\'}P(s\'\\mid s,a)[R+\\gamma V_k(s\')] \\)。' }
+  ]
+});
+
+/* ============ 第二部分 ============ */
+LT.quiz('q2', {
+  questions: [
+    { q: 'UCB 选择「均值 + 置信半径」最大的动作，这个加号体现了什么？', opts: ['计算上的简化', '乐观面对不确定性：样本少的动作可能被低估，值得再给一次机会', '对差动作的惩罚'], a: 1,
+      why: '上界代表「这个动作可能有多好」。取上界最大者，等于优先投资「不确定但可能更优」的动作。用减号会惩罚不确定动作，探索会消失。' },
+    { q: 'Q-learning 的更新目标 \\( r+\\gamma\\max_{a\'}Q(s\',a\') \\) 中，括号里的 \\( \\text{目标}-Q(s,a) \\) 叫什么？', opts: ['回报', 'TD 误差 \\( \\delta \\)', '优势'], a: 1,
+      why: '它是时序差分误差：实际看到的「一步奖励 + 下一状态估计」减去原来的预测。正的 δ 表示比预期好，负的表示比预期差；α 决定把估计往目标挪多快。' },
+    { q: 'Q-learning 与 SARSA 的目标差异，导致了什么性质差异？', opts: ['Q-learning 是 on-policy，SARSA 是 off-policy', 'Q-learning 用 max，学最优策略（off-policy）；SARSA 用实际下一动作，学带探索噪声的行为策略（on-policy）', '两者完全等价'], a: 1,
+      why: 'Q-learning 的目标假设下一步会选最好的动作，与产生数据的行为策略可以不同，所以 off-policy；SARSA 的目标用行为策略真正选中的 a′，目标与行为一致，所以 on-policy，会把探索风险算进价值里。' },
+    { q: '策略梯度里的 log 技巧，本质上在做什么？', opts: ['把奖励变成可导的', '把「轨迹概率的梯度」改写成「概率 × log 概率的梯度」，于是可以用采样平均估计', '自动调整学习率'], a: 1,
+      why: '恒等式 \\( \\nabla P=P\\nabla\\log P \\)。奖励仍不可导，但不再需要对它求导；只要算出选中动作的 log 概率，就能用回报/优势加权构造梯度估计。' },
+    { q: '减去一个只依赖状态的基线 \\( b(s) \\)，为什么不会引入偏差？', opts: ['因为 b(s) 很小', '因为 \\( \\mathbb{E}_{a\\sim\\pi}[\\nabla\\log\\pi(a\\mid s)]=0 \\)，减去的项期望为零', '因为基线等于回报'], a: 1,
+      why: '\\( \\sum_a\\pi(a\\mid s)=1 \\) 对参数求导为 0，所以 \\( \\mathbb{E}[\\nabla\\log\\pi]=0 \\)。减去 b(s) 只改变每项的大小，不改变均值；它降低方差，让「比平均好多少」成为真正的学习信号。' },
+    { q: '重要性采样用旧策略数据估计新策略梯度，最大的风险是？', opts: ['均值一定有偏', '比值 \\( \\pi/\\mu \\) 的方差会随策略偏离迅速变大，少数样本可能主导估计', '只能用于离散动作'], a: 1,
+      why: '恒等式本身是无偏的，但权重 \\( \\pi/\\mu \\) 在策略偏离后可能出现极大值，导致估计方差爆炸。PPO 的 clip、KL 约束、限制更新轮数，都是在控制这个比值。' },
+    { q: '熵正则 \\( +\\beta\\mathcal{H}(\\pi) \\) 的主要作用是？', opts: ['让奖励变大', '防止策略过早锁死在少数动作上，保持探索与多样性；β 过大则不够果断', '保证梯度为零'], a: 1,
+      why: '熵衡量动作分布的分散程度。加熵奖励会抑制「赢家通吃」，让策略在早期保留多种可能，避免一次幸运采样把概率永久推死。但 β 太大会让策略一直接近均匀，期望回报上不去。' },
+    { q: '把 LLM 的 RLHF 建成 MDP，下面哪组对应正确？', opts: ['状态 = 下一个 token，动作 = prompt', '状态 = prompt + 已生成前缀，动作 = 下一个 token，奖励通常在回答结束时给', '状态 = 奖励分数，动作 = 整段回答'], a: 1,
+      why: '状态必须包含决策所需的全部信息，即 prompt 加已生成前缀；动作是下一个 token；一整段回答是轨迹；奖励模型在结束时打分（常再逐 token 扣 KL）。正因为 token 采样不可导，RLHF 才必须用策略梯度。' }
+  ]
+});
+</script>
+</body>
+</html>

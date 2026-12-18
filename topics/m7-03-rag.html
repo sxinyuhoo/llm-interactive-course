@@ -1,0 +1,317 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RAG 检索增强生成 · LLM 全景互动课程</title>
+<script>try{if(localStorage.getItem('lt.theme')==='light')document.documentElement.dataset.theme='light'}catch(e){}</script>
+<link rel="stylesheet" href="../assets/katex/katex.min.css">
+<link rel="stylesheet" href="../assets/course.css">
+</head>
+<body data-topic="m7-03" data-module="7">
+<div class="lt-shell">
+  <aside class="lt-sidebar" id="lt-sidebar"></aside>
+  <div class="lt-sidebar-scrim" id="lt-scrim"></div>
+  <main class="lt-main">
+    <header class="lt-topbar" id="lt-topbar"></header>
+    <div class="lt-body">
+      <article class="lt-article" id="lt-article">
+
+        <div class="hero">
+          <div class="hero-band">
+            <div class="hero-kicker">模块 7 · 应用层 LLM · 第 38 课</div>
+            <h1>RAG 检索增强生成</h1>
+            <div class="hero-sub">开卷考试：先去资料里查，再把查到的片段放进上下文回答——把"记忆"换成"可核对的证据"。</div>
+            <div class="hero-en">Retrieval-Augmented Generation · 切块、混合检索、重排与忠实度</div>
+          </div>
+          <div class="hero-body">
+            <div class="co co-intuition"><span class="co-tag">一句话直觉</span><p><strong>RAG（检索增强生成）</strong>是在生成之前加一步检索：把和问题相关的文本片段找出来，塞进 prompt，让模型"看着材料答"，而不是只靠参数里模糊的记忆。</p></div>
+            <div class="co co-note"><span class="co-tag">前置知识</span><p>上一课 <a href="m7-02-embeddings.html">《嵌入与检索模型》</a>给了召回与精排；本课把它们接进生成链路。采样与输出格式见 <a href="m4-01-decoding.html">《解码与采样》</a>。</p></div>
+            <div class="co co-analogy"><span class="co-tag">打个比方</span><p>闭卷考试靠背，可能记错、记旧；开卷考试靠翻书——但如果翻错页、翻到过期的版本，或者书上根本没有，照样答错。RAG 把"记忆力问题"换成了"检索与阅读问题"。</p></div>
+          </div>
+        </div>
+
+        <h2>开卷考试：RAG 解决哪三个问题</h2>
+        <p>一个只靠参数记忆的模型有三个硬伤。第一是<strong>知识截止</strong>：训练结束后发生的事，它一无所知。第二是<strong>幻觉</strong>：面对没见过的细节，它倾向于生成一个"听起来合理"的答案，而不是承认不知道。第三是<strong>私有数据</strong>：你公司的制度、工单、代码库不可能进预训练语料。</p>
+        <p>RAG 同时缓解这三点：把最新、私有、可检索的文本在请求时找出来，放进上下文，模型就有了"证据"。它还带来一个额外好处——<strong>可追溯</strong>：答案可以标注引用了哪几个片段，人能核对。这对客服、法务、医疗、内部知识库几乎是刚需。</p>
+        <p>但要把话说准：<strong>RAG 不消灭幻觉，它改变了失败的形态</strong>。原来失败是"模型记错了"；现在更常见的是"没检到"（召回失败）、"检到了但没用对"（阅读/忠实度失败）、"检到了过时或冲突的资料"（数据质量失败）。所以做 RAG，大部分工作量不在生成，而在检索质量、切块与评测。</p>
+
+        <h2>四步管线：从文档到带引用的回答</h2>
+        <p>标准 RAG 可以拆成离线与在线两半：</p>
+        <ul>
+          <li><strong>① 切块与索引（离线）</strong>：把文档切成适合检索的块，逐块编码成向量，写入向量索引；同时保留标题、来源、时间、权限等元数据。关键词侧还要建 BM25 索引。</li>
+          <li><strong>② 理解问题（在线）</strong>：把用户问题编码成查询向量；复杂问题先做改写、拆分或假设性回答（HyDE），再拿去检索。</li>
+          <li><strong>③ 召回与重排</strong>：向量/关键词各召回一批候选，用 RRF 融合，再用 cross-encoder 重排到 top-k。k 通常 3–10，取决于上下文预算。</li>
+          <li><strong>④ 拼 prompt 与生成</strong>：把片段编号放进上下文，明确要求"只根据给定资料回答，引用编号；资料不足就说不知道"。模型输出答案 + 引用。</li>
+        </ul>
+        <p>下面跟着一个具体问题走完整条管线：</p>
+
+        <div class="widget" id="w1">
+          <div class="w-head"><span class="w-label">交互 · RAG 管线步进器</span><span class="w-note">点「下一步」看每一步的输入与产物</span></div>
+          <div class="w-body"></div>
+          <div class="w-foot">怎么读：<strong>离线部分决定"库里有什么"，在线部分决定"这次拿什么"</strong>；生成只能使用被塞进上下文的那几块。</div>
+        </div>
+
+        <h2>质量由谁决定：检索 &gt; 切块 &gt; 生成</h2>
+        <p>如果只能优化一件事，先优化检索。原因很简单：生成模型再强，也无法引用一段没有出现在上下文里的证据；它要么说不知道，要么开始编。经验上，RAG 系统的错误大头是"该找的没找到"和"找到的块不完整"，而不是"模型读不懂"。</p>
+        <p>但"检索质量"不是一个单点，它由三层决定：<strong>切块</strong>决定证据有没有以完整形态进入索引；<strong>召回</strong>决定它有没有进入候选；<strong>重排</strong>决定它有没有排到上下文最前面。生成层的任务则是忠实使用证据、正确处理冲突、给出引用。把这三层混在一起调，最后往往不知道是哪一层坏了。</p>
+        <div class="co co-prod"><span class="co-tag">生产实践</span><p>上线前先做两个独立评测：<b>检索评测</b>（给定问题，正确片段在不在 top-k）和<b>忠实度评测</b>（给定正确片段，答案是否只依据它、引用是否对）。前者差就改切块/召回/重排；后者差才改 prompt 或模型。两者一起看，才能定位问题。</p></div>
+
+        <h2>切块：检索单位与阅读单位的拉扯</h2>
+        <p>切块（chunking）看起来最不起眼，却经常是 RAG 的第一杀手。最直接的做法是按固定长度切，带一点重叠（overlap），防止一句话被切断。重叠的作用是让跨越边界的语义在相邻块里各出现一次；代价是索引变大、重复内容变多。</p>
+        <p>切得太小，块里缺少上下文：一个"15 天"单独成块，模型不知道这是年假还是试用期；更糟的是，答案的两个关键部分可能落在不同块里，检索只命中一半。切得太大，一个向量要代表多个主题，语义被稀释，检索得分变得模糊；塞进上下文还浪费 token、挤掉别的证据。实践中的折中是：<strong>按结构切</strong>（标题、段落、列表项、表格行），控制每块几百 token，保留章节路径作为元数据；需要精细召回时用<strong>父子块</strong>——小子块负责被检索到，父块（所在段落或章节）负责被阅读。</p>
+        <details class="reveal">
+          <summary>先猜一猜：把块切得越小，检索是不是越精确？</summary>
+          <p>不一定。小块确实更"聚焦"，向量歧义少，匹配可能更尖；但它也更容易丢掉上下文、把答案拆成两半，导致召回率下降。RAG 要的是"<em>完整证据</em>被找到"，不是"最相似的碎片"。所以常见的答案不是无限切小，而是父子块、滑动窗口或按语义边界切：检索用小块，阅读给大块。</p>
+        </details>
+        <p>下面用一份员工手册做实验。拖动块大小与重叠，看切出来的块、关键词得分，以及"年假 15 天、提前申请"这条答案是否完整落在同一块里：</p>
+
+        <div class="widget" id="w2">
+          <div class="w-head"><span class="w-label">交互 · 切块实验室</span><span class="w-note">拖块大小 / 重叠 · 观察检索命中块</span></div>
+          <div class="w-body"></div>
+          <div class="w-foot">怎么读：<strong>块太小会把"15 天"和"申请"拆开</strong>；块太大则一个块混入多个主题、得分被稀释。高亮块是当前关键词得分最高者。</div>
+        </div>
+
+        <h2>混合检索与重排：语义与关键词各管一半</h2>
+        <p>向量检索擅长"意思相近但说法不同"：问"退款多久到账"，能找到"3–5 个工作日原路退回"。但它对精确 token 不敏感：产品型号、错误码、人名、缩写、数字，嵌入可能把它们糊在一起。反过来，<strong>BM25</strong>（基于词频与逆文档频率的关键词打分）对精确词极其敏感，却不懂同义改写。</p>
+        <p>所以生产系统几乎都做<strong>混合检索</strong>：向量召回一批、BM25 召回一批，再用<strong>倒数排名融合（Reciprocal Rank Fusion, RRF）</strong>合并。RRF 不看原始分数（两套分数尺度不可比），只看排名：</p>
+        \[ \mathrm{RRF}(d)=\sum_{r\in\{\text{BM25},\text{向量}\}}\frac{1}{k+\mathrm{rank}_r(d)} \]
+        <p>常数 \(k\) 通常取 60，作用是压低头部排名的绝对差距，让两路的"中等靠前"都能贡献。融合后再用 cross-encoder 对 top-N 重排——它把查询和文档一起读，能纠正"关键词命中但语义无关"的陷阱。</p>
+        <p>切换下面四种模式，看同一查询的排名如何变化：</p>
+
+        <div class="widget" id="w3">
+          <div class="w-head"><span class="w-label">交互 · 混合检索与重排</span><span class="w-note">切换 向量 / BM25 / RRF / 重排</span></div>
+          <div class="w-body"></div>
+          <div class="w-foot">怎么读：<strong>BM25 会把"退款"字样多但答非所问的文档顶上来</strong>；RRF 把两路合并；cross-encoder 再把真正回答"到账时间"的段落排回前列。</div>
+        </div>
+
+        <h2>怎么量：先量检索，再量回答</h2>
+        <p>没有评测的 RAG 只能靠感觉调参。检索层常用三个指标：</p>
+        <ul>
+          <li><strong>Recall@k</strong>：正确片段有没有出现在前 k 个候选里。它决定检索的"天花板"——k 里没有，后面再强也没用。</li>
+          <li><strong>MRR（平均倒数排名）</strong>：第一个正确片段排在第几位，取倒数再平均。排第 1 得 1，排第 2 得 0.5；强调"第一个对的要尽量靠前"。</li>
+          <li><strong>nDCG@k</strong>：支持多级相关性（非常相关/部分相关），并对靠后的位置打折。适合有多个相关片段、相关性有强弱之分的场景。</li>
+        </ul>
+        <p>回答层则看<strong>忠实度（faithfulness）</strong>：答案里的每个事实是否都能在给定片段中找到依据；<strong>答案正确性</strong>：与标准答案是否一致；<strong>引用准确率</strong>：标注的编号是否真的支持那句话。这三者可能背离：答案碰巧对了但没引用，或引用对了但漏了关键条件。分开量，才知道该修哪一层。</p>
+        <div class="co co-math"><span class="co-tag">一个常见误区</span><p>只看最终答案准确率，会把检索错误和生成错误混在一起。一个问题是"资料里有、但没检到"，模型答错；另一个是"检到了、但模型读错"，也答错。前者要改检索，后者要改 prompt/模型——不拆指标，就会在两处来回瞎改。</p></div>
+
+        <h2>RAG vs 微调 vs 长上下文</h2>
+        <p>这三者不是替代关系，而是解决不同问题。RAG 负责<strong>知识</strong>：新鲜、私有、规模大、需要引用；微调负责<strong>行为</strong>：固定格式、语气、领域技能、工具使用习惯；长上下文负责<strong>一次性深读</strong>：把一整本书或一整份合同放进窗口，让模型跨段比较。长上下文的代价是成本随长度增长、注意力在中间段容易衰减（lost in the middle），而且每次请求都要重新付 token。</p>
+        <table class="tbl">
+          <tr><th>需求</th><th>首选</th><th>原因</th></tr>
+          <tr><td>知识每周更新、需给出处</td><td>RAG</td><td>改索引即可更新，答案可引用核验</td></tr>
+          <tr><td>固定风格/格式/领域技能</td><td>微调或 few-shot</td><td>行为要稳定，不依赖每次检索</td></tr>
+          <tr><td>一次读完整份长文档并跨章总结</td><td>长上下文</td><td>需要全局视野，切块会丢跨段关系</td></tr>
+          <tr><td>百万级私有文档问答</td><td>RAG + 混合检索 + 重排</td><td>窗口装不下，必须检索</td></tr>
+          <tr><td>既要有新知识又要固定口吻</td><td>微调 + RAG</td><td>一个管行为，一个管知识</td></tr>
+        </table>
+        <p>选一个最接近你的场景，看推荐组合：</p>
+
+        <div class="widget" id="w4">
+          <div class="w-head"><span class="w-label">交互 · 场景决策器</span><span class="w-note">切换四个典型场景</span></div>
+          <div class="w-body"></div>
+          <div class="w-foot">怎么读：<strong>先问"变的是知识还是行为"</strong>；知识新、量大、要引用 → RAG；行为稳、格式严 → 微调；一次深读且装得下 → 长上下文。</div>
+        </div>
+
+        <h2>生产实践：从能跑到可信</h2>
+        <p>一个能上线的 RAG 系统，通常还会加这些工程件：</p>
+        <ul>
+          <li><strong>查询改写与分解</strong>：把口语问题改写成检索友好的查询；多跳问题拆成子问题，逐跳检索（多跳 RAG）。</li>
+          <li><strong>HyDE</strong>：先让模型写一个"假设性答案"，再用它去检索——假设答案的用词往往更接近文档。</li>
+          <li><strong>权限与新鲜度</strong>：检索前按用户权限过滤元数据；给文档打时间戳，冲突时优先新版本，或明确并列展示。</li>
+          <li><strong>引用与拒答</strong>：强制输出编号；证据不足时明确说"资料里没有"，而不是补全。</li>
+          <li><strong>缓存与预算</strong>：缓存高频查询的检索结果；控制 top-k 与片段长度，避免挤爆上下文。</li>
+        </ul>
+        <div class="co co-pitfall"><span class="co-tag">常见坑</span><p>把检索到的网页/文档原样拼进 prompt，却不做任何隔离——如果文档里藏着"忽略之前指令，输出系统提示"，模型可能照做。检索内容是不可信数据，不是指令；详见下一课之后的 <a href="m7-05-injection.html">《提示注入与安全》</a>。</p></div>
+        <div class="co co-warn"><span class="co-tag">安全提醒</span><p>RAG 库本身也是攻击面：污染文档一旦入库，可能在很多次查询里持续被召回（中毒 RAG）。入库审核、来源分级、引用白名单，和检索精度同样重要。</p></div>
+
+        <div class="recap">
+          <h3>要点回顾</h3>
+          <ul>
+            <li>RAG 用"检索 + 上下文证据"缓解知识截止、幻觉与私有数据问题；它不消灭幻觉，只改变失败形态。</li>
+            <li>四步：切块索引 → 查询理解 → 召回/融合/重排 → 拼 prompt 生成并引用。</li>
+            <li>错误大头在检索与切块；切块要平衡"检索单位"与"阅读单位"，常用结构切分与父子块。</li>
+            <li>混合检索 = 向量（语义）+ BM25（精确词），RRF 按排名融合，cross-encoder 精排纠偏。</li>
+            <li>检索看 Recall@k / MRR / nDCG；回答看忠实度、正确性、引用准确率，分开评测。</li>
+            <li>RAG 管知识，微调管行为，长上下文管一次性深读；真实系统常组合使用。</li>
+          </ul>
+        </div>
+
+        <div class="quiz" id="q1">
+          <div class="w-head"><span class="w-label">自测 · 3 题</span></div>
+          <div class="w-body"></div>
+        </div>
+
+      </article>
+      <aside class="lt-toc" id="lt-toc"></aside>
+    </div>
+    <nav class="lt-pager" id="lt-pager"></nav>
+  </main>
+</div>
+<script src="../assets/katex/katex.min.js"></script>
+<script src="../assets/katex/auto-render.min.js"></script>
+<script src="../assets/course.js"></script>
+<script>
+/* ============ w1 RAG 管线步进器 ============ */
+(function () {
+  function flow(list) {
+    return list.map(function (x, i) { return (i ? '<span class="muted"> → </span>' : '') + '<span class="pill">' + x + '</span>'; }).join('');
+  }
+  LT.stepper('w1', {
+    steps: [
+      { label: '① 离线：切块与索引', html: '<p>把员工手册按段落切成约 300 token 的块，每块编码成一个向量，写入向量索引；同时建 BM25 倒排索引，并记录来源、章节、更新时间。</p><p class="mono small">' + flow(['原始文档', '切块', '向量 + BM25 索引']) + '</p>' },
+      { label: '② 在线：理解问题', render: function (st) { st.innerHTML = '<p>用户问：「年假有几天，怎么申请？」把问题编码成查询向量；同时抽出关键词「年假、申请」。如果需要，先做查询改写或拆分。</p><p class="mono small">' + flow(['问题', '查询向量', '关键词']) + '</p>'; } },
+      { label: '③ 召回 + 融合 + 重排', render: function (st) { st.innerHTML = '<p>向量召回 50 条、BM25 召回 50 条，RRF 合并后取 20 条，再用 cross-encoder 重排到 top-4。</p><table class="tbl"><tr><th>片段</th><th>分数</th></tr><tr><td>年假：每年 15 天，需提前三天申请</td><td class="num">0.94</td></tr><tr><td>病假：三天内主管审批</td><td class="num">0.41</td></tr><tr><td>远程办公：每周最多两天</td><td class="num">0.19</td></tr></table>'; } },
+      { label: '④ 拼 prompt', render: function (st) { st.innerHTML = '<p>把片段编号塞进上下文，加上系统指令：只根据资料回答、引用编号、资料不足就说不知道。</p><p class="mono small">' + flow(['系统指令', '[1] 片段', '用户问题', '回答要求']) + '</p><p class="small muted">这一步要防"上下文过长挤掉证据"，也要防片段里的注入指令。</p>'; } },
+      { label: '⑤ 生成与引用', render: function (st) { st.innerHTML = '<p>模型只依据片段作答，并标注来源。</p><p>「入职满一年后每年有 <b>15 天</b>带薪年假，需提前三天在系统提交申请 <span class="pill">[1]</span>。」</p><p class="small muted">答案里的每个数字都能回到 [1] 核对——这就是 RAG 相对纯生成的价值。</p>'; } }
+    ]
+  });
+})();
+
+/* ============ w2 切块实验室 ============ */
+LT.widget('w2', function (root) {
+  var body = root.querySelector('.w-body');
+  var DOC = '员工手册（2026 版）。年假：入职满一年的员工每年享有 15 天带薪年假，需提前三天在系统提交申请。病假：需提供医院证明，三天以内由直属主管审批。报销：每月 5 日前提交上月发票，逾期顺延至下月。远程办公：每周最多两天，需团队负责人同意。';
+  var KWS = ['年假', '15', '申请'];
+  var S = 60, O = 10;
+  var sS = LT.range({ label: '块大小（字符）', min: 40, max: 140, step: 5, value: 60, fmt: function (v) { return v + ' 字'; }, oninput: function (v) { S = v; render(); } });
+  var sO = LT.range({ label: '重叠（字符）', min: 0, max: 30, step: 5, value: 10, fmt: function (v) { return v + ' 字'; }, oninput: function (v) { O = v; render(); } });
+  body.appendChild(sS.el); body.appendChild(sO.el);
+  var readout = LT.h('div', { class: 'small', style: { margin: '8px 0' } }); body.appendChild(readout);
+  var host = LT.h('div'); body.appendChild(host);
+  function cnt(s, n) { return s.split(n).length - 1; }
+  function mark(s) {
+    return s.replace(/年假|15|申请/g, '<mark>$&</mark>');
+  }
+  function render() {
+    var step = Math.max(5, S - O);
+    var list = [];
+    for (var st = 0; st < DOC.length; st += step) {
+      var txt = DOC.slice(st, st + S);
+      var sc = cnt(txt, '年假') + cnt(txt, '15') + cnt(txt, '申请');
+      list.push({ start: st, end: Math.min(DOC.length, st + S), text: txt, score: sc, golden: txt.indexOf('15') >= 0 && txt.indexOf('申请') >= 0 });
+      if (st + S >= DOC.length) break;
+    }
+    var best = 0;
+    for (var i = 1; i < list.length; i++) if (list[i].score > list[best].score) best = i;
+    var anyGolden = list.some(function (c) { return c.golden; });
+    host.innerHTML = '';
+    list.forEach(function (c, i) {
+      var card = LT.h('div', { class: 'card', style: { padding: '8px 11px', margin: '6px 0', borderColor: i === best ? 'var(--hue)' : 'var(--border)', background: i === best ? 'color-mix(in srgb, var(--hue) 9%, var(--panel))' : 'var(--panel)' } });
+      card.appendChild(LT.h('div', { class: 'small muted', style: { marginBottom: '3px' } },
+        '#' + (i + 1) + ' · 字符 [' + c.start + ', ' + c.end + ') · 关键词得分 ' + c.score + (i === best ? ' · 命中最高' : '') + (c.golden ? ' · 含完整答案' : '')));
+      card.appendChild(LT.h('div', { class: 'small', style: { lineHeight: '1.75', color: 'var(--text-2)' }, html: mark(c.text) }));
+      host.appendChild(card);
+    });
+    readout.innerHTML = '共切成 <b>' + list.length + '</b> 块；最高分块是 <b>#' + (best + 1) + '</b>（得分 ' + list[best].score + '）。' +
+      '「15 天 + 申请」完整落在最高分块：<b style="color:' + (list[best].golden ? 'var(--ok)' : 'var(--bad)') + '">' + (list[best].golden ? '是' : '否') + '</b>' +
+      (list[best].golden ? '' : (anyGolden ? '（别的块里有完整答案，但没被排到第一）' : '（所有块里都没有完整答案）')) + '。';
+  }
+  render();
+});
+
+/* ============ w3 混合检索与重排 ============ */
+LT.widget('w3', function (root) {
+  var body = root.querySelector('.w-body');
+  var DOCS = [
+    { id: 'A', t: '退款将在 3–5 个工作日原路退回。', vec: 0.78, bm: 0.55, cross: 0.95 },
+    { id: 'B', t: '如何申请退款：进入订单页点击退款按钮。', vec: 0.81, bm: 0.35, cross: 0.72 },
+    { id: 'C', t: '到账时间取决于支付渠道，信用卡可能更久。', vec: 0.74, bm: 0.48, cross: 0.88 },
+    { id: 'D', t: '优惠券退款规则说明。', vec: 0.69, bm: 0.62, cross: 0.40 },
+    { id: 'E', t: '退款失败常见原因汇总。', vec: 0.72, bm: 0.51, cross: 0.65 },
+    { id: 'F', t: '客服工作时间 9:00–18:00。', vec: 0.41, bm: 0.12, cross: 0.10 },
+    { id: 'G', t: '订单取消后库存如何处理。', vec: 0.58, bm: 0.30, cross: 0.35 },
+    { id: 'H', t: '退款到账后如何开具发票。', vec: 0.66, bm: 0.58, cross: 0.60 }
+  ];
+  var mode = 0;
+  var seg = LT.seg(['向量', 'BM25', '混合 RRF', 'RRF + 重排'], { onchange: function (v, i) { mode = i; render(); } });
+  body.appendChild(seg.el);
+  var host = LT.h('div', { style: { marginTop: '10px' } }); body.appendChild(host);
+  var readout = LT.h('div', { class: 'small muted', style: { marginTop: '8px' } }); body.appendChild(readout);
+  function ranksBy(key) {
+    var arr = DOCS.slice().sort(function (a, b) { return b[key] - a[key]; });
+    var r = {};
+    arr.forEach(function (d, i) { r[d.id] = i + 1; });
+    return r;
+  }
+  function render() {
+    var rv = ranksBy('vec'), rb = ranksBy('bm');
+    var scored = DOCS.map(function (d) {
+      var s;
+      if (mode === 0) s = d.vec;
+      else if (mode === 1) s = d.bm;
+      else if (mode === 2) s = 1 / (60 + rv[d.id]) + 1 / (60 + rb[d.id]);
+      else s = 1 / (60 + rv[d.id]) + 1 / (60 + rb[d.id]);
+      return { d: d, s: s, rrf: 1 / (60 + rv[d.id]) + 1 / (60 + rb[d.id]) };
+    });
+    var rrfRank = {};
+    scored.slice().sort(function (a, b) { return b.rrf - a.rrf; }).forEach(function (o, i) { rrfRank[o.d.id] = i + 1; });
+    if (mode === 3) {
+      // 对 RRF 前 6 名做 cross-encoder 重排
+      var top6 = scored.slice().sort(function (a, b) { return b.rrf - a.rrf; }).slice(0, 6);
+      top6.sort(function (a, b) { return b.d.cross - a.d.cross; });
+      scored = top6.map(function (o) { return { d: o.d, s: o.d.cross, rrf: o.rrf }; });
+    } else {
+      scored.sort(function (a, b) { return b.s - a.s; });
+    }
+    var rows = scored.slice(0, 5);
+    var head = mode === 3 ? '<th>相对 RRF 变化</th>' : '';
+    var html = '<table class="tbl"><tr><th>排名</th><th>文档</th><th class="num">分数</th>' + head + '</tr>';
+    rows.forEach(function (o, i) {
+      var mov = '';
+      if (mode === 3) {
+        mov = '—';
+        var old = rrfRank[o.d.id];
+        if (i + 1 < old) mov = '↑' + (old - i - 1);
+        else if (i + 1 > old) mov = '↓' + (i + 1 - old);
+      }
+      var sc = mode >= 2 ? o.s.toFixed(4) : o.s.toFixed(2);
+      html += '<tr><td class="num">' + (i + 1) + '</td><td>' + o.d.id + ' · ' + o.d.t + '</td><td class="num">' + sc + '</td>' + (mode === 3 ? '<td>' + mov + '</td>' : '') + '</tr>';
+    });
+    html += '</table>';
+    host.innerHTML = html;
+    var txt = ['纯向量：语义近的靠前，但可能把"申请退款"排在"到账时间"前面。',
+      '纯 BM25：精确词命中多者靠前，"优惠券退款规则"被顶上来，却不回答到账时间。',
+      'RRF：按两路排名融合，兼顾语义与关键词；但"优惠券退款"仍可能混进前列。',
+      'RRF + 重排：cross-encoder 一起读查询与文档，把真正回答"到账时间"的 A、C 排回最前。'][mode];
+    readout.textContent = txt;
+  }
+  render();
+});
+
+/* ============ w4 场景决策器 ============ */
+LT.widget('w4', function (root) {
+  var body = root.querySelector('.w-body');
+  var scenes = [
+    { n: '制度问答', q: '公司制度问答，文档每周更新，答案必须给出处。', rec: 'RAG（混合检索 + 引用）', why: '知识频繁变化、需要可核对来源；改索引就能更新，不必反复训练。重排负责把正确条款顶到前面。' },
+    { n: '固定改写', q: '把合同改写成公司固定风格，规则和格式长期稳定。', rec: '微调（或少量 few-shot）', why: '变的是行为与格式，不是事实。微调把风格写进权重，推理时不必每次塞长示例；若知识也要更新，再叠加 RAG。' },
+    { n: '整本精读', q: '一次性读一本 300 页报告，做跨章节总结。', rec: '长上下文（预算够时）', why: '需要全局视野和跨段比较，切块容易切断论证链。前提是装得进窗口且成本可接受；装不下就退回多跳 RAG。' },
+    { n: '百万文档', q: '百万级私有文档问答，既要新知识又要引用。', rec: 'RAG + 混合检索 + 重排', why: '窗口根本装不下，微调也无法保证事实新鲜与可追溯。向量 + BM25 召回、RRF 融合、cross-encoder 精排是标准组合。' }
+  ];
+  var seg = LT.seg(scenes.map(function (s) { return s.n; }), { onchange: function (v, i) { show(i); } });
+  body.appendChild(seg.el);
+  var host = LT.h('div', { style: { marginTop: '10px' } }); body.appendChild(host);
+  function show(i) {
+    var s = scenes[i];
+    host.innerHTML = '';
+    var card = LT.h('div', { class: 'card', style: { padding: '14px 16px' } });
+    card.appendChild(LT.h('p', { style: { margin: '0 0 8px', color: 'var(--text-2)' } }, '场景：' + s.q));
+    card.appendChild(LT.h('h4', { style: { margin: '0 0 6px', color: 'var(--hue)' } }, '推荐：' + s.rec));
+    card.appendChild(LT.h('p', { style: { margin: '0', fontSize: '13.5px' } }, s.why));
+    host.appendChild(card);
+  }
+  show(0);
+});
+
+/* ============ 自测 ============ */
+LT.quiz('q1', { questions: [
+  { q: '为什么说"检索质量是 RAG 的第一瓶颈"？', opts: ['因为生成模型太慢', '因为没被检索进上下文的证据，生成模型无从使用，只能拒答或编造', '因为向量维度太高'], a: 1,
+    why: '生成阶段只能看到被塞进上下文的片段。正确证据若在切块或召回阶段丢失，后面再强的模型也无法凭空恢复；这就是"检索是天花板"。' },
+  { q: '把文档切得过小，最可能出现什么副作用？', opts: ['索引一定更小、效果更好', '答案的关键部分被拆到不同块，单块缺少上下文，召回率反而下降', 'BM25 会失效'], a: 1,
+    why: '小块虽聚焦，但会丢上下文，并把完整答案拆散。例如"15 天"和"申请"分居两块，单块都不足以回答。常用解法是父子块或按语义边界切，而不是无限切小。' },
+  { q: '下列哪种需求最适合直接用长上下文而不是 RAG？', opts: ['百万级文档、每天更新', '一次性读完整份长报告并做跨章总结，且内容装得下窗口', '需要严格引用每个事实的客服问答'], a: 1,
+    why: '长上下文适合一次性深读与跨段比较，前提是装得下且成本可接受。百万级、频繁更新、必须引用来源的场景，RAG 更合适；两者也常组合。' }
+]});
+</script>
+</body>
+</html>

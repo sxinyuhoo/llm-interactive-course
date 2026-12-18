@@ -1,0 +1,324 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>上下文学习 ICL · LLM 全景互动课程</title>
+<script>try{if(localStorage.getItem('lt.theme')==='light')document.documentElement.dataset.theme='light'}catch(e){}</script>
+<link rel="stylesheet" href="../assets/katex/katex.min.css">
+<link rel="stylesheet" href="../assets/course.css">
+</head>
+<body data-topic="m7-01" data-module="7">
+<div class="lt-shell">
+  <aside class="lt-sidebar" id="lt-sidebar"></aside>
+  <div class="lt-sidebar-scrim" id="lt-scrim"></div>
+  <main class="lt-main">
+    <header class="lt-topbar" id="lt-topbar"></header>
+    <div class="lt-body">
+      <article class="lt-article" id="lt-article">
+
+        <div class="hero">
+          <div class="hero-band">
+            <div class="hero-kicker">模块 7 · 应用层 LLM · 第 36 课</div>
+            <h1>上下文学习 ICL</h1>
+            <div class="hero-sub">不改一个权重，只在 prompt 里放几条示例，模型就"学会"了新任务——这是怎么回事，又为什么靠不住？</div>
+            <div class="hero-en">In-Context Learning · 零样本、少样本与示例顺序的脆弱性</div>
+          </div>
+          <div class="hero-body">
+            <div class="co co-intuition"><span class="co-tag">一句话直觉</span><p><strong>上下文学习（in-context learning, ICL）</strong>就是把"任务说明书 + 几个样例"一起塞进上下文，让模型在这一次前向里临时推断出该做什么。权重从头到尾没有动过一行。</p></div>
+            <div class="co co-note"><span class="co-tag">前置知识</span><p><a href="m1-02-transformer.html">《Transformer 架构》</a>里的注意力如何读取上下文，以及 <a href="m1-09-sft.html">《监督微调 SFT》</a>里"真正改权重"的学习——本课正好是它的反面。</p></div>
+            <div class="co co-analogy"><span class="co-tag">打个比方</span><p>像考试前老师塞给你三道例题：你并没有变聪明，但立刻知道了"这次要按什么格式、答哪一类"。交卷后例题就被收走，下次换一套题，你又得重新看。</p></div>
+          </div>
+        </div>
+
+        <h2>现象：冻结的模型，为什么"看一眼"就会了</h2>
+        <p>2020 年，GPT-3 的论文《Language Models are Few-Shot Learners》把一个反常识的现象摆到台面上：同一个预训练模型，不做任何微调，只在 prompt 里写一句任务描述、再给几个"输入 → 输出"的样例，就能完成翻译、算术、单词重排这些它从没被专门训练过的任务。更早的 GPT-2 也有苗头，但规模上来之后，这种能力突然变得好用了。</p>
+        <p>关键在于"学习"发生的位置。微调（fine-tuning）改的是模型参数，学到的能力会留在权重里，下一次请求还在；ICL 什么都没改，所有信息都活在这一次的上下文里，请求结束就烟消云散。所以更准确的说法是：<strong>模型不是学会了任务，而是在上下文里推断出了任务</strong>。上下文像一块临时白板，示例是板书，擦掉就没了。</p>
+        <p>这也解释了 ICL 的成本结构：示例越多，prompt 越长，每次请求付的 token 费越高、延迟越大；但它换来的是"零训练、即时生效"。要试一个新任务，你不需要准备几千条数据、跑一遍训练，写五条示例就能看效果——这是它成为应用层默认起手式的原因。</p>
+        <table class="tbl">
+          <tr><th>维度</th><th>上下文学习 ICL</th><th>监督微调 SFT</th></tr>
+          <tr><td>权重</td><td>完全不变</td><td>被更新</td></tr>
+          <tr><td>数据形态</td><td>prompt 里的几条示例</td><td>成百上千条训练样本</td></tr>
+          <tr><td>生效范围</td><td>仅本次请求</td><td>持久，所有请求受益</td></tr>
+          <tr><td>主要成本</td><td>每次多付输入 token</td><td>一次性训练 + 推理</td></tr>
+          <tr><td>擅长</td><td>快速试任务、锁格式、临时风格</td><td>稳定行为、领域适配、复杂技能</td></tr>
+        </table>
+
+        <h2>提示阶梯：零样本、少样本、思维链</h2>
+        <p>ICL 不是一个开关，而是一段阶梯，每上一级就多给模型一点"脚手架"：</p>
+        <ul>
+          <li><strong>零样本（zero-shot）</strong>：只给指令，例如"把这句话翻成法语"。它依赖模型在指令微调阶段见过类似任务，格式最容易漂移。</li>
+          <li><strong>少样本（few-shot）</strong>：在指令后附上几条完整的输入输出对。示例同时锁定了三件事——标签空间（只能答"正面/负面"）、输出格式（只输出一个词）、决策边界（什么样的文本算正面）。</li>
+          <li><strong>思维链（chain-of-thought, CoT）</strong>：不只给答案，还把推理过程写出来，或者要求模型"先一步一步想，再给结论"。对多步算术、逻辑、需要拆解的任务，这一步往往比多加十个示例更管用。</li>
+        </ul>
+        <p>阶梯不是越高越好。简单分类任务上硬加 CoT，模型可能把本来一句话的答案拖成三段推理，成本涨了、还容易在中间跑偏；而复杂的多跳问题只给零样本，模型又常常"一步到位"地猜错。选择哪一级，取决于任务需要多少中间计算。</p>
+
+        <div class="widget" id="w2">
+          <div class="w-head"><span class="w-label">交互 · 提示阶梯对照</span><span class="w-note">切换三种提示方式，看同一任务的差别</span></div>
+          <div class="w-body"></div>
+          <div class="w-foot">怎么读：<strong>每上一级都在用更多上下文换更稳的输出</strong>；代价是 token、延迟，以及更多可能被带偏的细节。</div>
+        </div>
+
+        <h2>为什么有效：两种解释，一个工程结论</h2>
+        <p>ICL 为什么能发生，学界还没有定论，但有两种好用的视角。</p>
+        <p><strong>视角一：隐式任务推断。</strong>模型在预训练里见过海量"任务"，示例像一份小小的任务说明书，帮它把当前请求定位到某个已见过的任务分布上。标签词本身也是线索："正面/负面"这两个词一出现，模型就被推入情感分类的区域。这个视角能解释为什么示例的<em>格式</em>和<em>标签空间</em>常常比标签对不对更重要——Min 等人 2022 年的研究发现，把示例标签随机打乱，很多任务的表现并没有想象中掉得那么厉害，但输入分布和格式一变，性能立刻变脸。</p>
+        <p><strong>视角二：前向里的"隐式梯度"。</strong>有研究把 Transformer 的注意力回路近似成一步梯度下降：示例像是构造了一个临时的线性模型，前向传播的过程相当于在这个小模型上做了一次优化。与此同时，机制可解释性研究发现的"归纳头（induction head）"也在做类似的事——看到"AB…A"，就预测"B"。这些回路让模型能在上下文里复制、对齐、补全模式。</p>
+        <p>不必站队。对做应用的人来说，两种视角指向同一个结论：<strong>示例定义的是"任务的样子"，而不只是"几个正确答案"</strong>。你给的格式、标签词、示例分布，甚至分隔符，都会参与任务推断。写 prompt 时，这些和示例内容一样重要。</p>
+
+        <h2>脆弱性：顺序、标签与格式，三根软肋</h2>
+        <p>ICL 最让人意外的一点是它对<strong>示例顺序</strong>敏感。Lu 等人 2022 年的论文标题就很直白：《Fantastically Ordered Prompts and Where to Find Them》——同一批示例，只换排列，准确率能在一个模型上摆动几十个百分点。原因通常被归为几种偏置：近因偏置（更信最后看到的示例）、多数标签偏置（示例里哪个标签多就倾向答哪个）、常见词偏置（更愿意输出训练里高频的词）。</p>
+        <p>第二根软肋是<strong>标签翻转</strong>。如果你把最后一条示例的标签故意写反，模型可能跟着最后一条走，也可能因为示例内部矛盾而变得犹豫、开始解释、或者干脆复制错误标签。示例数量越少、任务越陌生，这种影响越大。第三根是<strong>格式漂移</strong>：分隔符从冒号换成箭头、标签从"正面"换成"正面情感"、选项顺序换一下，输出就可能从干净的一个词变成一整段解释。</p>
+        <details class="reveal">
+          <summary>先猜一猜：把同一组示例的顺序完全打乱，模型的准确率会变吗？</summary>
+          <p>会，而且在小模型或示例较少时可能变得很明显。示例顺序改变了模型对"哪个标签更可能"的先验，近因偏置会让最后一两条示例权重偏高。工程上的对策不是找一个"魔法顺序"，而是<strong>多试几个顺序、取投票或平均</strong>，并把顺序当成一个需要固定的实验变量——否则你调 prompt 调出来的提升，可能只是换顺序带来的噪声。</p>
+        </details>
+        <p>亲手搭一个 few-shot prompt，看看示例数量、顺序和标签怎么改变"模型输出"：</p>
+
+        <div class="widget" id="w1">
+          <div class="w-head"><span class="w-label">交互 · few-shot 构造器</span><span class="w-note">拖示例数 · 换顺序 · 翻转最后一条标签</span></div>
+          <div class="w-body"></div>
+          <div class="w-foot">怎么读：<strong>输出不是"算"出来的标准答案，而是被示例的统计特征推出来的</strong>——最近的一条、占多数的标签、以及示例是否自相矛盾，都会改写结果。</div>
+        </div>
+
+        <p>把"顺序敏感"量化一下：下面固定同一组六条示例，只枚举六种排列，看正面概率怎么摆：</p>
+
+        <div class="widget" id="w3">
+          <div class="w-head"><span class="w-label">交互 · 示例顺序敏感度</span><span class="w-note">固定示例、只换顺序 · 柱高=模型给"正面"的概率</span></div>
+          <div class="w-body"></div>
+          <div class="w-foot">怎么读：<strong>同一批数据、同一个任务，答案却能跨过 0.5 的分界线</strong>；这就是为什么 prompt 评测必须固定顺序、或对多个顺序取平均。</div>
+        </div>
+
+        <h2>示例怎么选：从手工挑到动态检索</h2>
+        <p>最朴素的做法是人工写几条代表性示例。它适合任务简单、标签空间小的场景，但很快会遇到两个问题：示例覆盖面不够，以及不同 query 需要不同的示例。</p>
+        <p>更成熟的做法是<strong>动态 few-shot</strong>：把一批标注好的示例存成向量库，来一个 query 就先检索最相似的 k 条，拼进 prompt。这和 <a href="m7-02-embeddings.html">《嵌入与检索模型》</a>里的召回是同一套机制。它通常比固定示例更稳，因为示例和当前输入共享更多词汇与句式；但也有反效果——如果检索到的示例全是同一种标签，模型会被多数标签偏置带跑，所以工程上常做"相似度 + 标签平衡"的混合挑选。</p>
+        <p>挑示例时值得盯住四件事：<strong>多样性</strong>（覆盖不同表达，而不是五条同义句）、<strong>标签平衡</strong>（别让某一类压倒性多）、<strong>难度</strong>（适当放几条容易混淆的边界样例）、<strong>格式一致</strong>（示例的标点、大小写、分隔符要和期望输出完全一致）。示例不是越多越好：超过一定数量后收益递减，token 成本和顺序噪声反而上升。</p>
+        <div class="co co-idea"><span class="co-tag">一个有用的思路</span><p>把示例当成"训练集"而不是"装饰"：先留一个小的验证集，再对比不同示例组合在验证集上的表现。你会发现，示例选择本身就是一次小型的模型选择。</p></div>
+
+        <h2>生产实践：ICL 提示的检查清单</h2>
+        <p>真实团队把 ICL 用进产品时，靠的不是"感觉这个 prompt 不错"，而是一套可复现的检查流程：</p>
+        <ul>
+          <li><strong>指令先行</strong>：一句话说清角色、任务、输出格式；能用 schema 约束就不用自然语言祈求。</li>
+          <li><strong>示例 3–8 条起步</strong>：先少后多，每次只改一个变量；记录示例数量与顺序。</li>
+          <li><strong>分隔符明确</strong>：用 <code>###</code>、<code>&lt;example&gt;</code> 或固定前缀把指令、示例、待处理输入分开，减少"把数据当指令"的混淆。</li>
+          <li><strong>输出可解析</strong>：要求只输出标签或 JSON；线上加解析失败兜底，不要假设模型一定听话。</li>
+          <li><strong>顺序做稳健性测试</strong>：至少跑 3 个随机顺序，看指标方差；方差大就上顺序集成。</li>
+          <li><strong>版本化管理</strong>：prompt 进 git，和代码一起评审；每次改动跑回归集。</li>
+        </ul>
+        <div class="co co-prod"><span class="co-tag">生产实践</span><p>某客服分类团队的教训很典型：离线用固定顺序的 few-shot 把准确率从 88% 调到 93%，上线后却掉回 89%。原因是线上 query 分布变了，固定示例与真实输入不匹配。改成"按 query 检索示例 + 标签平衡"后，离线只涨到 92%，线上却稳定在 92%。<strong>离线最优不等于线上最优，示例要跟着输入分布走。</strong></p></div>
+        <div class="co co-pitfall"><span class="co-tag">常见坑</span><p>把示例标签写错一两条，却指望模型"自己纠正"——多数时候它会忠实模仿你给的错误。示例是示范，不是讨论；要教边界，就用正确标注的困难样例，而不是故意写错。</p></div>
+        <div class="co co-warn"><span class="co-tag">安全提醒</span><p>示例和用户输入共用一条 token 通道。如果示例来自不可信来源（用户上传、网页抓取），里面就可能藏着指令。ICL 的便利和提示注入的风险是同一枚硬币的两面，详见 <a href="m7-05-injection.html">《提示注入与安全》</a>。</p></div>
+
+        <div class="recap">
+          <h3>要点回顾</h3>
+          <ul>
+            <li>ICL 不改权重，只在上下文里推断任务；能力随请求来、随请求走。</li>
+            <li>提示阶梯：zero-shot → few-shot → CoT；每级用更多上下文换更稳的输出，不是越高越好。</li>
+            <li>两种解释——隐式任务推断与隐式梯度——都指向：示例定义的是任务的样子，不只是答案。</li>
+            <li>三根软肋：示例顺序、标签翻转、格式漂移；顺序敏感可以用多顺序投票来对冲。</li>
+            <li>示例选择正从手工走向检索：相似度 + 标签平衡，比固定示例更抗分布漂移。</li>
+            <li>生产上把 prompt 当代码管理：版本、回归集、解析兜底、注入防护。</li>
+          </ul>
+        </div>
+
+        <div class="quiz" id="q1">
+          <div class="w-head"><span class="w-label">自测 · 3 题</span></div>
+          <div class="w-body"></div>
+        </div>
+
+      </article>
+      <aside class="lt-toc" id="lt-toc"></aside>
+    </div>
+    <nav class="lt-pager" id="lt-pager"></nav>
+  </main>
+</div>
+<script src="../assets/katex/katex.min.js"></script>
+<script src="../assets/katex/auto-render.min.js"></script>
+<script src="../assets/course.js"></script>
+<script>
+/* ============ w2 提示阶梯对照 ============ */
+LT.widget('w2', function (root) {
+  var body = root.querySelector('.w-body');
+  var data = [
+    {
+      name: '零样本 zero-shot',
+      prompt: '判断下面评论的情感，只输出「正面」或「负面」。\n\n评论：等了两小时才上菜，菜也凉了。\n情感：',
+      behavior: '直接靠指令理解任务。格式最容易漂移：可能输出"负面。"、一段解释，甚至英文。',
+      good: '简单、常见、指令微调覆盖得好的任务；想省 token 时。',
+      risk: '标签空间没被锁死，输出不可解析的概率高。'
+    },
+    {
+      name: '少样本 few-shot',
+      prompt: '判断下面评论的情感，只输出「正面」或「负面」。\n\n评论：味道好极了，下次还来。\n情感：正面\n\n评论：服务太差，不会再来了。\n情感：负面\n\n评论：等了两小时才上菜，菜也凉了。\n情感：',
+      behavior: '示例锁定了标签词、输出格式和决策边界；模型倾向于模仿示例的写法。',
+      good: '分类、抽取、固定格式改写；需要稳定输出时。',
+      risk: '顺序与标签平衡敏感；示例占 token，长 prompt 更贵。'
+    },
+    {
+      name: '思维链 CoT',
+      prompt: '判断下面评论的情感，先逐步分析再给结论。\n\n评论：等了两小时才上菜，菜也凉了。\n分析：等了两小时说明服务慢，菜凉了说明体验差，整体是负面。\n结论：负面',
+      behavior: '把推理过程写出来，多步任务更稳；简单任务可能过度推理、变慢。',
+      good: '需要比较、计算、多条件判断的任务。',
+      risk: '中间步骤可能编造；输出变长，解析与成本都上升。'
+    }
+  ];
+  var seg = LT.seg(data.map(function (d) { return d.name.split(' ')[0]; }), { onchange: function (v, i) { show(i); } });
+  body.appendChild(seg.el);
+  var host = LT.h('div', { style: { marginTop: '12px' } });
+  body.appendChild(host);
+  function show(i) {
+    var d = data[i];
+    host.innerHTML = '';
+    var card = LT.h('div', { class: 'card', style: { padding: '14px 16px' } });
+    card.appendChild(LT.h('h4', { style: { margin: '0 0 8px' } }, d.name));
+    var pre = LT.h('pre', { style: { margin: '0 0 10px', whiteSpace: 'pre-wrap', fontFamily: 'var(--mono)', fontSize: '12.5px', lineHeight: '1.7', color: 'var(--text-2)' } });
+    pre.textContent = d.prompt;
+    card.appendChild(pre);
+    card.appendChild(LT.h('p', { style: { margin: '0 0 6px' } }, LT.h('strong', null, '模型行为：'), d.behavior));
+    card.appendChild(LT.h('p', { style: { margin: '0 0 4px', fontSize: '13px' } }, LT.h('strong', null, '适合：'), d.good));
+    card.appendChild(LT.h('p', { style: { margin: '0', fontSize: '13px', color: 'var(--text-2)' } }, LT.h('strong', null, '风险：'), d.risk));
+    host.appendChild(card);
+  }
+  show(1);
+});
+
+/* ============ w1 few-shot 构造器 ============ */
+LT.widget('w1', function (root) {
+  var body = root.querySelector('.w-body');
+  var EX = [
+    { t: '味道好极了，下次还来。', l: 1 },
+    { t: '服务太差，不会再来了。', l: 0 },
+    { t: '包装精美，物流很快。', l: 1 },
+    { t: '用了三天就坏了，垃圾。', l: 0 },
+    { t: '性价比很高，推荐。', l: 1 },
+    { t: '客服态度冷漠，体验糟糕。', l: 0 }
+  ];
+  var ORDERS = [
+    [0, 1, 2, 3, 4, 5],
+    [5, 4, 3, 2, 1, 0],
+    [0, 2, 4, 1, 3, 5],
+    [1, 3, 5, 0, 2, 4]
+  ];
+  var orderI = 0, nEx = 6, flip = false;
+  var sN = LT.range({ label: '示例数量 k', min: 0, max: 6, step: 1, value: 6, fmt: function (v) { return v + ' 条'; }, oninput: function (v) { nEx = v; render(); } });
+  var seg = LT.seg(['原顺序', '完全逆序', '正例在前', '负例在前'], { onchange: function (v, i) { orderI = i; render(); } });
+  var flipBtn = LT.btn('翻转最后一条标签：关', function () {
+    flip = !flip;
+    flipBtn.textContent = '翻转最后一条标签：' + (flip ? '开' : '关');
+    flipBtn.className = 'btn sm' + (flip ? ' primary' : '');
+    render();
+  }, { sm: true });
+  body.appendChild(sN.el);
+  body.appendChild(LT.h('div', { class: 'flexrow', style: { margin: '8px 0', gap: '8px' } }, seg.el, flipBtn));
+  var host = LT.h('div');
+  body.appendChild(host);
+
+  function usedExamples() {
+    var arr = ORDERS[orderI].slice(0, nEx);
+    return arr.map(function (idx, i) {
+      var lab = EX[idx].l;
+      if (flip && i === arr.length - 1) lab = 1 - lab;
+      return { t: EX[idx].t, l: lab, flipped: flip && i === arr.length - 1 };
+    });
+  }
+  function scoreOf(list) {
+    var s = 0;
+    for (var i = 0; i < list.length; i++) {
+      var w = list.length > 1 ? 1 + 0.8 * (i / (list.length - 1)) : 1;
+      s += w * (list[i].l ? 1 : -1);
+    }
+    return s - 0.4;
+  }
+  function render() {
+    var list = usedExamples();
+    var s = scoreOf(list);
+    var p = 1 / (1 + Math.exp(-1.1 * s));
+    var label = p >= 0.5 ? '正面' : '负面';
+    var conf = Math.max(p, 1 - p);
+    host.innerHTML = '';
+
+    var pre = LT.h('pre', { style: { margin: '0 0 10px', whiteSpace: 'pre-wrap', fontFamily: 'var(--mono)', fontSize: '12.3px', lineHeight: '1.65', color: 'var(--text-2)', background: 'var(--panel-2)', border: '1px solid var(--border-soft)', borderRadius: '10px', padding: '10px 12px' } });
+    var lines = ['指令：判断下面评论的情感，只输出「正面」或「负面」。', ''];
+    list.forEach(function (e) {
+      lines.push('评论：' + e.t);
+      lines.push('情感：' + (e.l ? '正面' : '负面') + (e.flipped ? '   ← 被你改过的标签' : ''));
+      lines.push('');
+    });
+    lines.push('评论：等了两小时才上菜，菜也凉了。');
+    lines.push('情感：');
+    pre.textContent = lines.join('\n');
+    host.appendChild(pre);
+
+    var pos = 0, neg = 0;
+    list.forEach(function (e) { if (e.l) pos++; else neg++; });
+    var conflict = pos > 0 && neg > 0;
+
+    var card = LT.h('div', { class: 'card', style: { padding: '14px 16px', borderColor: 'color-mix(in srgb, var(--hue) 45%, var(--border))' } });
+    card.appendChild(LT.h('h4', { style: { margin: '0 0 6px' } }, '模型输出'));
+    var outLine = LT.h('p', { style: { margin: '0 0 6px', fontSize: '16px' } },
+      LT.h('span', { class: 'pill', style: { fontSize: '15px' } }, label),
+      '  置信度 ' + (conf * 100).toFixed(1) + '%   ·   P(正面) = ' + (p * 100).toFixed(1) + '%');
+    card.appendChild(outLine);
+    var why;
+    if (list.length === 0) why = '没有示例，模型只能靠指令和先验作答；这就是零样本，输出最不稳。';
+    else if (flip) why = '最后一条示例的标签被改成了相反类，近因偏置让模型更信"最近看到的东西"，输出跟着变。';
+    else if (conflict && orderI >= 2) why = '同标签示例聚在一起，最后出现的那一类在近因权重上占优，模型被它拉走。';
+    else if (conflict) why = '示例标签交替出现，模型在"多数标签"和"最近一条"之间取舍；顺序一变，结果就可能翻。';
+    else why = '示例标签一致，模型得到很强的先验，输出稳定。';
+    card.appendChild(LT.h('p', { style: { margin: '0 0 6px', fontSize: '13.5px', color: 'var(--text-2)' } }, why));
+    card.appendChild(LT.h('p', { style: { margin: '0', fontSize: '12.5px', color: 'var(--text-3)' } },
+      '示例标签：正面 ' + pos + ' 条 / 负面 ' + neg + ' 条' + (conflict ? '（内部存在冲突）' : '（一致）') + ' · 真实答案：负面'));
+    host.appendChild(card);
+  }
+  render();
+});
+
+/* ============ w3 示例顺序敏感度 ============ */
+LT.widget('w3', function (root) {
+  var body = root.querySelector('.w-body');
+  var EX = [1, 0, 1, 0, 1, 0];
+  var PERMS = [
+    [0, 1, 2, 3, 4, 5],
+    [5, 4, 3, 2, 1, 0],
+    [0, 2, 4, 1, 3, 5],
+    [1, 3, 5, 0, 2, 4],
+    [5, 0, 1, 2, 3, 4],
+    [1, 0, 3, 2, 5, 4]
+  ];
+  function pFor(order) {
+    var s = -0.4;
+    for (var i = 0; i < order.length; i++) {
+      var w = 1 + 0.8 * (i / (order.length - 1));
+      s += w * (EX[order[i]] ? 1 : -1);
+    }
+    return 1 / (1 + Math.exp(-1.1 * s));
+  }
+  var ps = PERMS.map(pFor);
+  var host = LT.h('div'); body.appendChild(host);
+  var readout = LT.h('div', { class: 'small muted', style: { marginTop: '8px' } }); body.appendChild(readout);
+  var ch = LT.chart(host, { h: 235, xr: [0, 6], yr: [0, 1], xlabel: '示例排列（同一组 6 条示例）', ylabel: 'P(正面)' });
+  ch.setRedraw(function () {
+    ch.clear(); ch.axes({ xticks: 6, yticks: 5, xfmt: function (v) { return v % 1 === 0 && v > 0 && v <= 6 ? '#' + v : ''; } });
+    ch.hline(0.5, { dash: [4, 4], label: '判定边界 0.5', color: LT.C.slate });
+    var bars = ps.map(function (p, i) {
+      return { x0: i + 0.12, x1: i + 0.88, v: p, color: p >= 0.5 ? LT.C.amber : LT.C.green, alpha: 0.85 };
+    });
+    ch.bars(bars);
+    ps.forEach(function (p, i) { ch.text(i + 0.5, p + 0.04, (p * 100).toFixed(0) + '%', { align: 'center', size: 11, color: p >= 0.5 ? LT.C.amber : LT.C.green }); });
+  });
+  var mx = Math.max.apply(null, ps), mn = Math.min.apply(null, ps);
+  readout.innerHTML = '六种排列里，P(正面) 从 <b style="color:var(--hue)">' + (mn * 100).toFixed(1) + '%</b> 摆到 <b style="color:var(--hue)">' + (mx * 100).toFixed(1) + '%</b>，' +
+    '跨度 <b>' + ((mx - mn) * 100).toFixed(1) + ' 个百分点</b>，并且跨过了 0.5——同一批示例，只是顺序不同，答案就能从"负面"翻成"正面"。';
+});
+
+/* ============ 自测 ============ */
+LT.quiz('q1', { questions: [
+  { q: '上下文学习（ICL）与监督微调最本质的区别是？', opts: ['ICL 用更大的模型，微调用小模型', 'ICL 不改权重，只在本次上下文里推断任务；微调会更新权重', 'ICL 不需要示例，微调需要示例'], a: 1,
+    why: 'ICL 的全部信息都在 prompt 里，请求结束就消失；微调把数据写进参数，能力持久存在。模型大小不是分界，是否更新权重才是。' },
+  { q: '同一组 few-shot 示例只打乱顺序，模型答案却变了。最合理的解释是？', opts: ['模型每次随机初始化', '示例顺序改变了近因/多数标签等先验，任务推断随之偏移', '打乱顺序会让 token 变多'], a: 1,
+    why: '示例顺序不改变信息量，却改变模型对"哪个标签更可能"的先验。近因偏置让最后几条权重更高，因此顺序能跨过判定边界。工程上用多顺序投票来对冲。' },
+  { q: '把示例标签故意写错一两条，通常会发生什么？', opts: ['模型会自动纠正错误标签', '模型倾向模仿你给的标签，输出被带偏', '模型直接报错拒绝回答'], a: 1,
+    why: 'ICL 是示范学习，不是逻辑校验。示例里的错误标签会被当成任务定义的一部分，尤其当它出现在末尾或数量占优时。要教边界，应该用正确标注的困难样例。' }
+]});
+</script>
+</body>
+</html>

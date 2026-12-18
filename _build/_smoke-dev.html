@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>冒烟测试 · LLM 全景互动课程</title>
+<script>try{if(localStorage.getItem('lt.theme')==='light')document.documentElement.dataset.theme='light'}catch(e){}</script>
+<link rel="stylesheet" href="../assets/katex/katex.min.css">
+<link rel="stylesheet" href="../assets/course.css">
+</head>
+<body data-topic="m1-02" data-module="1">
+<div class="lt-shell">
+  <aside class="lt-sidebar" id="lt-sidebar"></aside>
+  <div class="lt-sidebar-scrim" id="lt-scrim"></div>
+  <main class="lt-main">
+    <header class="lt-topbar" id="lt-topbar"></header>
+    <div class="lt-body">
+      <article class="lt-article" id="lt-article">
+        <div class="hero">
+          <div class="hero-band">
+            <div class="hero-kicker">模块 1 · LLM 训练管线</div>
+            <h1>冒烟测试页</h1>
+            <div class="hero-sub">验证外壳、组件与数学渲染。</div>
+          </div>
+        </div>
+        <h2>第一节</h2>
+        <p>正文段落，公式测试 \(\mathrm{softmax}(x_i)=\frac{e^{x_i}}{\sum_j e^{x_j}}\) 行内与显示式：</p>
+        \[ \mathrm{Attention}(Q,K,V)=\mathrm{softmax}\!\left(\frac{QK^\top}{\sqrt{d_k}}\right)V \]
+        <div class="widget" id="w-t">
+          <div class="w-head"><span class="w-label">交互 · 图表</span><span class="w-note">冒烟</span></div>
+          <div class="w-body"></div>
+          <div class="w-foot">测试脚注。</div>
+        </div>
+        <h2>第二节</h2>
+        <div class="quiz" id="q-t">
+          <div class="w-head"><span class="w-label">自测</span></div>
+          <div class="w-body"></div>
+        </div>
+      </article>
+      <aside class="lt-toc" id="lt-toc"></aside>
+    </div>
+    <nav class="lt-pager" id="lt-pager"></nav>
+  </main>
+</div>
+<script src="../assets/katex/katex.min.js"></script>
+<script src="../assets/katex/auto-render.min.js"></script>
+<script src="../assets/course.js"></script>
+<script>
+LT.widget('w-t', function(root){
+  var body = root.querySelector('.w-body');
+  var ch = LT.chart(body, {h:200, xr:[0,10], yr:[0,1], xlabel:'x', ylabel:'y'});
+  ch.setRedraw(function(){ ch.clear(); ch.axes(); ch.line([[0,0],[5,.5],[10,1]], {color:LT.C.cyan}); ch.dot(5,.5,{color:LT.C.amber,r:5}); });
+});
+LT.quiz('q-t', {questions:[
+  {q:'1 + 1 = ?', opts:['2','3','不知道'], a:0, why:'测试解析。'},
+  {q:'本课程支持什么主题？', opts:['仅浅色','深色/浅色切换'], a:1, why:'右上角可切换。'}
+]});
+</script>
+</body>
+</html>

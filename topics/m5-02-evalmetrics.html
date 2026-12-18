@@ -1,0 +1,364 @@
+<!doctype html>
+<html lang="zh-CN" data-module="5">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>评测指标 · LLM 全景互动课程</title>
+<script>try{if(localStorage.getItem('lt.theme')==='light')document.documentElement.dataset.theme='light'}catch(e){}</script>
+<link rel="stylesheet" href="../assets/katex/katex.min.css">
+<link rel="stylesheet" href="../assets/course.css">
+</head>
+<body data-topic="m5-02" data-module="5">
+<div class="lt-shell">
+  <aside class="lt-sidebar" id="lt-sidebar"></aside>
+  <div class="lt-sidebar-scrim" id="lt-scrim"></div>
+  <main class="lt-main">
+    <header class="lt-topbar" id="lt-topbar"></header>
+    <div class="lt-body">
+      <article class="lt-article" id="lt-article">
+
+        <div class="hero">
+          <div class="hero-band">
+            <div class="hero-kicker">模块 5 · 模型评测 · 第 33 课</div>
+            <h1>评测指标</h1>
+            <div class="hero-sub">把「好」变成能计算、能比较的数字——但每个数字都自带一副近视镜。</div>
+            <div class="hero-en">Evaluation Metrics · 困惑度、P/R/F1、pass@k、BLEU 与胜率各自在量什么</div>
+          </div>
+          <div class="hero-body">
+            <div class="co co-intuition"><span class="co-tag">一句话直觉</span><p>没有万能的「准确率」。每个指标只回答一个很窄的问题：模型对文本有多不惊讶？该找的找到了吗？多试几次能做对吗？和参考答案重叠多少？评委更喜欢谁？</p></div>
+            <div class="co co-note"><span class="co-tag">前置知识</span><p><a href="m5-01-evalmethod.html">上一课《评测方法论》</a>的置信区间与污染问题；第 1 课的交叉熵「负对数似然」。本课把这些量做成可计算的指标。</p></div>
+            <div class="co co-analogy"><span class="co-tag">打个比方</span><p>像体检不能只量体温：体温计、血压计、血糖仪各管一件事，用体温判断血糖必然出错。指标的价值不在「多准」，而在<strong>你清楚它测的是什么</strong>。</p></div>
+          </div>
+        </div>
+
+        <h2>指标地图：先问它在量什么</h2>
+        <p>评测指标可以按「离模型多近」排成一条谱：最靠内的是<strong>内在指标</strong>（困惑度，直接看模型给文本分配的概率）；往外是<strong>任务指标</strong>（答对没有、实体抽对没有）；再往外是<strong>重叠指标</strong>（和参考文本的 n-gram 重合）；更外面是<strong>语义/学习型指标</strong>（用另一个模型判断意思像不像）；最外面是<strong>人/评委偏好</strong>（成对胜率、Elo）。越往外越接近「人觉得好不好」，但越贵、越主观、越容易被偏见污染；越往内越便宜、越客观，但离产品目标越远。</p>
+        <table class="tbl">
+          <tr><th>指标</th><th>量的是什么</th><th>典型场景</th><th>看不到什么</th></tr>
+          <tr><td>困惑度 PPL</td><td>对真实文本的平均惊讶程度</td><td>预训练、语言流畅度、领域适应</td><td>是否正确、是否有用、是否听了指令</td></tr>
+          <tr><td>EM / F1</td><td>短答案是否匹配、部分重合多少</td><td>抽取、分类、事实问答</td><td>开放式表达、长回答质量</td></tr>
+          <tr><td>pass@k</td><td>多采样几次能否至少对一次</td><td>代码、数学、可验证任务</td><td>第一次就对的稳定性（要看 pass@1）</td></tr>
+          <tr><td>BLEU / ROUGE</td><td>与参考文本的 n-gram 重叠</td><td>机器翻译、摘要（历史用法）</td><td>同义改写、事实正确性、流畅度</td></tr>
+          <tr><td>BERTScore / 嵌入相似</td><td>语义向量层面的接近程度</td><td>改写、语义相似、无参考评估</td><td>事实细节、数字、否定翻转</td></tr>
+          <tr><td>胜率 / Elo</td><td>评委或用户更喜欢谁</td><td>聊天助手、开放式生成</td><td>偏见（位置/长度/风格）与真实能力</td></tr>
+        </table>
+        <div class="co co-pitfall"><span class="co-tag">常见坑</span><p>拿一个指标去打所有场景：用 BLEU 评聊天回答，用困惑度宣称模型更会做题，或用整体准确率掩盖长尾类别的崩塌。指标错配比模型差更隐蔽。</p></div>
+
+        <h2>困惑度：平均惊讶程度的指数</h2>
+        <p>困惑度（perplexity, PPL）是平均交叉熵的指数：</p>
+        \[ \mathrm{PPL}=\exp\!\left(-\frac{1}{N}\sum_{i=1}^{N}\ln p_\theta(x_i\mid x_{&lt;i})\right) \]
+        <p>读法：模型每一步平均在多少个「差不多可能」的候选之间犹豫。平均损失 1.0 时 PPL≈2.72，损失 2.3 时约 10，损失 3 时约 20。损失越低，模型对文本的预测越准。它在预训练阶段很常用，因为不需要标签、可以滑过海量文本连续监测。</p>
+        <p>但困惑度有三条硬边界。第一，<strong>与分词器绑定</strong>：同一段中文，词表大小不同，每 token 的平均损失就不同，PPL 不可跨分词器比较（这也是为什么跨模型比 PPL 常常没意义）。第二，<strong>领域偏移</strong>：在代码上算新闻模型的 PPL，只会得到一个巨大的数字，说明不了模型「笨」。第三，<strong>不测有用性</strong>：一个只会复述高频套话的模型可能在某些文本上 PPL 很低，却不会回答问题；重复文本还可能被人为压低 PPL。</p>
+        <details class="reveal">
+          <summary>先猜一猜：模型 A 的困惑度比 B 低，是否说明 A 回答问题时更可靠？</summary>
+          <p>不能这样推。PPL 只测「给真实文本续概率」，不测指令遵循、事实正确、推理链条，也不测多轮对话。A 可能更擅长模仿语料风格，却在数学题上错得更多。要判断回答质量，得用任务指标、评委或人评。</p>
+        </details>
+
+        <h2>正确率家族：EM、F1 与混淆矩阵</h2>
+        <p>短答案任务最直接的指标是<strong>精确匹配（exact match, EM）</strong>：归一化后（大小写、空白、标点、冠词）和参考答案完全一致才算对。它干脆，但对格式极敏感——「北京」和「北京市」在 EM 里一个是错。需要部分分时用 token 级 <strong>F1</strong>：把预测与参考答案都切成词，算重叠比例。</p>
+        <p>分类与抽取任务绕不开<strong>混淆矩阵</strong>：真正例 TP（该抓且抓到）、假正例 FP（不该报却报了）、假负例 FN（该抓却漏了）、真负例 TN（没报也对）。从四个格子长出三个常用数：</p>
+        \[ P=\frac{TP}{TP+FP},\qquad R=\frac{TP}{TP+FN},\qquad F_1=\frac{2PR}{P+R} \]
+        <p><strong>精确率 P</strong> 回答「报出来的东西里有多少是对的」，<strong>召回率 R</strong> 回答「该找的东西找到了多少」，F1 是两者的调和平均——任何一边太低都会把 F1 拉下来。整体准确率 \((TP+TN)/\text{总数}\) 在类别极不平衡时会骗人：如果 99% 的样本都是负例，模型全报负也能拿 99% 准确率，召回率却是 0。所以类别不平衡时要看每个类别的 P/R/F1，以及宏平均（各类等权）与微平均（按样本加权）的区别。</p>
+
+        <div class="widget" id="w1">
+          <div class="w-head"><span class="w-label">交互 · 混淆矩阵游乐场</span><span class="w-note">拖动 4 个滑块 · P/R/F1 实时重算</span></div>
+          <div class="w-body"></div>
+          <div class="w-foot">怎么读：<b>准确率被 TN 主导，F1 与召回盯住正例</b>。试着把 FN 拉大、TN 保持很大，看准确率和召回如何分道扬镳。</div>
+        </div>
+
+        <h2>pass@k：多试几次能不能做对</h2>
+        <p>代码生成里，我们常常不要求「第一次就写对」，而是给模型采样 \(n\) 次，看其中是否有通过单元测试的。若 \(n\) 个样本里有 \(c\) 个正确，问随机取 \(k\) 个里至少有一个正确的概率，就是 <strong>pass@k</strong>。直接算 \(1-(1-c/n)^k\) 是有偏的（把已观测比例当成真概率），标准做法是从有限样本做无偏估计：</p>
+        \[ \mathrm{pass@}k=\mathbb{E}\left[1-\frac{\binom{n-c}{k}}{\binom{n}{k}}\right] \]
+        <p>读法：\(\binom{n-c}{k}/\binom{n}{k}\) 是「从 \(n\) 个里抽 \(k\) 个全都错」的概率。\(k=1\) 时它退化成 \(c/n\)（也就是 pass@1）；\(k=n\) 时只要 \(c>0\) 就是 1。\(k\) 越大，pass@k 只会越高——所以比较时必须同时看 \(k\)、采样温度、\(n\) 和测试超时等协议，不能拿 A 的 pass@10 去笑 B 的 pass@1。</p>
+
+        <div class="widget" id="w2">
+          <div class="w-head"><span class="w-label">交互 · pass@k 计算器</span><span class="w-note">调 n、c、k · 实线为无偏估计，虚线为朴素估计</span></div>
+          <div class="w-body"></div>
+          <div class="w-foot">怎么读：<b>k 增大只会让「至少一次成功」的概率上升</b>；同时注意 pass@1（第一次就对的概率）才反映稳定性。</div>
+        </div>
+        <div class="co co-math"><span class="co-tag">为什么要有 k</span><p>pass@k 衡量的其实是「生成多样性 × 有验证器能挑出对的」这一组合：模型采样越多样，k 次里越可能撞对；但如果没有单元测试帮你筛，多样性不会变成可用产出。它是任务指标，不是纯粹的质量分数。</p></div>
+
+        <h2>生成质量：BLEU、ROUGE 与重叠的局限</h2>
+        <p>开放式生成早期靠和参考译文/摘要的 n-gram 重叠打分。<strong>BLEU</strong> 对 \(n=1..4\) 分别算修正精确率（每个 n-gram 的命中数最多取参考里出现过的次数，防止靠重复刷分），再取几何平均，乘一个长度惩罚项：候选比参考短就罚。用公式写是：</p>
+        \[ \mathrm{BLEU}=BP\cdot\exp\!\left(\frac{1}{4}\sum_{n=1}^{4}\ln p_n\right),\qquad BP=\begin{cases}1 & c\ge r\\ e^{1-r/c} & c&lt;r\end{cases} \]
+        <p><strong>ROUGE</strong> 更像召回导向：看参考里的 n-gram（或最长公共子序列）有多少被候选覆盖，常用于摘要。它们的共同问题是只认字面：同义改写、换语序、换量词都会让分数大跌；而把关键信息重复几遍、漏掉一个转折词，分数可能还不错。</p>
+
+        <div class="widget" id="w4">
+          <div class="w-head"><span class="w-label">交互 · BLEU 计算器：同一意思的三种写法</span><span class="w-note">切换候选句子 · 8 个参考词元，n=1..4</span></div>
+          <div class="w-body"></div>
+          <div class="w-foot">怎么读：<b>同义改写与语序调整会让 BLEU 直接归零</b>，而漏掉一个实词的句子仍有分数——这正是 BLEU 只能当「字面重叠探测」而不能当「意思对不对」的原因。</div>
+        </div>
+
+        <details class="reveal">
+          <summary>先猜一猜：为什么一条「意思完全正确但每个词都换了同义词」的译文，BLEU 可能是 0？</summary>
+          <p>因为 BLEU 取 1–4 元精度的几何平均，只要某一阶（比如 2-gram）一个都没匹配，\(\ln 0\) 就让整项归零。同义改写恰好会破坏相邻词对。这也是后来 BERTScore 这类语义指标出现的原因。</p>
+        </details>
+
+        <h2>语义指标与评委：离「人觉得好」更近一步</h2>
+        <p><strong>BERTScore</strong> 用上下文嵌入做词级贪心匹配，聚合出精确率、召回率和 F1：它奖励「意思相近的词」，但分辨不了数字错、否定翻转或细节伪造。嵌入相似度同理：两句话在向量空间很近，不代表其中一句的事实正确。学习型指标适合筛「明显跑偏」，不适合单独当最终结论。</p>
+        <p>对聊天与开放式任务，最终还是要靠<strong>成对偏好</strong>：胜率、Elo 或 Bradley–Terry 分数。LLM 评委（LLM-as-judge）能把这件事自动化，但必须承认它的偏见：同一对答案换顺序可能翻转，更长的回答、更漂亮的格式、同家族的文风都会加分。下面的演示固定一对答案：A 的真实质量略高，但 B 更长；拖动位置偏见与长度偏见，看结论怎样被扭转：</p>
+
+        <div class="widget" id="w3">
+          <div class="w-head"><span class="w-label">交互 · 评委偏见与顺序翻转</span><span class="w-note">拖两个偏见滑块 · 切换呈现顺序</span></div>
+          <div class="w-body"></div>
+          <div class="w-foot">怎么读：<b>同一对答案，只因谁先出现、谁更长，A 的胜率可以上下翻</b>；两条曲线在中间相交，交点附近最容易被顺序操纵。</div>
+        </div>
+
+        <p>除了质量，生产评测还要看两类「非质量」指标。<strong>效率</strong>：首 token 延迟、总延迟 p50/p95、每秒 token 数、每次请求成本。<strong>安全</strong>：攻击成功率（ASR）与过度拒绝率要成对报——只压 ASR 容易把模型训成「什么都拒绝」；内容场景还要看拒答风格是否自然。若任务需要「知道自己在猜」，还要加上校准指标（ECE、Brier），让置信度和正确率对得上。</p>
+        <table class="tbl">
+          <tr><th>场景</th><th>主指标</th><th>辅助指标</th><th>别只看</th></tr>
+          <tr><td>代码生成</td><td>测试通过率 / pass@1</td><td>pass@k、编译率、回归失败</td><td>BLEU、困惑度</td></tr>
+          <tr><td>事实问答</td><td>EM / token-F1</td><td>引用正确、拒答准确率</td><td>回答长度</td></tr>
+          <tr><td>分类与抽取</td><td>各类 F1、macro-F1</td><td>混淆矩阵、召回</td><td>整体 accuracy</td></tr>
+          <tr><td>翻译/摘要</td><td>人评或学习型指标</td><td>BLEU/ROUGE 作参照</td><td>BLEU 作为唯一结论</td></tr>
+          <tr><td>聊天助手</td><td>成对胜率（换序）</td><td>人工抽检、线上 A/B</td><td>单一 LLM 评委</td></tr>
+          <tr><td>安全</td><td>ASR、过度拒绝率</td><td>误报率、人工复核</td><td>单一安全分数</td></tr>
+        </table>
+
+        <h2>生产实践：把指标接进流水线</h2>
+        <p>真实团队的指标表通常很小：<strong>一个主指标 + 两三个护栏指标 + 若干切片</strong>。主指标对应要优化的决策（任务通过率、采纳率、胜率），护栏指标防止「优化一个、毁掉另一个」（延迟、成本、拒答率、安全事件）。每个指标都要写清口径：数据版本、prompt、解析规则、样本量、是否配对、CI 怎么算——口径文档比指标本身更重要。</p>
+        <p>自动化门禁的做法是：每次改动在有标注的 golden set 上跑一遍，只有主指标不降（或在 CI 内）、护栏指标不越线才允许进入离线评估下一轮；随后用线上 A/B 验证真实收益。指标异常时先看切片（哪个任务类型、哪种长度、哪种语言），再回去看单条 bad case，而不是盯着总分的第二位小数。</p>
+        <div class="co co-prod"><span class="co-tag">生产实践</span><p>指标不是越多越好。每多一个指标，团队就多一个「挑好看的那个报」的机会；先定主指标与护栏，再规定「主指标涨但护栏崩，不算改进」。</p></div>
+        <div class="co co-warn"><span class="co-tag">警惕</span><p>同一个 LLM 既当评委又当被测，或者只报一次顺序的胜率——这两件事都会让分数比真实情况好看。换序双评、跨家族评委、人工抽检，是成本最低的三道保险。</p></div>
+
+        <div class="recap">
+          <h3>要点回顾</h3>
+          <ul>
+            <li>指标是从「模型内部」到「人觉得好」的连续谱：越往外越贴目标，也越贵越主观。</li>
+            <li>困惑度是平均交叉熵的指数；受分词器与领域影响，不测正确性与指令遵循。</li>
+            <li>精确率管「报得准」，召回率管「找得全」，F1 是调和平均；类别不平衡时 accuracy 会骗人。</li>
+            <li>pass@k 用无偏估计 1 − C(n−c,k)/C(n,k)；k、n、温度都是协议的一部分。</li>
+            <li>BLEU/ROUGE 只认字面重叠，同义改写可归零；BERTScore 更语义但仍不判事实。</li>
+            <li>成对胜率与 Elo 更接近体验，但位置、长度、自我偏好会扭曲结论；换序双评与人工校准不可省。</li>
+          </ul>
+        </div>
+
+        <div class="quiz" id="qm502">
+          <div class="w-head"><span class="w-label">自测 · 3 题</span></div>
+          <div class="w-body"></div>
+        </div>
+
+      </article>
+      <aside class="lt-toc" id="lt-toc"></aside>
+    </div>
+    <nav class="lt-pager" id="lt-pager"></nav>
+  </main>
+</div>
+<script src="../assets/katex/katex.min.js"></script>
+<script src="../assets/katex/auto-render.min.js"></script>
+<script src="../assets/course.js"></script>
+<script>
+/* ============ w1 混淆矩阵游乐场 ============ */
+LT.widget('w1', function (root) {
+  var body = root.querySelector('.w-body');
+  var TP = 70, FP = 30, FN = 20, TN = 380;
+  function mk(label, val, min, max, step, set) {
+    return LT.range({ label: label, min: min, max: max, step: step, value: val, fmt: function (v) { return LT.fmt(v, 0); }, oninput: function (v) { set(v); draw(); } });
+  }
+  var sTP = mk('TP 真正例', 70, 0, 200, 5, function (v) { TP = v; });
+  var sFP = mk('FP 假正例', 30, 0, 200, 5, function (v) { FP = v; });
+  var sFN = mk('FN 假负例', 20, 0, 200, 5, function (v) { FN = v; });
+  var sTN = mk('TN 真负例', 380, 0, 800, 10, function (v) { TN = v; });
+  body.appendChild(sTP.el); body.appendChild(sFP.el); body.appendChild(sFN.el); body.appendChild(sTN.el);
+  var matHost = LT.h('div', { style: { marginTop: '8px' } }); body.appendChild(matHost);
+  var barHost = LT.h('div', { style: { marginTop: '10px' } }); body.appendChild(barHost);
+  var readout = LT.h('div', { class: 'small', style: { marginTop: '8px' } }); body.appendChild(readout);
+
+  function cell(label, val, kind) {
+    var bg;
+    if (kind === 'tp') bg = 'color-mix(in srgb, var(--ok) ' + Math.min(60, 12 + val / 4) + '%, transparent)';
+    else if (kind === 'tn') bg = 'color-mix(in srgb, var(--hue) ' + Math.min(45, 8 + val / 30) + '%, transparent)';
+    else if (kind === 'fp') bg = 'color-mix(in srgb, var(--bad) ' + Math.min(55, 8 + val / 5) + '%, transparent)';
+    else bg = 'color-mix(in srgb, var(--warn) ' + Math.min(55, 8 + val / 5) + '%, transparent)';
+    return '<td class="num" style="background:' + bg + '"><b>' + label + '</b><br>' + val + '</td>';
+  }
+  function draw() {
+    matHost.innerHTML = '<table class="tbl"><tr><th></th><th>预测为正</th><th>预测为负</th></tr>' +
+      '<tr><th>实际为正</th>' + cell('TP', TP, 'tp') + cell('FN', FN, 'fn') + '</tr>' +
+      '<tr><th>实际为负</th>' + cell('FP', FP, 'fp') + cell('TN', TN, 'tn') + '</tr></table>';
+    var P = (TP + FP) ? TP / (TP + FP) : 0;
+    var R = (TP + FN) ? TP / (TP + FN) : 0;
+    var F1 = (P + R) ? 2 * P * R / (P + R) : 0;
+    var total = TP + FP + FN + TN || 1;
+    var ACC = (TP + TN) / total;
+    var prev = (TP + FN) / total;
+    barHost.innerHTML = '';
+    var hb = LT.h('div', { class: 'hbars' });
+    [['精确率 P = TP/(TP+FP)', P], ['召回率 R = TP/(TP+FN)', R], ['F1 = 2PR/(P+R)', F1], ['准确率 Acc = (TP+TN)/总数', ACC]].forEach(function (it) {
+      hb.appendChild(LT.h('div', { class: 'hb' }, LT.h('span', { class: 'small' }, it[0]), LT.h('i', { style: { width: (it[1] * 100).toFixed(1) + '%' } }), LT.h('b', null, (it[1] * 100).toFixed(1) + '%')));
+    });
+    barHost.appendChild(hb);
+    var warn = ACC - F1 > 0.2 ? ' <b style="color:var(--bad)">准确率明显高于 F1：大类 TN 在撑分数，别被它骗。</b>' : '';
+    readout.innerHTML = '正例占比 <b>' + (prev * 100).toFixed(1) + '%</b>；预测为正 <b>' + LT.fmt(TP + FP, 0) + '</b> 个，其中 ' + TP + ' 个是真的。' + warn;
+  }
+  draw();
+});
+
+/* ============ w2 pass@k 计算器 ============ */
+LT.widget('w2', function (root) {
+  var body = root.querySelector('.w-body');
+  var N = 20, C = 6, K = 5;
+  var sN = LT.range({ label: '采样数 n', min: 10, max: 50, step: 1, value: 20, fmt: function (v) { return LT.fmt(v, 0); }, oninput: function (v) { N = v; if (C > N) C = N; draw(); } });
+  var sC = LT.range({ label: '其中正确数 c', min: 0, max: 50, step: 1, value: 6, fmt: function (v) { return LT.fmt(Math.min(v, N), 0); }, oninput: function (v) { C = Math.min(v, N); draw(); } });
+  var sK = LT.range({ label: '取前 k 个', min: 1, max: 50, step: 1, value: 5, fmt: function (v) { return LT.fmt(Math.min(v, N), 0); }, oninput: function (v) { K = Math.min(v, N); draw(); } });
+  body.appendChild(sN.el); body.appendChild(sC.el); body.appendChild(sK.el);
+  var chartHost = LT.h('div'); body.appendChild(chartHost);
+  var readout = LT.h('div', { class: 'small', style: { marginTop: '6px' } }); body.appendChild(readout);
+  var ch = LT.chart(chartHost, { h: 225, xr: [1, 50], yr: [0, 1.06], xlabel: 'k（取多少个样本）', ylabel: 'pass@k' });
+
+  function est(n, c, k) {
+    if (k > n) k = n;
+    if (c <= 0) return 0;
+    if (k > n - c) return 1;
+    var p = 1;
+    for (var i = 0; i < k; i++) p *= (n - c - i) / (n - i);
+    return 1 - p;
+  }
+  function naive(n, c, k) { return 1 - Math.pow(1 - c / n, Math.min(k, n)); }
+  function draw() {
+    var c = Math.min(C, N), k = Math.min(K, N);
+    ch.clear();
+    ch.axes({ xticks: 5, yticks: 4, xfmt: function (v) { return v.toFixed(0); }, yfmt: function (v) { return v.toFixed(1); } });
+    var a = [], b = [];
+    for (var kk = 1; kk <= N; kk++) { a.push([kk, est(N, c, kk)]); b.push([kk, naive(N, c, kk)]); }
+    ch.line(b, { color: LT.C.slate, width: 1.4, dash: [4, 4] });
+    ch.line(a, { color: LT.C.blue, width: 2.4 });
+    var v = est(N, c, k);
+    ch.vline(k, { color: LT.C.cyan, width: 1, dash: [3, 3] });
+    ch.dot(k, v, { color: LT.C.amber, r: 5, ring: '#fff' });
+    ch.text(k, Math.min(1.02, v + 0.06), 'pass@' + k + ' = ' + v.toFixed(3), { color: LT.C.amber, size: 11, dx: 5, dy: 0 });
+    readout.innerHTML = 'n = <b>' + N + '</b>，c = <b>' + c + '</b>，k = <b>' + k + '</b>：无偏估计 <b style="color:var(--hue)">' + v.toFixed(3) + '</b>' +
+      '；朴素公式 1−(1−c/n)^k = ' + naive(N, c, k).toFixed(3) + '（k 大时会偏离）。' +
+      ' pass@1 = <b>' + est(N, c, 1).toFixed(3) + '</b>，pass@n = <b>' + est(N, c, N).toFixed(3) + '</b>。';
+  }
+  ch.setRedraw(draw);
+});
+
+/* ============ w3 评委偏见与顺序翻转 ============ */
+LT.widget('w3', function (root) {
+  var body = root.querySelector('.w-body');
+  var POS = 0.22, LEN = 0.18, ORDER = 0;   // 0: A 先, 1: B 先
+  var QDIFF = 0.06, LENGAP = 0.40, SIG = 0.17; // A 真实略好 0.06；B 长度多 40 单位（合 0.4 权重）
+  function normCdf(z) {
+    var t = 1 / (1 + 0.2316419 * Math.abs(z));
+    var d = 0.3989423 * Math.exp(-z * z / 2);
+    var p = d * t * (0.3193815 + t * (-0.3565638 + t * (1.781478 + t * (-1.821256 + t * 1.330274))));
+    return z >= 0 ? 1 - p : p;
+  }
+  var sPos = LT.range({ label: '位置偏见强度', min: 0, max: 0.4, step: 0.01, value: 0.22, fmt: function (v) { return v.toFixed(2); }, oninput: function (v) { POS = v; draw(); } });
+  var sLen = LT.range({ label: '长度偏见强度（每 100 单位）', min: 0, max: 0.4, step: 0.01, value: 0.18, fmt: function (v) { return v.toFixed(2); }, oninput: function (v) { LEN = v; draw(); } });
+  var seg = LT.seg(['A 先出现', 'B 先出现'], { onchange: function (v, i) { ORDER = i; draw(); } });
+  var segRow = LT.h('div', { class: 'flexrow', style: { marginBottom: '6px' } }, LT.h('span', { class: 'small muted' }, '呈现顺序'), seg.el);
+  body.appendChild(segRow); body.appendChild(sPos.el); body.appendChild(sLen.el);
+  var chartHost = LT.h('div'); body.appendChild(chartHost);
+  var readout = LT.h('div', { class: 'small', style: { marginTop: '6px' } }); body.appendChild(readout);
+  var ch = LT.chart(chartHost, { h: 225, xr: [0, 0.4], yr: [0, 1.05], xlabel: '位置偏见强度（logit）', ylabel: 'A 被判胜的概率' });
+
+  function prob(pos, lenBias, order) {
+    var d = QDIFF - LENGAP * lenBias + (order === 0 ? pos : -pos);
+    return normCdf(d / SIG);
+  }
+  function draw() {
+    ch.clear();
+    ch.axes({ xticks: 4, yticks: 4, xfmt: function (v) { return v.toFixed(1); }, yfmt: function (v) { return v.toFixed(1); } });
+    ch.hline(0.5, { color: LT.C.slate, width: 1.2, dash: [4, 3], label: '五五开' });
+    var p1 = [], p2 = [];
+    for (var x = 0; x <= 0.4001; x += 0.01) { p1.push([x, prob(x, LEN, 0)]); p2.push([x, prob(x, LEN, 1)]); }
+    ch.line(p1, { color: LT.C.cyan, width: 2.2 });
+    ch.line(p2, { color: LT.C.violet, width: 2.2 });
+    ch.dot(POS, prob(POS, LEN, 0), { color: LT.C.cyan, r: 4.5, ring: '#fff' });
+    ch.dot(POS, prob(POS, LEN, 1), { color: LT.C.violet, r: 4.5, ring: '#fff' });
+    ch.vline(POS, { color: LT.C.amber, width: 1, dash: [3, 3] });
+    ch.text(0.02, 0.98, '青：A 先出现', { color: LT.C.cyan, size: 11 });
+    ch.text(0.02, 0.90, '紫：B 先出现', { color: LT.C.violet, size: 11 });
+    var r1 = prob(POS, LEN, 0), r2 = prob(POS, LEN, 1);
+    var cur = ORDER === 0 ? r1 : r2, other = ORDER === 0 ? r2 : r1, avg = (r1 + r2) / 2;
+    var flip = (r1 - 0.5) * (r2 - 0.5) < 0;
+    readout.innerHTML = '固定事实：A 的真实质量略高（+0.06），B 的回答更长（+40 单位），判分噪声（差值）σ=0.17。' +
+      'A 先出现时 A 胜率 <b style="color:' + LT.C.cyan + '">' + (r1 * 100).toFixed(1) + '%</b>，B 先出现时 <b style="color:' + LT.C.violet + '">' + (r2 * 100).toFixed(1) + '%</b> → ' +
+      (flip ? '<b style="color:var(--bad)">换顺序就翻转结论</b>' : '两种顺序结论一致') +
+      '；换序平均 ' + (avg * 100).toFixed(1) + '%。当前所选顺序：<b>' + (cur * 100).toFixed(1) + '%</b>。';
+  }
+  ch.setRedraw(draw);
+});
+
+/* ============ w4 BLEU 计算器 ============ */
+LT.widget('w4', function (root) {
+  var body = root.querySelector('.w-body');
+  var REF = ['这', '只', '猫', '坐', '在', '软', '垫子', '上'];
+  var CANDS = [
+    { name: '同义改写', toks: ['一', '只', '小', '猫', '蹲', '在', '坐垫', '上'], note: '意思一样，但相邻词对几乎全变了。' },
+    { name: '语序颠倒', toks: ['上', '垫子', '软', '在', '坐', '猫', '只', '这'], note: '词一个不少，只是不再说人话。' },
+    { name: '漏一个词', toks: ['这', '只', '猫', '坐', '在', '垫子', '上'], note: '丢掉了「软」，但字面骨架仍在。' }
+  ];
+  var cur = 0;
+  var seg = LT.seg(CANDS.map(function (c) { return c.name; }), { onchange: function (v, i) { cur = i; render(); } });
+  body.appendChild(seg.el);
+  var host = LT.h('div', { style: { marginTop: '10px' } }); body.appendChild(host);
+
+  function counts(arr, n) {
+    var m = {};
+    for (var i = 0; i + n <= arr.length; i++) {
+      var g = arr.slice(i, i + n).join('|');
+      m[g] = (m[g] || 0) + 1;
+    }
+    return m;
+  }
+  function bleu(ref, cand) {
+    var rows = [], logs = 0, valid = true;
+    for (var n = 1; n <= 4; n++) {
+      var cr = counts(cand, n), rr = counts(ref, n), hit = 0, tot = 0;
+      Object.keys(cr).forEach(function (k) { tot += cr[k]; hit += Math.min(cr[k], rr[k] || 0); });
+      var p = tot ? hit / tot : 0;
+      if (p <= 0) valid = false;
+      rows.push({ n: n, hit: hit, tot: tot, p: p });
+      logs += Math.log(Math.max(p, 1e-12));
+    }
+    var bp = cand.length >= ref.length ? 1 : Math.exp(1 - ref.length / cand.length);
+    var score = valid ? bp * Math.exp(logs / 4) : 0;
+    return { rows: rows, bp: bp, score: score };
+  }
+  function chips(arr, cls) {
+    var box = LT.h('div', { class: 'flexrow', style: { gap: '0', margin: '4px 0' } });
+    arr.forEach(function (t) { box.appendChild(LT.h('span', { class: 'tok ' + cls }, t)); });
+    return box;
+  }
+  function render() {
+    var c = CANDS[cur], r = bleu(REF, c.toks);
+    host.innerHTML = '';
+    host.appendChild(LT.h('div', { class: 'small muted' }, '参考'));
+    host.appendChild(chips(REF, 'tok-sub'));
+    host.appendChild(LT.h('div', { class: 'small muted' }, '候选：' + c.name));
+    host.appendChild(chips(c.toks, 'tok-word'));
+    host.appendChild(LT.h('p', { class: 'small', style: { margin: '4px 0 6px' } }, c.note));
+    var t = '<table class="tbl"><tr><th>n-gram 阶</th><th class="num">命中/总数</th><th class="num">修正精确率 p_n</th></tr>';
+    r.rows.forEach(function (row) {
+      t += '<tr><td>' + row.n + '-gram</td><td class="num">' + row.hit + ' / ' + row.tot + '</td><td class="num">' + row.p.toFixed(3) + '</td></tr>';
+    });
+    t += '<tr><td>长度惩罚 BP</td><td class="num">c=' + c.toks.length + '，r=' + REF.length + '</td><td class="num">' + r.bp.toFixed(3) + '</td></tr>';
+    t += '<tr><td><b>BLEU</b></td><td class="num">—</td><td class="num"><b>' + r.score.toFixed(3) + '</b></td></tr></table>';
+    host.insertAdjacentHTML('beforeend', t);
+    host.appendChild(LT.h('p', { class: 'small', style: { margin: '4px 0 0' } },
+      r.score === 0 ? '只要有一阶 p_n = 0，几何平均里的 ln 0 就会把整个 BLEU 归零——注意这不是「完全不像」，而是「某一阶相邻词对没对上」。' : '漏掉一个实词仍有分数：BLEU 对「缺内容」不敏感，对「换说法」极敏感。'));
+  }
+  render();
+});
+
+/* ============ 自测 ============ */
+LT.quiz('qm502', { questions: [
+  { q: '某摘要模型删掉了参考里的一个关键限定词，其余文字几乎照抄；另一个模型换了同义说法但意思完整。按 BLEU，分数会怎样？',
+    opts: ['意思完整的同义改写分数更高', '漏词的那个分数更高，同义改写可能接近 0', '两者都接近 1'],
+    a: 1,
+    why: 'BLEU 只看 n-gram 字面重叠：照抄保住了 1–4 元匹配，漏一个词只损失部分匹配；同义改写会破坏相邻词对，某一阶命中为 0 就会整项归零。这正是 BLEU 不能代替语义/人工评估的原因。' },
+  { q: '在正例只占 2% 的数据上，模型把所有样本都判为负。它的 accuracy 和召回率大约是多少？',
+    opts: ['accuracy 98%，召回率 0%', 'accuracy 2%，召回率 98%', '两者都约 50%'],
+    a: 0,
+    why: '全判负时 TN 覆盖了 98% 的负例，accuracy 很高；但 TP=0，召回率 TP/(TP+FN)=0，F1=0。类别不平衡时必须看各类 P/R/F1 或 macro 平均。' },
+  { q: 'n=20 次采样里 c=3 次通过测试。pass@1 与 pass@10 大概是什么关系？',
+    opts: ['两者都等于 3/20', 'pass@10 明显高于 pass@1，因为 10 次里至少一次成功的概率更大', 'pass@10 一定等于 1'],
+    a: 1,
+    why: 'pass@1=0.15。pass@10 用无偏估计 1−C(17,10)/C(20,10) 约为 0.90：抽 10 个里一个都不对几乎不可能。pass@k 随 k 单调上升，所以比较时必须对齐 k 与采样协议。' }
+]});
+</script>
+</body>
+</html>

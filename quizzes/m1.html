@@ -1,0 +1,113 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>模块 1 测验：LLM 训练管线 · LLM 全景互动课程</title>
+<script>try{if(localStorage.getItem('lt.theme')==='light')document.documentElement.dataset.theme='light'}catch(e){}</script>
+<link rel="stylesheet" href="../assets/katex/katex.min.css">
+<link rel="stylesheet" href="../assets/course.css">
+</head>
+<body data-quiz="quiz-m1" data-module="1">
+<div class="lt-shell">
+  <aside class="lt-sidebar" id="lt-sidebar"></aside>
+  <div class="lt-sidebar-scrim" id="lt-scrim"></div>
+  <main class="lt-main">
+    <header class="lt-topbar" id="lt-topbar"></header>
+    <div class="lt-body">
+      <article class="lt-article" id="lt-article">
+
+        <div class="hero">
+          <div class="hero-band">
+            <div class="hero-kicker">模块 1 · 测验</div>
+            <h1>模块 1 测验：LLM 训练管线</h1>
+            <div class="hero-sub">一次把 12 个主题串起来自测——分词、注意力、数据、预训练、后训练、MoE、SSM、长上下文。</div>
+            <div class="hero-en">Module 1 Quiz · 共 15 题，单选，每题有解析；成绩只存本机</div>
+          </div>
+          <div class="hero-body">
+            <div class="co co-note"><span class="co-tag">怎么用</span><p>覆盖模块 1 的 <strong>12 个主题</strong>。每题选一个答案，答完立刻能看到解析；<strong>答题成绩（历史最佳）只存在本机浏览器</strong>，换设备不会带走。建议先把主题学完再来，这里的题偏「为什么 / 会怎样」，而不是背定义。</p></div>
+            <div class="co co-idea"><span class="co-tag">小建议</span><p>答错不用慌——错题恰恰是复习的路标。滑到页面最底部有「错题怎么复盘」，按题去戳对应的主题页重看那一节，比从头再刷一遍高效得多。</p></div>
+          </div>
+        </div>
+
+        <h2>这份测验覆盖什么</h2>
+        <p>15 道题分布在整个模块 1 的主干上：<strong>分词 / 归一化 / 位置编码（m1-01）</strong>、<strong>注意力与掩码（m1-02）</strong>、<strong>KV 共享 GQA/MQA（m1-03）</strong>、<strong>模型家族（m1-04）</strong>、<strong>数据清洗去重（m1-05）</strong>、<strong>预训练 6ND 与缩放律（m1-06）</strong>、<strong>优化与稳定性（m1-07）</strong>、<strong>后训练与拒绝采样（m1-08）</strong>、<strong>SFT 损失掩码与 LoRA（m1-09）</strong>、<strong>混合专家 MoE（m1-10）</strong>、<strong>状态空间模型（m1-11）</strong>、<strong>长上下文（m1-12）</strong>。分成两组，每组答完自动计分。</p>
+
+        <div class="quiz" id="q1">
+          <div class="w-head"><span class="w-label">第一组 · 构建 → 注意力 → 数据（7 题）</span></div>
+          <div class="w-body"></div>
+        </div>
+
+        <div class="quiz" id="q2">
+          <div class="w-head"><span class="w-label">第二组 · 预训练 → 后训练 → 架构（8 题）</span></div>
+          <div class="w-body"></div>
+        </div>
+
+        <h2>错题怎么复盘</h2>
+        <p>按你答错/答得犹豫的题，回到对应主题页重看那一节。相对路径都在下面，点开即达：</p>
+        <ul>
+          <li>分词 / BPE、RMSNorm、RoPE → <a href="../topics/m1-01-basics.html">《构建块：分词·归一化·位置·损失》</a></li>
+          <li>注意力除以 √d_k、因果掩码 → <a href="../topics/m1-02-transformer.html">《Transformer 架构》</a></li>
+          <li>MQA / GQA、KV cache → <a href="../topics/m1-03-attention.html">《注意力变体》</a></li>
+          <li>编码器 / 解码器 / 编解码选择 → <a href="../topics/m1-04-architectures.html">《模型家族》</a></li>
+          <li>数据清洗、近重复去重 → <a href="../topics/m1-05-data.html">《数据：清洗、去重与合成》</a></li>
+          <li>C ≈ 6ND、Chinchilla 缩放律 → <a href="../topics/m1-06-pretraining.html">《预训练》</a></li>
+          <li>学习率 warmup、loss spike 处置 → <a href="../topics/m1-07-optimization.html">《优化与稳定性》</a></li>
+          <li>后训练流程、拒绝采样 → <a href="../topics/m1-08-posttraining.html">《后训练全景》</a></li>
+          <li>SFT 的 −100 损失掩码、LoRA 省显存 → <a href="../topics/m1-09-sft.html">《监督微调 SFT》</a></li>
+          <li>MoE 路由、专家负载均衡 → <a href="../topics/m1-10-moe.html">《混合专家 MoE》</a></li>
+          <li>SSM / Mamba、线性复杂度 → <a href="../topics/m1-11-ssm.html">《状态空间模型（Mamba）》</a></li>
+          <li>RoPE 重映射 PI / NTK / YaRN、大海捞针 → <a href="../topics/m1-12-longcontext.html">《长上下文》</a></li>
+        </ul>
+        <div class="co co-prod"><span class="co-tag">最后一件事</span><p>模块 1 讲的是「模型是怎么从零训出来的」。学完这里，<a href="../topics/m2-01-rl.html">模块 2</a> 会转向「没有标准答案时怎么学」（强化学习基础），再到模块 3 的 RLHF 对齐。可以先到侧栏点开模块 2 的第一课。</p></div>
+
+      </article>
+      <aside class="lt-toc" id="lt-toc"></aside>
+    </div>
+    <nav class="lt-pager" id="lt-pager"></nav>
+  </main>
+</div>
+<script src="../assets/katex/katex.min.js"></script>
+<script src="../assets/katex/auto-render.min.js"></script>
+<script src="../assets/course.js"></script>
+<script>
+/* ============ 第一组：构建 → 注意力 → 数据 ============ */
+LT.quiz('q1', { questions: [
+  { q: '为什么 Byte-level BPE 分词器基本不会遇到 OOV（未知词）？', opts: ['因为它的词表无限大', '因为任何字符都能拆成 UTF-8 字节序列，而字节词表是闭合的——兜底到字节就一定有词元', '因为它把整句话当成一个 token', '因为它在遇到未知词时会直接跳过'], a: 1,
+    why: 'Byte-level BPE 先把文本编码成 UTF-8 字节，再在字节序列上做 BPE 合并。任何字符（哪怕 emoji、罕见汉字、新造符号）最终都能由 256 个字节组合出来，词表是闭合的，所以永远有词元可用——不会出现「词典里没有这个词」的 OOV。' },
+  { q: 'RMSNorm 相对 LayerNorm，最本质的简化是什么？', opts: ['不减均值，只按均方根缩放，参数更少、计算更快', '把归一化挪到子层之后', '去掉了可学习的缩放参数 γ', '它把归一化挪到了整个模型之外，不再按层做'], a: 0,
+    why: 'LayerNorm 做「减均值 + 除标准差」；RMSNorm 省掉减均值那一步，只除以向量的均方根（RMS）。省掉的这一步在实践中几乎不影响效果，却少了一个均值统计、参数更少、更快——所以现代模型（Llama 等）普遍默认 RMSNorm。' },
+  { q: 'RoPE 是怎么把位置信息注入注意力的？', opts: ['在嵌入向量上加一个位置向量', '对 Q/K 向量按位置做旋转，使它们的点积只依赖两个 token 的相对距离', '用一个可学习的位置查表', '它把位置信息编码进损失函数里，与注意力无关'], a: 1,
+    why: 'RoPE 不再「加」位置，而是「旋转」：把第 m 个位置的 Q/K 向量按角度 m·θ 旋转，这样两个 token 的 Q·K 点积就自然带上它们的相对角度（即相对位置）。好处是相对位置天然内建、还能被更好地外推——长上下文那一课的所有重映射技巧都建立在这个旋转视角上。' },
+  { q: '注意力里为什么要除以 √d_k？', opts: ['为了让矩阵更小、省显存', '防止点积随维度变大导致 softmax 饱和、梯度消失', '让注意力权重不能为负', '为了让不同批次的样本互不干扰'], a: 1,
+    why: '点积的方差随维度 d_k 线性增长。若不缩放，分数容易很大，softmax 被推到饱和区（一个值趋近 1、其余趋近 0），梯度随之几乎消失。除以 √d_k 把方差拉回 1 附近，让 softmax 工作在「敏感区」。' },
+  { q: '实现因果掩码最常用的手法是？', opts: ['把未来位置的输出直接删掉', '在 softmax 之前把未来位置的分数设为 −∞', '训练时用两套权重', '把未来的 token 从输入里物理删除'], a: 1,
+    why: '把未来位置的分数设成 −∞，经过 softmax 后权重恰好为 0——未来被「温柔地」归零，其余位置仍能正常归一化。这是「位置 t 只能看 ≤t」的标准实现。' },
+  { q: 'GQA（分组查询注意力）主要帮你省下什么？', opts: ['省计算量——把注意力的平方项砍掉', '省 KV cache 显存——多个 query 头共享一组 K/V 头', '省参数量——去掉输出投影', '省词表大小——把低频词合并掉'], a: 1,
+    why: 'GQA 让若干 query 头共用一组 K/V（介于「每头独立」（MHA）和「全部共享一组」（MQA）之间）。KV cache 大小正比于 KV 头数，所以共享直接把它缩小数倍——这正是长上下文服务默认用 GQA/MLA 的原因。它省的是缓存显存，不是 FLOPs。' },
+  { q: '任务是「判断两段文字是否互相矛盾」——需要双向理解整句，最合适哪一族模型？', opts: ['decoder-only（因果，如 GPT）', 'encoder-only（双向，如 BERT 类）', '都不行，必须用 RNN', 'encoder-decoder（编码器-解码器，如 T5）'], a: 1,
+    why: '「判断两段是否矛盾」是典型的理解/分类任务，不需要生成。encoder-only 用双向注意力，每个位置能同时看左右文，最适合这类全句理解；decoder-only 的因果掩码只让看过去，反而不方便这类任务（虽然大模型靠规模也能做）。生成类任务才轮到 decoder-only。' }
+]});
+
+/* ============ 第二组：预训练 → 后训练 → 架构 ============ */
+LT.quiz('q2', { questions: [
+  { q: '近重复数据检测（MinHash/LSH 这类）为什么是预训练数据处理的必做项？', opts: ['因为重复数据会占硬盘', '重复内容让模型「死记」、浪费算力，还会污染评测（测试集里的题被模型见过）', '因为去重能提升分词速度', '因为去重能缩短 token 序列、加快注意力计算'], a: 1,
+    why: '海量网页里同一段内容常被抄来抄去。重复会带来三重害处：模型把重复片段「背下来」而非学到泛化、同一份数据被反复训练浪费算力、以及最隐蔽的——评测题若在训练数据里出现过，分数就成了虚高。所以去重（尤其近重复检测）是数据管线里的必做减法。' },
+  { q: '关于预训练算力估算 C ≈ 6ND 与 Chinchilla 缩放律，下列哪项正确？', opts: ['N 是网络层数、D 是词表大小', 'N 是模型参数量、D 是训练 token 数；Chinchilla 指出固定算力下参数与数据应大致同比例增长，最优约 20 token/参数', 'C ≈ 6ND 里的 6 表示必须训练 6 个 epoch', 'N 是 batch size、D 是训练步数'], a: 1,
+    why: 'C ≈ 6ND：N 是参数量、D 是训练消耗的 token 数，系数 6 大致来自「每个 token 前向 + 反向各约 2 倍参数量的乘加」。Chinchilla 的结论是：固定算力下参数与数据应同比例增长、最优约 20 token/参数——它纠正了更早「一味堆大模型、数据喂不够（欠训练）」的偏差（具体常数以论文口径为准）。' },
+  { q: '学习率调度里的 warmup（开始时用小学习率逐渐升到峰值）主要防什么？', opts: ['防止训练刚开始就发散', '防止过拟合', '让损失下降更快', '让学习率一路衰减到 0'], a: 0,
+    why: '训练最开始的几步里，模型参数、优化器的一二阶动量估计都还很「生」。此时用大学习率容易一步把人走岔、loss 直接爆掉。warmup 先从小步长起步、几千步内线性升到峰值，给优化器状态一点时间稳定下来——它是防早期发散的护栏，不是加速手段。' },
+  { q: '后训练里的「拒绝采样（rejection sampling）」在做什么？', opts: ['丢掉所有低分回答、不看第二眼', '用当前模型对每个 prompt 采样多条回答，打分筛选出优质样本，再回炉做 SFT', '随机接受一半训练样本以省算力', '把所有训练数据换成人工标注的新数据'], a: 1,
+    why: '拒绝采样是两阶段之间的「黏合剂」：拿当前模型对每个 prompt 生成多条候选，用奖励/规则打分，只留下高分的那些当新的 SFT 数据回炉。模型自己产数据、自己筛数据，于是数据分布能随模型一起迭代——这也是「一次 SFT 不够、配方要反复迭代」的原因。' },
+  { q: '关于 SFT 的损失掩码与 LoRA，下列哪项说法正确？', opts: ['把 prompt 位置标签设成 −100，是为了让模型也学会复述用户的问题', 'SFT 只在 assistant 回复上算交叉熵（prompt 位置置 −100）；LoRA 冻结基座、只训练低秩旁路 B·A，可训练参数与优化器状态因此大幅减少、省显存', 'LoRA 省显存是因为把基座权重压到了 4bit', '让 prompt 与回复一起参与损失、LoRA 训练全部参数'], a: 1,
+    why: 'SFT 想教「怎么回答」而不是「怎么复述问题」，所以把 prompt 位置的标签置 −100（框架里「此处不算损失」的哨兵值），只有 assistant 回复的 token 参与梯度。LoRA 冻结基座 W、在旁路学低秩更新 ΔW=B·A，可训练量与随之的优化器状态骤减——而优化器状态正是显存大头。（把基座再量化到 4bit 的是 QLoRA，属于另一层叠加。）' },
+  { q: 'MoE 训练里，为什么几乎一定要有某种「负载均衡」机制？', opts: ['为了提升显存利用率', '否则路由器会正反馈坍缩：少数专家越用越强、包揽全部 token，其余专家饿死、参数白占', '为了让推理更快', '为了让每个专家都拿到完全相同的 token 数'], a: 1,
+    why: '路由器可学习，存在富者愈富的循环：早期略占优的专家拿到更多 token → 训得更好 → 更被偏爱。没有干预，路由会坍缩，大量专家从未被选中因而从未被训练。辅助负载均衡损失（或 DeepSeek 的无辅助损失偏置方案）就是用来打断这个正反馈、把流量拉回接近均分。' },
+  { q: 'SSM（Mamba 这类）相对注意力，在超长序列上最本质的优势是什么？', opts: ['它能精确回忆任意远处 token', '它用固定大小的状态做 O(L) 的线性扫描，序列成本线性、状态显存恒定（注意力是 O(L²)）', '它参数量更少', '它完全不需要位置编码'], a: 1,
+    why: 'SSM 带着一个固定大小的状态逐 token 更新，序列总成本随长度线性、状态显存恒定不涨。这正是它对注意力平方成本的杀招。代价恰好在「精确回忆」上：压缩状态存不下无界细节，所以生产里常见「多数 SSM 层 + 少数注意力层」的混合架构来补精确查找。' },
+  { q: '把一个 4k 训练的模型硬拉到更长上下文，为什么直接喂长文不行、而要靠 RoPE 重映射？', opts: ['因为显存不够', '因为低频 RoPE 维度在训练时几乎没转过，更长的距离把它们的角度推到了没见过的地方（纯外推），质量会崩', '因为注意力权重和必须为 1', '因为长文的词表更大、更容易放不下'], a: 1,
+    why: 'RoPE 的角度正比于距离。高频维度训练窗内转过整圈、能安全外推，但低频维度波长比窗口还长、训练时几乎没动，一拉长就冲进训练分布之外的角度。重映射（PI/NTK/YaRN）的做法是把长距离「映射回」见过的角度、在见过的范围里插值，再用少量继续训练补回分辨率。' }
+]});
+</script>
+</body>
+</html>

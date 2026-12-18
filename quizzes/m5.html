@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="zh-CN" data-module="5">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>模块 5 测验：模型评测 · LLM 全景互动课程</title>
+<script>try{if(localStorage.getItem('lt.theme')==='light')document.documentElement.dataset.theme='light'}catch(e){}</script>
+<link rel="stylesheet" href="../assets/katex/katex.min.css">
+<link rel="stylesheet" href="../assets/course.css">
+</head>
+<body data-quiz="quiz-m5" data-module="5">
+<div class="lt-shell">
+  <aside class="lt-sidebar" id="lt-sidebar"></aside>
+  <div class="lt-sidebar-scrim" id="lt-scrim"></div>
+  <main class="lt-main">
+    <header class="lt-topbar" id="lt-topbar"></header>
+    <div class="lt-body">
+      <article class="lt-article" id="lt-article">
+
+        <div class="hero">
+          <div class="hero-band">
+            <div class="hero-kicker">模块 5 · 模型评测 · 模块测验</div>
+            <h1>模块 5 测验：把「分数」拆回证据</h1>
+            <div class="hero-sub">10 道题覆盖评测协议、污染、统计、评委偏见与五类指标。答完自动计分。</div>
+            <div class="hero-en">Module 5 Quiz · 评测方法论 + 评测指标</div>
+          </div>
+          <div class="hero-body">
+            <div class="co co-note"><span class="co-tag">怎么答</span><p>每题选一个最合适的答案；选完立刻显示解析。做错的题，回到 <a href="../topics/m5-01-evalmethod.html">《评测方法论》</a> 或 <a href="../topics/m5-02-evalmetrics.html">《评测指标》</a> 对应小节重看。</p></div>
+            <div class="co co-intuition"><span class="co-tag">一句话提醒</span><p>好的评测答案几乎都不是「再跑一次榜」——而是先问：这条证据是在什么协议、什么样本量、什么污染条件下得到的？</p></div>
+          </div>
+        </div>
+
+        <div class="cardgrid">
+          <div class="card"><h4>证据组合与协议</h4><p>四类信号的盲区、同协议重跑、prompt / few-shot / 抽取规则。</p></div>
+          <div class="card"><h4>污染与统计</h4><p>改写检测、私有留出集、标准误、置信区间、配对检验。</p></div>
+          <div class="card"><h4>评委与 Arena</h4><p>位置/长度/自我偏见、换序双评、风格溢价。</p></div>
+          <div class="card"><h4>指标口径</h4><p>困惑度、混淆矩阵、pass@k、BLEU 的适用边界。</p></div>
+        </div>
+
+        <h2>开始测验（10 题）</h2>
+        <div class="quiz" id="q5">
+          <div class="w-head"><span class="w-label">模块 5 测验 · 10 题</span></div>
+          <div class="w-body"></div>
+        </div>
+
+        <h2>考完之后</h2>
+        <p>如果错了 3 题以上，建议重点重看：<a href="../topics/m5-01-evalmethod.html">评测方法论</a> 的「统计：1% 的差距算不算数」与「评委与 Arena」，以及 <a href="../topics/m5-02-evalmetrics.html">评测指标</a> 的「正确率家族」与「BLEU 的局限」。这些地方决定了你会把什么数字当成结论、什么数字当成噪声。</p>
+
+      </article>
+      <aside class="lt-toc" id="lt-toc"></aside>
+    </div>
+    <nav class="lt-pager" id="lt-pager"></nav>
+  </main>
+</div>
+<script src="../assets/katex/katex.min.js"></script>
+<script src="../assets/katex/auto-render.min.js"></script>
+<script src="../assets/course.js"></script>
+<script>
+LT.quiz('q5', { questions: [
+  { q: '关于评测信号，下面哪种说法最站得住？',
+    opts: ['只要基准分数够高，就不需要别的证据', '任何单一信号都有盲区，可信结论来自多种信号的组合并报告不确定度', '人工盲评最贵，所以一定最准确，不需要校准'],
+    a: 1,
+    why: '自动基准易饱和和污染，LLM 评委有偏见，人工评也有标注者分歧，Arena 有风格溢价。可信评测是组合证据 + 误差范围，而不是寻找「唯一正确的指标」。' },
+  { q: '同一个模型，把测试题做同义改写（答案不变）后分数大幅下降。这最能说明什么？',
+    opts: ['模型不擅长同义句，但原分数没有问题', '原分数里有相当一部分来自见过原题或近似题，存在污染', '改写后的题变难了，所以掉分很正常'],
+    a: 1,
+    why: '同义改写保留能力要求、只破坏字面记忆。掉分幅度接近留出集与原题的差距，说明高分主要靠记忆匹配；这是最实用的污染检测方法之一。' },
+  { q: '把测试集从 500 题增加到 5000 题，可分辨的最小差异大约缩小多少？',
+    opts: ['10 倍', '约 3.2 倍（√10）', '不变，只影响速度'],
+    a: 1,
+    why: '标准误按 1/√n 缩小；题量 ×10 只能把分辨率提高 √10≈3.2 倍。想让分辨率翻倍，需要 4 倍题量。配对设计往往比单纯堆题量更有效。' },
+  { q: '两个模型在同一套 1000 题上得分 71% 与 70%，正确的下一步是什么？',
+    opts: ['宣布 71% 的模型更好', '先看差值的置信区间，并用配对检验（只看不一致的题）判断是否超过抽样误差', '把题量加到 1001 再看一次'],
+    a: 1,
+    why: '70% 附近 1000 题的单模型标准误约 1.4pp，差值标准误更大，95% 区间通常跨 0。配对检验只看一个对一个错的题，能显著提高灵敏度。' },
+  { q: '为什么跨论文直接比较两个模型在同一个公开基准上的分数不可靠？',
+    opts: ['因为论文会造假', '因为 prompt 模板、少样本数、解码温度、答案抽取与测试集版本可能都不同', '因为基准分数从来没用'],
+    a: 1,
+    why: '协议不一致时，分数差异可能来自流程而非模型。同一模型换模板就足以让相邻名次互换；要比较必须在同一协议下重跑。' },
+  { q: '在同一套题上比较两个模型，McNemar 配对检验为什么比独立比例检验更灵敏？',
+    opts: ['因为它用了更多的题', '因为两个都对的题不提供区分信息，真正有信息的是「一个对一个错」的不一致题', '因为它不需要统计'],
+    a: 1,
+    why: '配对检验消除了题目难度的共同波动。若两模型在 90% 的题上同对同错，独立口径会把这些共同波动当成噪声；配对只看不一致题，标准误更小。' },
+  { q: '在正例只占 2% 的数据上，模型把所有样本都判为负。它的 accuracy 与召回率大约是？',
+    opts: ['accuracy 98%，召回率 0%', 'accuracy 2%，召回率 98%', '两者都约 50%'],
+    a: 0,
+    why: '全判负时 98% 的负例都判对，accuracy 很高；但 TP=0，召回率 0%，F1=0。类别不平衡时应看各类 P/R/F1 或 macro 平均，而不是整体准确率。' },
+  { q: 'n=20 次采样有 c=3 次通过测试。比较 pass@1 与 pass@10，正确的是？',
+    opts: ['两者相等，都是 3/20', 'pass@10 明显更高（约 0.90），因为 10 次里至少一次成功的概率更大', 'pass@10 一定等于 1'],
+    a: 1,
+    why: 'pass@1=0.15；无偏估计 pass@10=1−C(17,10)/C(20,10)≈0.90。pass@k 随 k 单调上升，所以比较模型必须对齐 k、n、采样温度与验证方式。' },
+  { q: '一条意思完全正确的译文，因为全换成了同义词，BLEU 可能是 0。原因是什么？',
+    opts: ['BLEU 需要人工打分', 'BLEU 取 1–4 元精度的几何平均，同义改写破坏相邻词对，只要某一阶命中为 0 就整项归零', '因为译文太长，被长度惩罚罚成 0'],
+    a: 1,
+    why: 'BLEU 只看字面 n-gram 重叠，某一阶 p_n=0 时 ln 0 让几何平均归零。它擅长发现「不像参考」，但不能判断「意思对不对」，这是后来语义指标与学习型评估出现的原因。' },
+  { q: '关于困惑度（PPL），下面哪条说法正确？',
+    opts: ['PPL 越低，模型回答问题的正确率一定越高', 'PPL 是平均交叉熵的指数，受分词器与领域影响，且不测指令遵循与正确性', '不同分词器的 PPL 可以直接比较模型好坏'],
+    a: 1,
+    why: 'PPL=exp(平均负对数似然)，衡量对文本的预测惊讶度。词表不同则每 token 损失不同，不可直接横比；领域不匹配时 PPL 也会失真；它完全不测回答是否有用、是否正确。' }
+]});
+</script>
+</body>
+</html>

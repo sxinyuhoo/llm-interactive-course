@@ -1,0 +1,258 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>GRPO · LLM 全景互动课程</title>
+<script>try{if(localStorage.getItem('lt.theme')==='light')document.documentElement.dataset.theme='light'}catch(e){}</script>
+<link rel="stylesheet" href="../assets/katex/katex.min.css">
+<link rel="stylesheet" href="../assets/course.css">
+</head>
+<body data-topic="m3-05" data-module="3">
+<div class="lt-shell">
+  <aside class="lt-sidebar" id="lt-sidebar"></aside>
+  <div class="lt-sidebar-scrim" id="lt-scrim"></div>
+  <main class="lt-main">
+    <header class="lt-topbar" id="lt-topbar"></header>
+    <div class="lt-body">
+      <article class="lt-article" id="lt-article">
+
+        <div class="hero">
+          <div class="hero-band">
+            <div class="hero-kicker">模块 3 · 对齐与 RLHF · 第 22 课</div>
+            <h1>GRPO：去掉评论家的 PPO</h1>
+            <div class="hero-sub">同一个 prompt 采样一组回答，组内比高下——基线不用学，量出来就行，critic 可以下岗了。</div>
+            <div class="hero-en">Group Relative Policy Optimization · DeepSeek 系推理模型背后的 RL 主力</div>
+          </div>
+          <div class="hero-body">
+            <div class="co co-intuition"><span class="co-tag">一句话直觉</span><p>PPO 要一个 critic（价值网络）来估计"这个状态平均有多好"，好算出优势。GRPO 说：<strong>何必学？对同一个问题采一组回答，这一组的平均奖励就是基线——比平均好的就是优势</strong>。省掉一整个大模型。</p></div>
+            <div class="co co-note"><span class="co-tag">前置知识</span><a href="m3-03-ppo.html">《PPO》</a>的裁剪目标 + 优势 + 四模型账单；<a href="m3-02-rlhf.html">《RLHF》</a>的 KL 弹簧。GRPO 基本就是"把 PPO 的 critic 换成一个可以现场算出来的基线"。</p></div>
+            <div class="co co-analogy"><span class="co-tag">打个比方</span><p>像老师批一份卷子，不看"绝对该得几分"（那要建个评分模型），而是<strong>把同一个学生写的 8 个版本放一起排名</strong>：比组内平均高就是好答案。省掉了建评分标准的功夫，代价是要多写几个版本。</p></div>
+          </div>
+        </div>
+
+        <h2>先看 PPO 的累赘：critic 是第二个大模型</h2>
+        <p>PPO 里算优势需要一个基线——"这个状态平均能拿多少分"。标准做法是训练一个<strong>价值网络 critic \( V_\phi \)</strong> 去估计它，然后用 GAE 把 TD 误差折成优势。问题在于：<strong>critic 是一个和数据策略差不多大的模型</strong>——要训练、要显存、要调学习率、还会引入自己的估计误差。算下来，PPO 训练时同时驻留四个模型，其中两个（策略、critic）都在更新。</p>
+        <p>GRPO（Group Relative Policy Optimization，DeepSeek）的核心洞察很简单：既然基线的目的是"给优势定个零点"，那我们<strong>不学它，直接量出来</strong>就行。具体做法：对<strong>同一个 prompt 采样一组（group）共 \( G \) 个回答</strong>，把这一组奖励的平均值当作基线。</p>
+
+        <h2>组相对基线：不学基线，直接量出来</h2>
+        <p>对第 \( i \) 个回答，它的优势是"比组内平均好多少"，再按组内标准差归一化：</p>
+        \[ A_i=\frac{r_i-\operatorname{mean}(r_1,\dots,r_G)}{\operatorname{std}(r_1,\dots,r_G)} \]
+        <p>读法：<strong>高于组均值的回答优势为正（往上推），低于均值的为负（往下压）</strong>；除以标准差是为了让不同题目的优势尺度大致对齐（避免某题奖励天然就很大、梯度就特别猛）。这正是"组内标准化"。</p>
+        
+<p>举个具体的：一个 prompt 采了 5 条回答，奖励是 \( [1,1,0,0,0] \)。组均值 \( 0.4 \)、组标准差 \( \sqrt{0.4\times0.6}\approx0.49 \)。于是奖励为 1 的两条优势是 \( (1-0.4)/0.49\approx+1.22 \)，奖励为 0 的三条是 \( (0-0.4)/0.49\approx-0.82 \)。<strong>同一组的优势加起来恰好为 0</strong>——这就是"组相对"的数学含义：有人被推高，就必然有人被压低，整体净漂移为零。</p>
+        <p>亲手采样一组看优势条形——拖动组大小、切换题目难度：</p>
+
+        <div class="widget" id="w1">
+          <div class="w-head"><span class="w-label">交互 · 组采样实验室</span><span class="w-note">点「重新采样」换一组 · 滑 G 改组大小 · 固定种子可复现</span></div>
+          <div class="w-body"></div>
+          <div class="w-foot">怎么读：<b>优势条形以 0 为中心</b>——右边推高、左边压低，长度正比于"离组均值多远"。把难度切到"全对/全错"看会发生什么。</div>
+        </div>
+
+        <details class="reveal">
+          <summary>先猜一猜：如果一个题目采样的 8 个回答全对（奖励全是 1），GRPO 会学到什么？</summary>
+          <p>什么也学不到。此时组均值就是 1、组内标准差是 0，优势 \( (r_i-\text{mean})/\text{std} \) 分子全为 0、分母为 0——优势<strong>全为 0（未定义）</strong>。这组的梯度为零，等于<strong>这一轮生成全白费</strong>。切到"简单题"看条形全部归零就明白了。</p>
+          <p>反过来"全错"（奖励全 0）也一样归零。<strong>只有"组内有对有错"时才有学习信号</strong>——于是模型天然偏向于在"一半会一半不会"的难度上花力气，这就是所谓的<strong>难度偏置</strong>：太简单或太难的题，采一组下来毫无梯度。</p>
+        </details>
+
+        <h2>完整目标：与 PPO 同形，优势换掉、critic 下岗</h2>
+        <p>GRPO 的其他部分几乎原样照搬 PPO：一样的概率比裁剪、一样的 KL 惩罚。区别只有两处——优势不再是 GAE，而是上面的组相对优势；不再需要 critic。目标函数长这样：</p>
+        \[ \mathcal{J}_{\mathrm{GRPO}}=\mathbb{E}\Bigl[\frac{1}{G}\sum_{i=1}^{G}\frac{1}{|o_i|}\sum_{t=1}^{|o_i|}\min\bigl(\rho_{i,t}\hat A_i,\ \operatorname{clip}(\rho_{i,t},1-\epsilon,1+\epsilon)\,\hat A_i\bigr)\ -\ \beta\,\mathrm{KL}(\pi_\theta\|\pi_{\mathrm{ref}})\Bigr] \]
+        <p>读法：\( \rho_{i,t}=\pi_\theta(o_{i,t})/\pi_{\theta_{\mathrm{old}}}(o_{i,t}) \) 还是概率比，\( \hat A_i \) 是那条回答的组相对优势（整段共享同一个优势），外层对组内 \( G \) 条、组内对每个 token 平均。\( \epsilon \) 还是那个 ±20% 的裁剪窗，\( \beta \) 还是 KL 弹簧。</p>
+        <div class="co co-math"><span class="co-tag">数学时刻（可跳过）</span><p>注意 \( \hat A_i \) 是<strong>序列级</strong>的（整条回答一个优势），而求和却对每个 token 做。这就是<strong>token 级归一化 vs 序列级归一化</strong>的取舍：按 token 长度归一（上面 \( 1/|o_i| \)）能防止长回答支配梯度；也有实现改成对整个序列归一。两种都在用，差别是对"长短回答该怎么算权重"的偏好。</p></div>
+
+        <h2>组大小的学问与代价</h2>
+        <p>组越大，基线（组均值）越稳——但每个 prompt 都要生成 \( G \) 条回答，成本随 \( G \) <strong>线性上涨</strong>。基线本身的标准差大致按 \( \sigma/\sqrt{G} \) 下降（\( \sigma \) 是单个回答奖励的标准差）：</p>
+
+        <div class="widget" id="w2">
+          <div class="w-head"><span class="w-label">交互 · 组大小 vs 基线稳定性</span><span class="w-note">拖动 G · 曲线与当前点实时重算</span></div>
+          <div class="w-body"></div>
+          <div class="w-foot">怎么读：<b>收益是递减的</b>——从 G=2 到 G=8 基线稳很多，从 32 到 64 几乎没差别，但生成成本翻倍。DeepSeekMath 取 64 是"稳"与"贵"之间的一次权衡。</div>
+        </div>
+        <div class="co co-pitfall"><span class="co-tag">常见坑</span><p>组太小（比如 2）时组均值是个很噪的基线，优势方差大；组太大则算力全花在生成上。更要命的是<strong>把 G 设得和批大小脱节</strong>：如果一组回答里混进了别的 prompt 的样本，基线就不再是"同题基线"，整个组相对优势的逻辑就崩了。<strong>同组必须同题。</strong></p></div>
+        <p>组大小还直接影响"探索"：组内回答是同一 prompt 下的多种不同写法，G 越大越能覆盖不同思路，"一边被推高、一边被压低"的对比就越丰富。但也要留神别让组内全是同质回答——如果采样温度太低，8 条几乎一模一样，组内方差又接近 0，等于掉回"没有信号"的老问题。</p>
+
+        <h2>已知偏差：难度偏置与 σ 归一化</h2>
+        <p>GRPO 有两个被反复讨论的偏差，都值得记在心里：</p>
+        <ul>
+          <li><strong>难度偏置</strong>：如前所述，全对或全错的题组优势归零、没有梯度。极端情况下模型会在"有一半会"的题上猛学，而"已经全会"和"完全不会"的题被浪费。<strong>缓解</strong>：更好的难度课程、过滤无梯度题组、或在线按难度分配采样。</li>
+          <li><strong>σ 归一化的尺度问题</strong>：不同题目组的奖励标准差不同——一道"对了得 1 分"的题 std 可能很小，另一道 std 很大。除以 std 会让前者的优势被放大、后者被缩小，带来系统性偏置。<strong>Dr.GRPO</strong> 一类做法就是<strong>去掉标准差归一化</strong>（只减均值、再除一个固定常数），把尺度问题消掉。</li>
+        </ul>
+        
+<p>顺带说，"标准差归零"还有一层含义：它其实是<strong>难度信号</strong>。一组全对、一组全错、一组一半对，只有最后那组有信息。所以聪明的做法不是无脑加大 G，而是<strong>按难度调度采样</strong>——把宝贵的生成预算花在"模型还有得学"的题上，这比单纯调大组大小更省算力。</p>
+        <div class="co co-idea"><span class="co-tag">一个直觉</span><p>GRPO 可以被看成<strong>REINFORCE + 一个"现场量出来的组基线" + PPO 的裁剪</strong>。没有了可学的 critic，就等于把"基线"这件事从"训练一个模型"退回到"多采几条样"。这是典型的用<em>算力（生成）</em>换<em>模型（critic）</em>的交易——而生成通常比多养一个大模型便宜。</p></div>
+
+        <h2>从 DeepSeekMath 到 R1：它在 REINFORCE 家族里的位置</h2>
+        <p>GRPO 最早随 <strong>DeepSeekMath</strong>（Shao 等，2024）出现在数学推理上，随后因为 <strong>DeepSeek-R1</strong> 而广为人知，如今几乎是"<strong>可验证奖励 RL（RLVR）</strong>"的默认起点——因为 RLVR 的奖励是 0/1（对/错），组均值这个基线不需要任何额外模型就能算出来。</p>
+        <p>放到算法族谱里：它是<strong>策略梯度（REINFORCE 系）</strong>的一员——用 log 技巧把"高回报回答的概率往上推"；减掉一个基线降方差（不过这次基线来自同组采样）；外加 PPO 的裁剪来限制步子（下一课<a href="m3-06-rlvr.html">《RLVR》</a>会看到它怎么和"答案可验证"配合）。它同时属于<strong>结果监督</strong>：整段回答只用一个最终分数，不细究中间步骤对不对。</p>
+        
+<p>值得一提：DeepSeek 的 <strong>R1-Zero</strong> 甚至跳过了 SFT 冷启动，直接对基座模型用 GRPO + 可验证奖励做纯 RL，靠干净的 0/1 信号自己"长出"长链推理与自我检查（也就是那个著名的"啊哈时刻"）。这说明当奖励足够干净（验证器几乎不出错）时，"组相对基线 + 裁剪"这套组合，能在没有 critic、没有奖励模型的情况下把推理能力推起来。</p>
+
+        <h2>结果监督 vs 过程监督</h2>
+        <p>GRPO 现在最常和<strong>结果监督</strong>搭配：只看最终答案对不对，给一个 0/1 分，整段回答共享同一个优势。它简单、便宜、几乎不需要人工——RLVR 走的就是这条路。另一种是<strong>过程监督</strong>：对推理的每一步打分（过程奖励模型 PRM），信号更细、能纠正"中间跳步但蒙对答案"，但标注成本高得多。</p>
+        <p>两者在 GRPO 里的落点不同：结果监督天然是"序列级"优势（整段一个数），过程监督则要求"token 级"的优势（每步一个）。前者容易和组相对基线结合，后者更接近细粒度的信用分配，但数据难得。实践中大多数"从零练推理"的配方，仍以结果监督为主。</p>
+
+        <h2>生产实践：GRPO 的显存账与调参</h2>
+        <p>去掉 critic 的直接收益是显存：PPO 四模型（策略/参考/奖励/critic）变成 GRPO 的三模型（策略/参考/奖励）——在 RLVR 场景里连奖励模型也省了（换成一个程序化的验证器），只剩两个模型。切换看账单：</p>
+
+        <div class="widget" id="w3">
+          <div class="w-head"><span class="w-label">交互 · critic 的显存账单</span><span class="w-note">切换方案看构成（7B 模型示意量级）</span></div>
+          <div class="w-body"></div>
+          <div class="w-foot">怎么读：<b>去掉 critic 省下一个"训练态"大模型的整份开销</b>——这就是 GRPO 在工程上如此有吸引力的根本原因，代价是每个 prompt 要多生成 G 条样本。</div>
+        </div>
+        <table class="tbl">
+          <tr><th>环节</th><th>常见做法</th><th>要点</th></tr>
+          <tr><td>组大小 G</td><td>8-64（DeepSeekMath 用 64）</td><td>越大基线越稳、成本线性涨；同组必须同题</td></tr>
+          <tr><td>优势</td><td>组内标准化 (r−mean)/std</td><td>难度偏置与尺度问题在此；可用 Dr.GRPO 改法</td></tr>
+          <tr><td>裁剪 ε</td><td>0.2（与 PPO 一致）</td><td>同 PPO：限制一步走多远</td></tr>
+          <tr><td>KL 系数 β</td><td>可设 0（RLVR 常用）</td><td>纯 RLVR 下常直接去掉 KL，靠格式/长度约束兜底</td></tr>
+          <tr><td>奖励</td><td>0/1 验证器（RLVR）或奖励模型</td><td>验证器不能有 critic 的估计噪声，更干净</td></tr>
+        </table>
+        <div class="co co-prod"><span class="co-tag">生产实践</span><p>真实训练里盯三样：<strong>组内奖励方差</strong>（长期接近 0 说明题目太难/太简单，白采）、<strong>平均回答长度</strong>（RLVR 下常会先涨后稳，失控增长是坏信号）、<strong>验证器通过率</strong>（该稳步上升）。GRPO 把 PPO 的"四模型调参"简化成"组大小 + 裁剪 + 奖励设计"，这也是它在开源推理模型训练里成为事实标准的原因。</p></div>
+
+        <div class="recap">
+          <h3>要点回顾</h3>
+          <ul>
+            <li>GRPO = PPO 去掉 critic：同 prompt 采一组回答，用组均值当基线，不再训练价值网络。</li>
+            <li>组相对优势：\( A_i=(r_i-\operatorname{mean})/\operatorname{std} \)——高于均值推高、低于均值压低。</li>
+            <li>目标与 PPO 同形（概率比裁剪 + KL 罚），只把 GAE 优势换成组相对优势。</li>
+            <li>代价：每个 prompt 要生成 G 条；G 越大基线越稳（≈σ/√G），成本线性涨。</li>
+            <li>已知偏差：全对/全错组优势归零（难度偏置）；σ 归一化有尺度问题，Dr.GRPO 去掉它。</li>
+            <li>出身 DeepSeekMath、成名于 R1；是 REINFORCE 家族的一员，也是 RLVR 的默认 RL 引擎。</li>
+          </ul>
+        </div>
+
+        <div class="quiz" id="q1">
+          <div class="w-head"><span class="w-label">自测 · 4 题</span></div>
+          <div class="w-body"></div>
+        </div>
+
+      </article>
+      <aside class="lt-toc" id="lt-toc"></aside>
+    </div>
+    <nav class="lt-pager" id="lt-pager"></nav>
+  </main>
+</div>
+<script src="../assets/katex/katex.min.js"></script>
+<script src="../assets/katex/auto-render.min.js"></script>
+<script src="../assets/course.js"></script>
+<script>
+/* ============ w1 组采样实验室 ============ */
+LT.widget('w1', function (root) {
+  var body = root.querySelector('.w-body');
+  var G = 8, diff = 1, rewards = [];
+  var rnd = LT.rng(20260722);
+  var seg = LT.seg(['简单题', '中等题', '困难题'], { value: 1, onchange: function (v) { diff = v; sample(); } });
+  var sG = LT.range({ label: '组大小 G', min: 3, max: 16, step: 1, value: 8, fmt: function (v) { return v.toFixed(0); }, oninput: function (v) { G = v; sample(); } });
+  var btn = LT.btn('重新采样一组', function () { sample(); }, { kind: 'primary' });
+  body.appendChild(seg.el);
+  var row = LT.h('div', { class: 'flexrow', style: { gap: '10px', alignItems: 'center', flexWrap: 'wrap', margin: '4px 0' } }, btn);
+  body.appendChild(row); body.appendChild(sG.el);
+  var chipsHost = LT.h('div', { class: 'flexrow', style: { flexWrap: 'wrap', gap: '4px', margin: '6px 0' } });
+  body.appendChild(chipsHost);
+  var host = LT.h('div'); body.appendChild(host);
+  var readout = LT.h('div', { class: 'small muted', style: { marginTop: '6px' } }); body.appendChild(readout);
+  var ch = LT.chart(host, { h: 300, xr: [-2.8, 2.8], yr: [0, 15], xlabel: '优势 A_i = (r_i − 组均值) / 组标准差' });
+  function sample() {
+    rewards = [];
+    var p = diff === 0 ? 0.95 : diff === 1 ? 0.58 : 0.08;
+    for (var i = 0; i < G; i++) rewards.push(rnd() < p ? 1 : 0);
+    render();
+  }
+  function render() {
+    chipsHost.innerHTML = '';
+    rewards.forEach(function (r) {
+      chipsHost.appendChild(LT.h('span', { class: 'pill', style: r ? { borderColor: 'var(--ok)' } : { opacity: '.5' } }, '奖励 ' + r));
+    });
+    var mean = rewards.reduce(function (a, b) { return a + b; }, 0) / rewards.length;
+    var varr = rewards.reduce(function (a, b) { return a + (b - mean) * (b - mean); }, 0) / rewards.length;
+    var std = Math.sqrt(varr);
+    ch.clear(); ch.axes({ xticks: 4, yticks: 0, grid: true });
+    ch.vline(0, { color: LT.cssvar('--border'), width: 1 });
+    rewards.forEach(function (r, i) {
+      var A = std < 1e-9 ? 0 : (r - mean) / std;
+      ch.line([[0, i], [A, i]], { color: A >= 0 ? LT.C.green : LT.C.red, width: 6, alpha: .85 });
+      ch.dot(A, i, { color: A >= 0 ? LT.C.green : LT.C.red, r: 3 });
+    });
+    readout.innerHTML = '组均值 mean = <b>' + mean.toFixed(3) + '</b> ｜ 组标准差 std = <b>' + std.toFixed(3) + '</b>' +
+      (std < 1e-9
+        ? ' ｜ <b style="color:var(--bad)">组内奖励完全相同 → 优势全为 0：这组没有任何梯度，白采了（难度偏置）。</b>'
+        : ' ｜ 高于均值者优势为正（推高），低于均值者优势为负（压低）——组均值就是那个"免费"的基线。');
+  }
+  sample();
+});
+
+/* ============ w2 组大小 vs 基线稳定性 ============ */
+LT.widget('w2', function (root) {
+  var body = root.querySelector('.w-body');
+  var G = 8, sigma = 0.5;
+  var sG = LT.range({ label: '组大小 G', min: 1, max: 64, step: 1, value: 8, fmt: function (v) { return v.toFixed(0); }, oninput: function (v) { G = v; draw(); } });
+  body.appendChild(sG.el);
+  var host = LT.h('div'); body.appendChild(host);
+  var readout = LT.h('div', { class: 'small muted', style: { marginTop: '6px' } }); body.appendChild(readout);
+  var ch = LT.chart(host, { h: 230, xr: [1, 64], yr: [0, 0.55], xlabel: '组大小 G', ylabel: '组均值（基线）的标准差' });
+  function draw() {
+    ch.clear(); ch.axes({ xticks: 6, yticks: 4 });
+    var pts = [];
+    for (var g = 1; g <= 64.001; g += 0.5) pts.push([g, sigma / Math.sqrt(g)]);
+    ch.line(pts, { color: LT.C.blue, width: 2.6 });
+    var cur = sigma / Math.sqrt(G);
+    ch.dot(G, cur, { color: LT.C.amber, r: 5, ring: '#fff' });
+    readout.innerHTML = '单条回答奖励标准差 σ ≈ ' + sigma.toFixed(2) + ' → 组均值标准差 σ/√G = <b style="color:var(--hue)">' + cur.toFixed(3) + '</b>。G 越大基线越稳（方差按 1/G 降），但每个 prompt 要生成 G 条——<b>成本随 G 线性涨</b>。';
+  }
+  ch.setRedraw(draw);
+});
+
+/* ============ w3 critic 的显存账单 ============ */
+LT.widget('w3', function (root) {
+  var body = root.querySelector('.w-body');
+  var W = 14, OPT = 56, GRAD = 14, ACT = 6; // 7B fp16 示意（GB）
+  var modes = [
+    { name: 'PPO（含 critic）', items: [
+      { k: '策略 π（训练中）', v: W + OPT + GRAD + ACT },
+      { k: '参考 π_ref（仅前向）', v: W },
+      { k: '奖励模型 RM（仅前向）', v: W },
+      { k: 'critic V（训练中）', v: W + OPT + GRAD }
+    ] },
+    { name: 'GRPO（去 critic）', items: [
+      { k: '策略 π（训练中）', v: W + OPT + GRAD + ACT },
+      { k: '参考 π_ref（仅前向）', v: W },
+      { k: '奖励模型 RM / 验证器（仅前向）', v: W }
+    ] },
+    { name: 'GRPO + RLVR（验证器代 RM）', items: [
+      { k: '策略 π（训练中）', v: W + OPT + GRAD + ACT },
+      { k: '参考 π_ref（仅前向）', v: W }
+    ] }
+  ];
+  var seg = LT.seg(modes.map(function (m) { return m.name.split('（')[0]; }), { onchange: function (v, i) { show(i); } });
+  body.appendChild(seg.el);
+  var host = LT.h('div', { style: { marginTop: '10px' } }); body.appendChild(host);
+  var full = modes[0].items.reduce(function (a, b) { return a + b.v; }, 0);
+  function show(i) {
+    var m = modes[i], tot = m.items.reduce(function (a, b) { return a + b.v; }, 0);
+    host.innerHTML = '';
+    var hb = LT.h('div', { class: 'hbars' });
+    m.items.forEach(function (it) {
+      hb.appendChild(LT.h('div', { class: 'hb' }, LT.h('span', { class: 'small' }, it.k), LT.h('i', { style: { width: (it.v / full * 100).toFixed(1) + '%' } }), LT.h('b', null, it.v + ' GB')));
+    });
+    host.appendChild(hb);
+    host.appendChild(LT.h('p', { class: 'small', style: { marginTop: '8px' } }, '本方案合计 ≈ <b style="color:var(--hue)">' + tot + ' GB</b>' +
+      (tot < full ? '，比 PPO 四模型方案省 <b>' + (full - tot) + ' GB（' + Math.round((1 - tot / full) * 100) + '%）</b>' : '') + '。'));
+  }
+  show(0);
+});
+
+/* ============ 自测 ============ */
+LT.quiz('q1', { questions: [
+  { q: 'GRPO 用什么替代了 PPO 的 critic？', opts: ['一个奖励模型', '同一 prompt 采样一组回答，用组均值当基线、组内标准化出优势', '另一个更小的价值网络'], a: 1,
+    why: 'critic 的唯一职责是估基线。GRPO 直接对同一 prompt 采 G 条回答、用组均值当基线，优势 = (r_i−mean)/std。基线"量出来"而不"学出来"，于是省掉整个 critic 模型。' },
+  { q: '一组奖励全相同（全对或全错）时，GRPO 为什么几乎没有梯度？', opts: ['奖励太高会被裁剪', '组内标准差为 0，优势 (r_i−mean)/std 全为 0（未定义）→ 没有信号', 'KL 罚会归零'], a: 1,
+    why: '优势衡量"离组均值多远"。全相同时分子为 0、分母也为 0，优势全为 0，这组不贡献任何梯度（白采）。这就是难度偏置：太简单/太难的题组没有学习信号，模型偏向"一半会一半不会"的难度。' },
+  { q: '相对 PPO，GRPO 最主要的代价是什么？', opts: ['要更多 critic', '每个 prompt 要生成一组（G 条）回答，生成成本线性上涨', '需要更大词表'], a: 1,
+    why: 'GRPO 省掉了 critic（第二个大模型的显存与训练），但换来"组采样"：每个 prompt 都要生成 G 条候选。这是用生成算力换模型规模，而生成通常更便宜。' },
+  { q: 'Dr.GRPO 相比原始 GRPO 改了什么？', opts: ['加了 critic', '去掉组内标准差归一化，修正"不同题目组 std 不同"带来的尺度偏置', '改用 DPO'], a: 1,
+    why: '按组内 std 归一化会让"奖励方差小"的题组优势被放大、方差大的被缩小，带来系统偏置。Dr.GRPO 去掉这个归一化（只减均值、再除固定常数），把尺度问题消掉。' }
+]});
+</script>
+</body>
+</html>

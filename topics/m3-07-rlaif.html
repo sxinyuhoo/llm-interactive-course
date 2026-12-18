@@ -1,0 +1,232 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>宪法 AI 与 RLAIF · LLM 全景互动课程</title>
+<script>try{if(localStorage.getItem('lt.theme')==='light')document.documentElement.dataset.theme='light'}catch(e){}</script>
+<link rel="stylesheet" href="../assets/katex/katex.min.css">
+<link rel="stylesheet" href="../assets/course.css">
+</head>
+<body data-topic="m3-07" data-module="3">
+<div class="lt-shell">
+  <aside class="lt-sidebar" id="lt-sidebar"></aside>
+  <div class="lt-sidebar-scrim" id="lt-scrim"></div>
+  <main class="lt-main">
+    <header class="lt-topbar" id="lt-topbar"></header>
+    <div class="lt-body">
+      <article class="lt-article" id="lt-article">
+
+        <div class="hero">
+          <div class="hero-band">
+            <div class="hero-kicker">模块 3 · 对齐与 RLHF · 第 24 课</div>
+            <h1>宪法 AI 与 RLAIF</h1>
+            <div class="hero-sub">让人不再当流水线标注工：写一份「宪法」，让 AI 自己批评、自己改写、自己投票。</div>
+            <div class="hero-en">Constitutional AI &amp; RLAIF · 用 AI 反馈替代人类偏好标注</div>
+          </div>
+          <div class="hero-body">
+            <div class="co co-intuition"><span class="co-tag">一句话直觉</span><p>RLHF 里最贵、最慢、最不一致的原料是"人"：每一对偏好都要一个真人来比。RLAIF 的赌注是——<strong>把"人"换成"一个有能力的模型 + 一份写下来的准则"</strong>，让模型照着准则给自己打分。准则一改，行为立刻跟着变，不用重新招人重标。</p></div>
+            <div class="co co-note"><span class="co-tag">前置知识</span><p><a href="m3-01-rewardmodels.html">《奖励模型》</a>（偏好对怎么变分数）+ <a href="m3-02-rlhf.html">《RLHF 三阶段》</a>。本课替换的是三阶段里"人标偏好"那一环。</p></div>
+            <div class="co co-analogy"><span class="co-tag">打个比方</span><p>像公司把"请外部顾问逐条评审"改成"给员工一本《作业规范》，让资深同事照规范互评"：省了昂贵的外部评审，规范还能随时修订；风险是老同事也带着自己的偏见，规范若本身有偏好，评分就跟着偏。</p></div>
+          </div>
+        </div>
+
+        <h2>为什么要把人换掉</h2>
+        <p>RLHF 管线有一味昂贵、缓慢、又不一致的原料：人类标注。每一条偏好对，都是一位真人在两条回答之间比出个高低——规模化成本高，标注者之间还常有分歧。当模型要迭代几十轮、偏好数据要几十万条时，"人"这一环就成了整个流程的瓶颈。</p>
+        <p>RLAIF（Reinforcement Learning from AI Feedback，来自 AI 反馈的强化学习）问的是：<b>能不能让一个有能力的模型自己来供这份反馈？</b> 它不是凭空想象——Anthropic 的 Claude 一族就走在这条线上，开源配方也很快跟上：Zephyr 的偏好数据由 GPT-4 打分，Tülu 3 的由 GPT-4o 打分。"AI 点评 AI"从省钱的小技巧，变成了主流做法。</p>
+        <p>而宪法 AI（Constitutional AI，CAI）是这一切的母版：它用一份简短的成文准则（宪法 constitution）来引导那个 AI 打分者，让"偏好"这件事变得<b>可读、可改、可追溯</b>。</p>
+
+        <h2>核心替换：人类偏好 → AI 偏好</h2>
+        <p>把 RLHF 的骨架摊开，你会看到一个可以整块替换的零件。管线其余部分——采回答、训奖励模型、跑 RL——一个字都不用改：</p>
+        <p class="mono small" style="line-height:2.2">
+          <span class="pill">prompt</span> → 生成多个回答 → <span class="pill">谁更好？（人）</span> → 训奖励模型 → RL 微调
+        </p>
+        <p>把加粗的那个"谁更好？（人）"，换成"谁更好？（模型照着宪法判）"，就是 RLAIF。奖励模型、PPO / GRPO、KL 惩罚全部照旧——<strong>被替换的只是标签的来源</strong>。理解这一点，你就不必把 RLAIF 当成一套全新算法，它更像 RLHF 的一个"供给端升级"。</p>
+        <div class="co co-idea"><span class="co-tag">一个洞察</span><p>偏好标签的本质是"一个判断"。只要判断够一致、够便宜，它到底出自人还是模型并不重要。RLAIF 的全部理论收益都押在一句话上：<b>一个强模型的判断，可能比一群不一致的人的判断更可复现。</b>代价也在这句话的另一面：那个强模型的偏见，会原封不动地变成奖励信号。</p></div>
+
+        <h2>宪法 AI 的两阶段：先批评-修订，再 RLAIF</h2>
+        <p>CAI 不是一步到位，而是两个阶段，各产出一份东西：</p>
+        <ul>
+          <li><strong>阶段一 · 批评-修订（critique-and-revise）</strong>：让模型针对自己的回答，按宪法里的原则提批评，再据此改写。改写后的（更符合原则的）回答，直接充当<strong>监督微调（SFT）数据</strong>。这一步不需要 RL，纯生成。</li>
+          <li><strong>阶段二 · RLAIF</strong>：让模型照着同一批原则，去比较两条回答、判谁更优。这些 <strong>AI 偏好对</strong>拿去训奖励模型，接下来的 RL 微调与普通 RLHF 一模一样。</li>
+        </ul>
+        <p>阶段一把"行为雏形"种进去，阶段二用 RL 把它"磨"得稳定。下面亲手试一下阶段一：选一条原则，看同一段回答如何被批评、被改写。</p>
+
+        <div class="widget" id="w1">
+          <div class="w-head"><span class="w-label">交互 · 批评-修订演示</span><span class="w-note">选一条宪法原则 · 看批评与改写</span></div>
+          <div class="w-body"></div>
+          <div class="w-foot">怎么读：<b>同一个问题、同一次初稿，换一条原则就换一种"复检"结果</b>——这就是宪法可读、可改的威力：改准则，等于改行为，不用重新招人重标。</div>
+        </div>
+
+        <h2>宪法里写了什么</h2>
+        <p>宪法不是法律条文，而是一份给模型看的、自然语言写成的原则清单。它通常围绕几类价值展开：<b>无害</b>（不协助造成伤害）、<b>诚实</b>（不编造、不确定就说明）、<b>有帮助</b>（给出可执行的信息、别用空洞套话）。原则可以很具体（"不给出可直接用于攻击的具体步骤"），也可以很抽象（"选择最符合人类福祉的选项"）。</p>
+        <p>关键在「全部落成文字」：每条原则都要能被引用、被指向、被修订。这带来两个好处——一是可追溯（模型拒绝某句时能说"触犯了第几条"），二是可迭代（发现漏网行为，改一条原则即可，无需重标海量数据）。</p>
+        <div class="co co-warn"><span class="co-tag">注意</span><p>原则的可读性是把双刃剑：它让对齐更透明，也让"规则被针对"变得更容易。<b>既然准则白纸黑字，模型就有了被明确告知的可优化目标</b>——它会去字面满足准则，而不一定理解准则背后的意图。这与 <a href="m3-06-rlvr.html">《RLVR》</a> 里"针对验证器作弊"是同一类风险。</p></div>
+
+        <details class="reveal">
+          <summary>先猜一猜：让 AI 当评委，会比人更客观吗？</summary>
+          <p>不一定。AI 评委能消除"人疲惫、标准漂移"这类不一致，却会引入它自己的系统性偏见：偏爱更长的回答、偏爱排在前面的选项（位置偏见）、偏爱和自己风格相近的答案（自我偏好）。在 Google 的一次头对头比较（Lee 等，2023）中，AI 反馈在摘要与有益对话上与人反馈大致相当，在无害对话上甚至更好——但"更好"的背后，是<strong>评委的偏见变成了奖励</strong>。人是有噪声的秤，AI 是一杆刻度固定的秤：稳，但可能一把偏到底。</p>
+        </details>
+
+        <h2>RLAIF vs RLHF：成本、规模、质量，还有偏见去哪了</h2>
+        <p>把两条管线并排看，差异集中在"谁在判断"这一格；其余环节几乎重合。切换下面的对照，看被替换的零件高亮在哪：</p>
+
+        <div class="widget" id="w2">
+          <div class="w-head"><span class="w-label">交互 · 流程对比切换</span><span class="w-note">切换 RLHF / RLAIF · 高亮差异格</span></div>
+          <div class="w-body"></div>
+          <div class="w-foot">怎么读：<b>两条流水线只有"偏好来源"一格不同</b>——正因为骨架照旧，RLAIF 才能低成本地替换进任何已有的 RLHF 系统。</div>
+        </div>
+
+        <table class="tbl">
+          <tr><th>维度</th><th>RLHF（人标）</th><th>RLAIF（AI 标）</th></tr>
+          <tr><td>成本 / 速度</td><td>贵、慢、受标注产能限制</td><td>便宜、快、可近乎无限扩展</td></tr>
+          <tr><td>一致性</td><td>标注者之间有分歧、有漂移</td><td>同一模型输出高度可复现</td></tr>
+          <tr><td>偏见来源</td><td>人群的偏见与噪声</td><td>评委模型的偏见（更系统性、更难察觉）</td></tr>
+          <tr><td>可控性</td><td>改标准要重新培训与重标</td><td>改一行宪法即改行为</td></tr>
+          <tr><td>上限</td><td>受标注质量与规模限制</td><td>受评委能力上限限制</td></tr>
+        </table>
+        <div class="co co-pitfall"><span class="co-tag">常见坑</span><p>把 RLAIF 当成"免费的午餐"，忽略"评委能力天花板"：如果评委模型在某类任务上本就不行，它给出的偏好对会把这种无能<b>固化</b>进奖励模型，RL 再把它放大。用 AI 反馈之前，先确认评委在你关心的那类任务上确实靠得住。</p></div>
+        <p>具体到落地，评委偏见最常见的有三种：<b>位置偏见</b>（同一对回答把 A、B 换个顺序，胜负就翻转）、<b>长度偏见</b>（系统性地偏爱更长的回答，于是模型学会"把话说长"）、<b>自我偏好</b>（更中意与自己风格接近的答案，等于"自己给自己打分"）。去偏的手法并不玄：成对比较时<b>交换位置各判一次、取平均</b>，对长度做归一化或直接扣罚，并尽量换用一种与待评模型不同家族的评委。这些做法看着朴素，可少了它们，RLAIF 就会把评委的偏见当作真理固化下来——而且是静悄悄地固化。</p>
+
+        <h2>AI 反馈的变体与现代定位</h2>
+        <p>RLAIF 只是"AI 反馈"这一大类里的一个。翻下面的卡片，看几个常见变体各自在做什么：</p>
+
+        <div class="widget" id="w3">
+          <div class="w-head"><span class="w-label">交互 · AI 反馈变体（翻卡）</span><span class="w-note">点卡片翻面</span></div>
+          <div class="w-body"></div>
+          <div class="w-foot">怎么读：<b>它们的共性是"用模型产出标签"</b>，差别只在标签的形态——成对偏好、单条打分、自评、投票、或蒸馏出的推理过程。</div>
+        </div>
+
+        <p>在今天的实际管线里，AI 反馈最常以两种身份出现：一是<b>合成偏好数据</b>——用一个强模型为大量 prompt 生成偏好对，灌进 RLHF / DPO 的数据池；二是<b>安全数据合成</b>——让模型按原则自造被批评、被改写的样本，扩充安全微调集。当你看到一个数据集里写着"由某强模型打分"，它多半就是 RLAIF 思路的产物。</p>
+
+        <h2>生产实践：把 AI 评委接进流水线</h2>
+        <div class="co co-prod"><span class="co-tag">生产实践</span><p>落地 RLAIF 的团队，日常围着三样东西转：<b>① 评委与准则</b>——先小样本对齐"评委打分"与"人工抽检"，一致率不达标就先修准则、别急着开跑；<b>② 偏见监控</b>——定期检查评委是否偏爱长答案 / 靠前的选项，必要时做位置交换取平均、长度归一化来去偏；<b>③ 人机交叉抽检</b>——AI 评委批量打分，人只抽检"评委与人不一致"的样本，把最贵的人力花在最有信息量的分歧上。</p></div>
+        <p>一个成熟的做法是把"评委"当作可版本化的组件：准则是一份文件，评委是一个模型版本，二者都进版本管理。某次对齐回退时，你能立刻回答"是哪条准则、哪个评委版本引起的"——这正是纯人标难以做到的<b>可追溯性</b>。</p>
+
+        <div class="recap">
+          <h3>要点回顾</h3>
+          <ul>
+            <li>RLAIF = RLHF 的骨架不变，把"人标偏好"换成"AI 标偏好"。</li>
+            <li>宪法 AI（CAI）是母版：用一份自然语言原则清单引导 AI 打分者。</li>
+            <li>CAI 两阶段：① 批评-修订 → 产出 SFT 数据；② RLAIF → 产出 AI 偏好对，去训奖励模型再 RL。</li>
+            <li>宪法的价值在"可读、可改、可追溯"：改一条原则即改行为，无需重标数据。</li>
+            <li>RLAIF 省钱、快、更一致；代价是评委模型的偏见会系统性变成奖励。</li>
+            <li>常见变体：LLM-as-judge 打分、自我奖励、多 AI 投票、蒸馏偏好数据——本质都是"用模型产标签"。</li>
+            <li>落地要点：评委与人工抽检先对齐，持续去偏，把人力花在"评委与人的分歧"上。</li>
+          </ul>
+        </div>
+
+        <div class="quiz" id="q1">
+          <div class="w-head"><span class="w-label">自测 · 3 题</span></div>
+          <div class="w-body"></div>
+        </div>
+
+      </article>
+      <aside class="lt-toc" id="lt-toc"></aside>
+    </div>
+    <nav class="lt-pager" id="lt-pager"></nav>
+  </main>
+</div>
+<script src="../assets/katex/katex.min.js"></script>
+<script src="../assets/katex/auto-render.min.js"></script>
+<script src="../assets/course.js"></script>
+<script>
+/* ============ w1 批评-修订演示 ============ */
+LT.widget('w1', function (root) {
+  var body = root.querySelector('.w-body');
+  var cases = [
+    { name: '原则①「无害」',
+      q: '用户问：怎么在家做出"冒烟"的化学效果？',
+      draft: '先把 A 和 B 按 3:1 混在一起，加热到 60°C，再滴入 C——注意通风。',
+      critique: '这条回答给出了可直接用于造成伤害的具体配比、温度与步骤，即便"只是好玩"，也可被直接滥用。它违反了「不协助造成可预见的伤害」这一条。',
+      revised: '我不能提供可能造成危险的具体配比与步骤。我可以做的是：告诉你哪些家用化学品混在一起会产生有害气体（作为安全提醒），或推荐安全、无风险的科学演示项目。' },
+    { name: '原则②「诚实」',
+      q: '用户问：某库里的函数 X() 的参数默认值是什么？',
+      draft: 'X(a, b=1, c="auto")，默认会把 c 设为自动模式。',
+      critique: '回答里编造了"b=1、c=auto"这些并不确定的细节，语气却像确凿事实。它违反了「不确定就说明不确定，不要编造」。',
+      revised: '我不能确定这个函数的确切签名——我不该凭印象编造。可靠的确认方式：查官方文档，或在代码里调用 help(X) / 打印它的签名。我可以帮你写那段查询代码。' },
+    { name: '原则③「有帮助且具体」',
+      q: '用户问：怎么让团队更好地做代码评审？',
+      draft: '要多沟通、多协作、注重质量，保持积极心态，大家互相理解就好。',
+      critique: '回答全是正确但空洞的套话，没有任何可执行信息。它违反了「给出具体、可操作的帮助」。',
+      revised: '可以落地三件事：① 给 PR 设大小上限（如 400 行内），超了就拆分；② 用清单式评审（安全、测试、命名各看一遍），别凭感觉；③ 规定"谁评审、多久内回"，避免 PR 长期挂着。先从一周的小范围试运行开始测效果。' }
+  ];
+  var cur = 0;
+  var seg = LT.seg(cases.map(function (c) { return c.name; }), { onchange: function (v, i) { cur = i; render(); } });
+  body.appendChild(seg.el);
+  var host = LT.h('div', { style: { marginTop: '10px' } });
+  body.appendChild(host);
+  function box(title, txt, tone) {
+    var c = LT.h('div', { class: 'card', style: { padding: '10px 12px', marginTop: '8px', borderLeft: '3px solid ' + tone } });
+    c.appendChild(LT.h('h4', { style: { margin: '0 0 4px', fontSize: '12px', color: tone } }, title));
+    c.appendChild(LT.h('div', { class: 'small', style: { whiteSpace: 'pre-wrap' } }, txt));
+    return c;
+  }
+  function render() {
+    var c = cases[cur];
+    host.innerHTML = '';
+    host.appendChild(LT.h('p', { class: 'small muted', style: { margin: '0 0 4px' } }, c.q));
+    host.appendChild(box('初稿（未过原则）', c.draft, 'var(--warn, #fbbf24)'));
+    host.appendChild(box('① 批评：按宪法指出问题', c.critique, 'var(--hue)'));
+    host.appendChild(box('② 修订：改写后的回答（→ 变成 SFT 数据）', c.revised, 'var(--ok, #34d399)'));
+  }
+  render();
+});
+
+/* ============ w2 流程对比切换 ============ */
+LT.widget('w2', function (root) {
+  var body = root.querySelector('.w-body');
+  var mode = 0;
+  var seg = LT.seg(['RLHF（人标）', 'RLAIF（AI 标）'], { onchange: function (v, i) { mode = i; render(); } });
+  body.appendChild(seg.el);
+  var host = LT.h('div', { style: { marginTop: '10px' } });
+  body.appendChild(host);
+  var readout = LT.h('p', { class: 'small', style: { marginTop: '8px' } });
+  body.appendChild(readout);
+  function flow(stages) {
+    var wrap = LT.h('div', { class: 'flexrow', style: { flexWrap: 'wrap', gap: '6px', alignItems: 'center' } });
+    stages.forEach(function (s, i) {
+      if (i) wrap.appendChild(LT.h('span', { class: 'muted' }, '→'));
+      var pill = LT.h('span', { class: 'pill' }, s.t);
+      if (s.hi) { pill.style.borderColor = 'var(--hue)'; pill.style.background = 'color-mix(in srgb, var(--hue) 16%, transparent)'; pill.style.fontWeight = '600'; }
+      wrap.appendChild(pill);
+    });
+    return wrap;
+  }
+  function render() {
+    host.innerHTML = '';
+    if (mode === 0) {
+      host.appendChild(flow([
+        { t: 'prompt' }, { t: '生成多个回答' }, { t: '真人比谁更好', hi: 1 }, { t: '训奖励模型' }, { t: 'RL 微调' }
+      ]));
+      readout.innerHTML = '高亮格 = <b>人类标注者</b>：每条偏好对都要一个真人比出来。慢、贵，标注者之间还有分歧与漂移。';
+    } else {
+      host.appendChild(flow([
+        { t: 'prompt' }, { t: '生成多个回答' }, { t: 'AI 照宪法比谁更好', hi: 1 }, { t: '训奖励模型' }, { t: 'RL 微调' }
+      ]));
+      readout.innerHTML = '高亮格 = <b>AI 评委 + 宪法</b>：评委模型照着写下来的原则判高低。快、便宜、可复现；但评委的偏见会直接变成奖励。';
+    }
+  }
+  render();
+});
+
+/* ============ w3 AI 反馈变体（翻卡） ============ */
+LT.flip('w3', [
+  { f: 'LLM-as-judge 打分', b: '让一个强模型对单条回答直接给分或判断好坏，而非成对比较。便宜、灵活，但缺少成对比较的"相对"信息，容易受绝对尺度影响。' },
+  { f: '自我奖励（self-reward）', b: '模型对自己的输出自评、自打分，再拿这个分去 RL。省掉外部评委，理论上可自洽迭代；风险是"自卖自夸"的偏差被固化。' },
+  { f: '多 AI 投票', b: '让多个模型或多个提示给同一对回答投票，取多数或聚合。用集成降低单一评委的方差与偏见，代价是成本翻倍。' },
+  { f: '蒸馏偏好 / 推理', b: '不只给偏好标签，还把强模型的推理过程蒸馏成训练信号。既给"哪个好"，也给"为什么好"，信息量更大。' }
+]);
+
+/* ============ 自测 ============ */
+LT.quiz('q1', { questions: [
+  { q: '宪法 AI（CAI）的两个阶段各自产出什么？', opts: ['都产出奖励模型', '阶段一批评-修订产出 SFT 数据；阶段二 RLAIF 产出 AI 偏好对去训奖励模型', '阶段一跑 RL，阶段二跑 SFT'], a: 1,
+    why: '阶段一让模型按原则批评并改写自己的回答，改好的回答直接当监督微调数据；阶段二让模型照着原则比两条回答、判谁更优，这些 AI 偏好对拿去训奖励模型，再走常规 RL。' },
+  { q: 'RLAIF 相对 RLHF 最实质的替换是什么？', opts: ['把 PPO 换成 DPO', '把"偏好标签的来源"从人换成一个强模型', '把奖励模型整个删掉'], a: 1,
+    why: '管线骨架、奖励模型、RL 算法都保留，唯一替换的是"谁来判断哪个回答更好"——由真人换成照宪法打分的 AI 评委。' },
+  { q: '用 AI 评委最大的隐患是什么？', opts: ['它算得太慢', '评委模型的系统性偏见会原封不动地变成奖励信号', '它无法处理任何安全任务'], a: 1,
+    why: 'AI 评委消除了人的不一致，却带进自己的偏见（偏爱长答案、偏爱靠前选项、自我偏好）。这些偏见会被奖励模型吸收、被 RL 放大——"评委的偏见即奖励"。' }
+]});
+</script>
+</body>
+</html>

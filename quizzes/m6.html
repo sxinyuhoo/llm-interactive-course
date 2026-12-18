@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="zh-CN" data-module="6">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>模块 6 测验：多模态与扩散 · LLM 全景互动课程</title>
+<script>try{if(localStorage.getItem('lt.theme')==='light')document.documentElement.dataset.theme='light'}catch(e){}</script>
+<link rel="stylesheet" href="../assets/katex/katex.min.css">
+<link rel="stylesheet" href="../assets/course.css">
+</head>
+<body data-quiz="quiz-m6" data-module="6">
+<div class="lt-shell">
+  <aside class="lt-sidebar" id="lt-sidebar"></aside>
+  <div class="lt-sidebar-scrim" id="lt-scrim"></div>
+  <main class="lt-main">
+    <header class="lt-topbar" id="lt-topbar"></header>
+    <div class="lt-body">
+      <article class="lt-article" id="lt-article">
+
+        <div class="hero">
+          <div class="hero-band">
+            <div class="hero-kicker">模块 6 · 多模态与扩散 · 模块测验</div>
+            <h1>模块 6 测验：看见与生成</h1>
+            <div class="hero-sub">10 道题覆盖 VLM 三件套、token 预算、扩散训练目标、采样与 CFG。答完自动计分。</div>
+            <div class="hero-en">Module 6 Quiz · 多模态模型 + 扩散模型</div>
+          </div>
+          <div class="hero-body">
+            <div class="co co-note"><span class="co-tag">怎么答</span><p>每题选一个最合适的答案，选完显示解析。做错的题，回到 <a href="../topics/m6-01-multimodal.html">《多模态模型》</a> 或 <a href="../topics/m6-02-diffusion.html">《扩散模型》</a> 对应小节重看。</p></div>
+            <div class="co co-intuition"><span class="co-tag">一句话提醒</span><p>这两课的共同点是「把非文本的东西变成向量序列」：图切成 patch，噪声变成去噪轨迹。想清楚 token 与噪声各自在哪一步被处理，题就不难。</p></div>
+          </div>
+        </div>
+
+        <div class="cardgrid">
+          <div class="card"><h4>视觉 token</h4><p>patch 切块、分辨率与 token 数的平方关系、位置编码。</p></div>
+          <div class="card"><h4>CLIP 与连接器</h4><p>对比学习、共享空间、MLP vs 重采样、训练三阶段。</p></div>
+          <div class="card"><h4>扩散基础</h4><p>前向闭式解、预测噪声、采样步数与误差。</p></div>
+          <div class="card"><h4>条件与潜空间</h4><p>CFG 的 s、潜空间压缩的算力账、少步生成。</p></div>
+        </div>
+
+        <h2>开始测验（10 题）</h2>
+        <div class="quiz" id="q6">
+          <div class="w-head"><span class="w-label">模块 6 测验 · 10 题</span></div>
+          <div class="w-body"></div>
+        </div>
+
+        <h2>考完之后</h2>
+        <p>如果错了 3 题以上，建议重看：<a href="../topics/m6-01-multimodal.html">多模态模型</a> 的「分辨率、切图与 token 预算」与「评测与常见坑」，以及 <a href="../topics/m6-02-diffusion.html">扩散模型</a> 的「反向过程」与「条件控制」。这两处最容易把「看起来懂了」和「真的能推演」区分开。</p>
+
+      </article>
+      <aside class="lt-toc" id="lt-toc"></aside>
+    </div>
+    <nav class="lt-pager" id="lt-pager"></nav>
+  </main>
+</div>
+<script src="../assets/katex/katex.min.js"></script>
+<script src="../assets/katex/auto-render.min.js"></script>
+<script src="../assets/course.js"></script>
+<script>
+LT.quiz('q6', { questions: [
+  { q: '图像从 224×224 提到 448×448，patch 仍是 14 像素。视觉 token 数会怎样？',
+    opts: ['不变，内容还是同一张图', '约 4 倍：块数按面积增长（256 → 1024）', '2 倍：边长只翻了一倍'],
+    a: 1,
+    why: '块数 = (H/p)×(W/p)，边长翻倍面积变 4 倍，token 数从 256 变 1024。上下文长度和注意力成本都随之上扬，这是高分辨率 VLM 贵的直接原因。' },
+  { q: 'CLIP 能零样本分类，靠的是什么？',
+    opts: ['给每个类别单独训了分类头', '图像向量与类别描述的文本向量在同一空间里可直接比相似度', '模型在训练时记住了所有测试图'],
+    a: 1,
+    why: '对比学习把配对的图文拉近、非配对的推远。推理时把类别写成文本句子编码，和图像向量算余弦相似度取最高者，不需要新分类头。' },
+  { q: '连接器（connector）的核心作用是什么？',
+    opts: ['把图像放大到更高分辨率', '把视觉编码器输出的向量映射到语言模型的嵌入空间', '替 LLM 生成回答'],
+    a: 1,
+    why: '视觉向量与词嵌入不在同一「方言区」。MLP 投影保持 token 数、保留细节；重采样器用可学习 query 抽固定数量的摘要 token，省预算但丢细节。' },
+  { q: '一张 336×336 的图（14 像素 patch，576 token），做 2×2 高清切图再加一张缩略图，视觉 token 大约多少？',
+    opts: ['576', '1152', '2880'],
+    a: 2,
+    why: '4 个高清块各 576 token，加一张缩略图 576，共 5×576=2880 token。这就是「高清图很贵」的来源：token 数随切块数线性上涨。' },
+  { q: 'VLM 训练第二阶段（对齐训练）通常怎么做？',
+    opts: ['冻结视觉编码器和 LLM，只训连接器', '把 LLM 全部参数解冻一起训', '只训练视觉编码器'],
+    a: 0,
+    why: '先让视觉特征落进 LLM 能理解的空间，再在指令微调阶段解冻主体。若只训连接器就停手，模型会「看见但不会用」，回答靠语言先验。' },
+  { q: '一个 VLM 图表问答分数不错，但把图遮住后答案几乎不变。最可能的问题？',
+    opts: ['模型很强，不看图也能答', '它主要靠语言先验和问题模式作答，视觉信息没真正参与', '遮图破坏了模型权重'],
+    a: 1,
+    why: '遮图/换图对照检验「是否真看图」。答案不随图变化，说明视觉 token 没起作用。这类模型在真实场景中会产生大量幻觉性描述。' },
+  { q: '扩散模型训练时，网络最常见的预测目标是什么？',
+    opts: ['原图的每个像素', '加进去的高斯噪声 ε', '下一个时间步的编号'],
+    a: 1,
+    why: '预测噪声的回归目标尺度稳定、好优化，且等价于估计得分。生成时把预测噪声按调度减掉一部分，就从噪声朝数据走了一步。也有预测原图或速度的参数化，可互相换算。' },
+  { q: '前向过程 x_t = √ᾱ·x0 + √(1−ᾱ)·ε 中，t 接近 T 时会发生什么？',
+    opts: ['ᾱ 接近 1，图几乎没变', 'ᾱ 接近 0，信号几乎消失，x_t 接近纯噪声', '噪声被完全去掉'],
+    a: 1,
+    why: 'ᾱ 是累计信号保留比例：t=0 时 1，t=T 时接近 0。SNR=ᾱ/(1−ᾱ) 随 t 下降，到后面几乎看不出原图，网络主要在猜大结构。' },
+  { q: '把 guidance 从 3 调到 12，最可能发生什么？',
+    opts: ['更贴 prompt，但颜色过饱和、细节僵硬、多样性下降', '画面变模糊，因为条件被削弱', '没有变化，guidance 只影响速度'],
+    a: 0,
+    why: 'CFG 沿「条件 − 无条件」方向外推。s 越大条件越强，但会把样本推出真实数据流形，表现为过饱和、伪影与多样性塌缩。真实模型常用 3–7。' },
+  { q: '潜空间扩散（8× 下采样）省算力的根本原因是什么？',
+    opts: ['它减少了采样步数', '扩散过程在 1/64 大小的张量上运行，最后才用解码器还原像素', '它不需要去噪网络'],
+    a: 1,
+    why: 'VAE 先压缩，去噪网络每步处理的元素数按面积缩到 1/f²（8× 即 1/64），最后解码。代价是细节上限受解码器限制，文字与小物体容易糊。' }
+]});
+</script>
+</body>
+</html>

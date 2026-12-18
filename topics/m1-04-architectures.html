@@ -1,0 +1,296 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>模型家族：编码器·解码器·编解码 · LLM 全景互动课程</title>
+<script>try{if(localStorage.getItem('lt.theme')==='light')document.documentElement.dataset.theme='light'}catch(e){}</script>
+<link rel="stylesheet" href="../assets/katex/katex.min.css">
+<link rel="stylesheet" href="../assets/course.css">
+</head>
+<body data-topic="m1-04" data-module="1">
+<div class="lt-shell">
+  <aside class="lt-sidebar" id="lt-sidebar"></aside>
+  <div class="lt-sidebar-scrim" id="lt-scrim"></div>
+  <main class="lt-main">
+    <header class="lt-topbar" id="lt-topbar"></header>
+    <div class="lt-body">
+      <article class="lt-article" id="lt-article">
+
+        <div class="hero">
+          <div class="hero-band">
+            <div class="hero-kicker">模块 1 · LLM 训练管线 · 第 04 课</div>
+            <h1>模型家族：编码器·解码器·编解码</h1>
+            <div class="hero-sub">同一个 Transformer 块，三种拼法——差别几乎全在那张掩码上。</div>
+            <div class="hero-en">Model Families · encoder-only / decoder-only / encoder-decoder</div>
+          </div>
+          <div class="hero-body">
+            <div class="co co-intuition"><span class="co-tag">一句话直觉</span><p>Transformer 块是可复用的乐高砖。砖本身不变，<strong>拼法和掩码</strong>一变就得到三个家族：编码器<strong>双向读</strong>（理解），解码器<strong>因果写</strong>（生成），编解码<strong>读一段、写另一段</strong>（转换）。今天的 LLM 几乎全是解码器，另两个仍活跃在生态的另一侧。</p></div>
+            <div class="co co-note"><span class="co-tag">前置知识</span><p><a href="m1-03-attention.html">《注意力变体》</a>里的掩码、交叉注意力、KV cache——本课把它们拼成三种整体架构。</p></div>
+            <div class="co co-analogy"><span class="co-tag">打个比方</span><p>三种家族像三种岗位：<strong>审稿人</strong>通读全篇后给结论（编码器，双向）；<strong>口播员</strong>只能说到哪想到哪（解码器，因果）；<strong>翻译员</strong>先读完原文、再逐句译出（编解码，读一段写一段）。</p></div>
+          </div>
+        </div>
+
+        <h2>一个块，三种拼法</h2>
+        <p>先记住一个反直觉的点：这三个家族的<strong>块内部零件几乎完全相同</strong>——同样的多头注意力、FFN、残差、归一化，同一套超参。真正分岔的只有两个开关：<strong>注意力掩码</strong>（决定信息能不能往前看）和<strong>栈的数量</strong>（决定有没有一摞独立的「源」编码，从而有没有交叉注意力）。所以读论文时，只要盯住这两处改动，就能迅速判断它属于哪个家族、能干什么、不能干什么——这比记零碎的名词有用得多。</p>
+        <p>三条路由此分岔：</p>
+        <ul>
+          <li><strong>编码器（encoder-only，BERT）</strong>：每个词元双向看全场，所以每个位置的表示都被整句「喂饱」。用<strong>掩码语言建模（MLM，完形填空）</strong>训练——挖掉约 15% 的词元再预测它们。擅长理解（分类、嵌入、检索），但<strong>不能从左到右生成</strong>。</li>
+          <li><strong>解码器（decoder-only，GPT / Llama）</strong>：因果掩码把每个词元限制在过去，用纯<strong>下一词预测</strong>训练。只有一摞栈、没有交叉注意力，prompt 就是同一条流的开头。今天几乎所有对话模型都是这个家族。</li>
+          <li><strong>编解码（encoder-decoder，T5 / BART / Whisper / 原始 Transformer）</strong>：编码器双向读完源序列，解码器因果地生成目标，同时用交叉注意力「回头看」编码器。天生适合「完整输入映射到另一个完整输出」的序列到序列任务。</li>
+        </ul>
+        <p>切换三个家族，看掩码与数据流怎么变：</p>
+        <div class="widget" id="w1">
+          <div class="w-head"><span class="w-label">交互 · 三家族切换</span><span class="w-note">切家族 · 看掩码与数据流</span></div>
+          <div class="w-body"></div>
+          <div class="w-foot">怎么读：<b>编码器满格双向、解码器下三角、编解码的解码器一侧也是下三角</b>（但多了一条通向编码器的交叉注意力）。数据流那排「药丸」就是每种家族的主干。</div>
+        </div>
+        <div class="co co-idea"><span class="co-tag">一个识别法</span><p>看到「双向掩码」十有八九是编码器，看到「下三角」十有八九是解码器，看到「两摞栈 + 交叉注意力」就是编解码。<strong>掩码决定方向，栈数决定有没有交叉注意力</strong>——记住这句，家族就不再是零碎名词。</p></div>
+
+        <h2>交叉注意力：解码器怎么读编码器</h2>
+        <p>把两摞栈连起来的就是<strong>交叉注意力（cross-attention）</strong>。它和普通注意力同一个算子，只是 query 来自解码器、key/value 来自编码器的输出，于是每生成一个词，都能回头看到整段源句：</p>
+        \[ \mathrm{CrossAttn}=\mathrm{softmax}\!\Bigl(\frac{Q_{\text{dec}}K_{\text{enc}}^\top}{\sqrt{d_k}}\Bigr)V_{\text{enc}} \]
+        <p>在原始论文里，编码器一次性把整句源文读成一组上下文向量；解码器每步先生成<strong>掩码自注意力</strong>（只看已生成的目标词），再做<strong>交叉注意力</strong>（query 来自解码器、key/value 来自编码器），最后输出下一个目标词。</p>
+        <div class="co co-note"><span class="co-tag">一个关键简化</span><p>decoder-only 的 LLM 其实是一个<strong>删掉了编码器和交叉注意力的编解码模型</strong>：所谓「源」被拼进同一条因果流当 prompt。这一刀砍掉了「一个模型、一个目标」，正是它好扩展、成为主流的重要原因。</p></div>
+
+        <h2>训练目标：完形填空 / 下一词 / 去噪</h2>
+        <p>掩码选定了方向，也就暗示了训练目标。同一句话，三种目标遮法完全不同——亲手切一切，并拖动遮蔽比例：</p>
+        <div class="widget" id="w2">
+          <div class="w-head"><span class="w-label">交互 · 训练目标演示</span><span class="w-note">切目标 · 拖遮蔽比例（MLM 用）</span></div>
+          <div class="w-body"></div>
+          <div class="w-foot">怎么读：<b>MLM 只从被遮的位置学信号</b>（遮 15% 就只有 15% 的位置在教模型）；<b>CLM 每个位置都教</b>（错位一位，处处是监督）；<b>去噪</b>把一段连续文本换成哨兵、让解码器把缺的补回来。</p>
+        </div>
+        <table class="tbl">
+          <tr><th>目标</th><th>家族</th><th>遮什么、预测什么</th><th>代表</th></tr>
+          <tr><td>掩码语言建模 MLM</td><td>编码器</td><td>约 15% 词元被遮，从两侧预测它们</td><td>BERT、RoBERTa</td></tr>
+          <tr><td>替换词检测</td><td>编码器</td><td>小生成器偷换若干词元，模型判断每个位置是否被换过</td><td>ELECTRA</td></tr>
+          <tr><td>片段破坏 Span corruption</td><td>编解码</td><td>连续片段换成哨兵，解码器写出缺失片段</td><td>T5</td></tr>
+          <tr><td>去噪 Denoising</td><td>编解码</td><td>输入被多种方式破坏，模型还原原文</td><td>BART</td></tr>
+          <tr><td>因果语言建模 CLM</td><td>解码器</td><td>预测每一个下一个词</td><td>GPT、Llama</td></tr>
+        </table>
+        <p>为什么解码器的目标更「划算」？因为它<strong>每个位置都产出监督信号</strong>：把序列整体右移一位，处处都是「根据前文预测后文」。而 MLM 只从被遮住的约 15% 位置学东西——这也是 ELECTRA 之类方法想用「每个位置都给信号」来提升样本效率的动机。</p>
+        \[ \mathcal{L}_{\text{CLM}}=-\sum_{t}\log p_\theta(x_t\mid x_1,\dots,x_{t-1}) \]
+
+        <h2>Teacher forcing 与 exposure bias</h2>
+        <p>训练时若让模型用自己刚生成的词接着写，会慢得无法接受。于是所有解码器（编解码或纯解码器）都用 <strong>teacher forcing</strong>：喂给它<strong>真实的</strong>前一个词，让它一次并行地把每个位置的下一个词都预测出来。因果掩码让这一次前向传播等价于「同时教所有位置」。</p>
+        <p>但这里埋了一个训练 / 推理的不匹配：训练时模型永远只见到「正确的前缀」，推理时却必须啃自己（有时是错的）输出。一旦早期出了个错，后面整段上下文都被带偏——这种误差滚雪球叫 <strong>exposure bias（曝光偏差）</strong>。亲手注入一个错误看看：</p>
+        <div class="widget" id="w3">
+          <div class="w-head"><span class="w-label">交互 · teacher forcing 对照</span><span class="w-note">切训练/推理 · 注入一个错误</span></div>
+          <div class="w-body"></div>
+          <div class="w-foot">怎么读：<b>训练那一列永远喂真值</b>，所以误差不累积；<b>推理那一列喂自己的预测</b>，t2 一错，t3 的输入就被换掉了。这就是为什么后面 RL 后训练（让模型从自己生成的序列里学）有价值。</p>
+        </div>
+        <div class="co co-pitfall"><span class="co-tag">常见坑</span><p>把 teacher forcing 当成「训练技巧」是不够的——它是一种<strong>分布不匹配</strong>。模型在训练分布上再好，也可能因为没练习过「从错误里恢复」而在长长的一段生成里越走越偏。scheduled sampling、以及更重要的 RL 后训练，都是在缓解这一点。</p></div>
+
+        <h2>家族树，以及为什么 decoder-only 赢了</h2>
+        <p>编码器一脉，BERT（2018）之后有 RoBERTa（同结构、更长更多数据的配方）、DeBERTa（把内容与位置在注意力里分开）；编解码一脉，T5（把一切任务写成 text-to-text）后来被指令微调成 Flan-T5，BART 与语音的 Whisper 也用两摞栈。变化最大的是解码器一脉，它把本模块讲过的零件一个个换成了现代默认：</p>
+        <table class="tbl">
+          <tr><th>模型</th><th>归一化</th><th>位置</th><th>FFN</th><th>注意力</th><th>备注</th></tr>
+          <tr><td>GPT-2</td><td>LayerNorm 前置</td><td>可学习</td><td>GELU</td><td>MHA</td><td>byte-level BPE，1.5B</td></tr>
+          <tr><td>GPT-3</td><td>LayerNorm 前置</td><td>可学习</td><td>GELU</td><td>MHA（交叠稀疏层）</td><td>175B</td></tr>
+          <tr><td>LLaMA</td><td>RMSNorm</td><td>RoPE</td><td>SwiGLU</td><td>MHA</td><td>给开源模型定了模板</td></tr>
+          <tr><td>Mistral 7B</td><td>RMSNorm</td><td>RoPE</td><td>SwiGLU</td><td>GQA + 滑动窗口</td><td>小模型的长文技巧</td></tr>
+          <tr><td>Llama 3</td><td>RMSNorm</td><td>RoPE（base 50 万）</td><td>SwiGLU</td><td>GQA</td><td>128k 词表</td></tr>
+          <tr><td>DeepSeek-V3</td><td>RMSNorm</td><td>RoPE（解耦）</td><td>SwiGLU</td><td>MLA</td><td>MoE：总 671B / 激活 37B</td></tr>
+        </table>
+        <p>纵横扫一遍就会发现本模块的收敛结论：<strong>前置 RMSNorm、RoPE、门控 FFN、KV 共享注意力</strong>成了通用默认，前沿再往注意力压缩与混合专家上走。<strong>decoder-only 为什么赢</strong>，可以压成三条：</p>
+        <ul>
+          <li><strong>每个词元都教</strong>：因果目标在每个位置都产生损失，而掩码建模只学被遮的那部分。</li>
+          <li><strong>任何任务都变成 prompt</strong>：一个「会续写」的模型，被问一句就能翻译、分类、问答——这正是上下文学习（ICL）出现的前提。</li>
+          <li><strong>更好扩大、更好服务</strong>：一摞栈、一个目标，加上让生成变便宜的 KV cache。</li>
+        </ul>
+        <div class="widget" id="w4">
+          <div class="w-head"><span class="w-label">交互 · 给任务选家族</span><span class="w-note">点击翻面看理由</span></div>
+          <div class="w-body"></div>
+          <div class="w-foot">怎么读：<b>要「一个向量」就找编码器，要「开放生成」就找解码器，要「整段进、整段出」编解码仍是强选择</b>——但今天的大解码器靠 prompt 也能做后两类。</div>
+        </div>
+        <details class="reveal">
+          <summary>先猜一猜：翻译、语音识别至今仍常用编解码，而不是纯解码器，为什么？</summary>
+          <p>因为这类任务的输入和输出是<strong>两段各自完整的序列</strong>、而且长度往往不对齐：编码器先把整段源文读全、压成一组上下文向量，解码器再对齐着逐个吐出目标词——信息一次读全、生成时按需取用，既省又准（Whisper 的语音识别、T5 的翻译都是这个形状）。纯解码器当然也能做（把源文当 prompt），但当输入极长、输出需严格对齐时，编解码的结构优势还在。</p>
+        </details>
+
+        <h2>生产实践：给任务选家族</h2>
+        <table class="tbl">
+          <tr><th>你想做的事</th><th>首选家族</th><th>为什么</th></tr>
+          <tr><td>要一个向量：检索、分类、聚类、去重</td><td>编码器（BERT 类）</td><td>双向编码，整句信息压进一个表示</td></tr>
+          <tr><td>开放生成：对话、代码、推理、续写</td><td>解码器（GPT/Llama）</td><td>因果 + KV cache，生成便宜、可扩展</td></tr>
+          <tr><td>把一段整输入映射成另一段整输出：翻译、转写、摘要</td><td>编解码（T5/Whisper）</td><td>读全源、对齐写目标，长度不齐也稳</td></tr>
+        </table>
+        <div class="co co-prod"><span class="co-tag">生产实践</span><p>现实里团队<strong>先问「要不要一个向量」</strong>：要，就用编码器（快、专、便宜）；不要，就基本是解码器的天下。编解码的落点集中在<strong>强对齐任务</strong>（翻译、语音、结构化转换）。选家族时别忽略下游成本：编码器一次前向产向量、极便宜；解码器逐词生成、贵在 KV cache 与延迟——这是架构选择里最容易被低估的一笔账。</p></div>
+
+        <div class="recap">
+          <h3>要点回顾</h3>
+          <ul>
+            <li>砖不变，拼法与掩码变：编码器双向（理解）、解码器因果（生成）、编解码读一段写一段（转换）。</li>
+            <li>掩码决定方向，栈数决定有没有交叉注意力。</li>
+            <li>交叉注意力：query 来自解码器、key/value 来自编码器，是两摞栈之间的桥。</li>
+            <li>目标随掩码来：MLM（挖 15% 填）、CLM（错位一位、处处监督）、span 去噪（哨兵补缺）。</li>
+            <li>teacher forcing 让训练可并行，却带来 exposure bias——推理时模型得吃自己的错。</li>
+            <li>decoder-only 赢在三点：每个词元都教、任何任务都能写成 prompt、一摞栈好扩展好服务。</li>
+            <li>选家族先问「要不要一个向量」；要向量找编码器，要生成找解码器，强对齐找编解码。</li>
+          </ul>
+        </div>
+
+        <div class="quiz" id="q1">
+          <div class="w-head"><span class="w-label">自测 · 3 题</span></div>
+          <div class="w-body"></div>
+        </div>
+
+      </article>
+      <aside class="lt-toc" id="lt-toc"></aside>
+    </div>
+    <nav class="lt-pager" id="lt-pager"></nav>
+  </main>
+</div>
+<script src="../assets/katex/katex.min.js"></script>
+<script src="../assets/katex/auto-render.min.js"></script>
+<script src="../assets/course.js"></script>
+<script>
+/* ============ w1 三家族切换 ============ */
+LT.widget('w1', function (root) {
+  var body = root.querySelector('.w-body');
+  var N = 8;
+  var labels = []; for (var i = 0; i < N; i++) labels.push(String(i));
+  var family = 0;
+  var seg = LT.seg(['编码器', '解码器', '编解码'], { onchange: function (v, i) { family = i; draw(); } });
+  body.appendChild(LT.h('div', { class: 'flexrow', style: { marginBottom: '10px' } }, seg.el));
+  var flowHost = LT.h('div', { class: 'small', style: { lineHeight: '2.2', marginBottom: '10px' } }); body.appendChild(flowHost);
+  var gridHost = LT.h('div'); body.appendChild(gridHost);
+  var g = LT.makeGrid(gridHost, { r: N, c: N, rowLab: labels, colLab: labels, cellPx: 22 });
+  var readout = LT.h('div', { class: 'small', style: { marginTop: '8px' } }); body.appendChild(readout);
+  function pills(list) { return list.map(function (x, i) { return (i ? '<span class="muted"> → </span>' : '') + '<span class="pill">' + x + '</span>'; }).join(''); }
+  var FLOW = [
+    ['源文本', '双向编码器 ×N', '池化 / [CLS]', '向量（分类 / 检索）'],
+    ['prompt', '因果解码器 ×N', 'LM head', '下一个词'],
+    ['源文本', '编码器 ×N', '交叉注意力', '解码器 ×N', '目标文本']
+  ];
+  var DESC = [
+    '编码器：每个词元看全场（满格双向）。整句读完后压成一个表示——适合理解，不能逐词生成。',
+    '解码器：每个词元只看过去（下三角）。同一摞栈里续写——适合生成，prompt 就是流的开头。',
+    '编解码：解码器一侧自身是因果下三角，再通过交叉注意力看编码器（那一侧是满格双向）。'
+  ];
+  function draw() {
+    for (var i = 0; i < N; i++) {
+      for (var j = 0; j < N; j++) {
+        var ok = (family === 0) ? true : (j <= i);
+        var cell = g.cells[i][j];
+        cell.style.background = ok ? 'color-mix(in srgb, var(--hue) 72%, var(--panel-3))' : 'var(--panel-3)';
+        cell.style.outline = (i === j) ? '1px solid var(--text-3)' : '';
+      }
+    }
+    flowHost.innerHTML = pills(FLOW[family]);
+    readout.innerHTML = '<b style="color:var(--hue)">' + ['编码器（encoder-only）', '解码器（decoder-only）', '编解码（encoder-decoder）'][family] + '</b>：' + DESC[family];
+  }
+  draw();
+});
+
+/* ============ w2 训练目标演示 ============ */
+LT.widget('w2', function (root) {
+  var body = root.querySelector('.w-body');
+  var TOK = ['深', '度', '学', '习', '让', '模', '型', '会', '写', '字'];
+  var obj = 0, ratio = 0.15;
+  var r = []; for (var k = 0; k < TOK.length; k++) r.push(LT.rng(2026 + k * 7)());
+  var seg = LT.seg(['MLM 完形填空', 'CLM 下一词', 'Span 去噪'], { onchange: function (v, i) { obj = i; draw(); } });
+  body.appendChild(LT.h('div', { class: 'flexrow', style: { marginBottom: '8px' } }, seg.el));
+  var s = LT.range({ label: '遮蔽比例（MLM 用）', min: 0.05, max: 0.4, step: 0.05, value: 0.15, fmt: function (v) { return Math.round(v * 100) + '%'; }, oninput: function (v) { ratio = v; draw(); } });
+  body.appendChild(s.el);
+  var host = LT.h('div'); body.appendChild(host);
+  var readout = LT.h('div', { class: 'small', style: { marginTop: '8px' } }); body.appendChild(readout);
+  function row(label, toks) {
+    var wrap = LT.h('div', null, LT.h('span', { class: 'muted small', style: { marginRight: '8px' } }, label));
+    var line = LT.h('div', { class: 'flexrow', style: { gap: '0', marginTop: '4px' } });
+    LT.chips(line, toks);
+    wrap.appendChild(line);
+    return wrap;
+  }
+  function draw() {
+    host.innerHTML = '';
+    if (obj === 0) {
+      var inp = [], tgt = [], nMask = 0;
+      TOK.forEach(function (t, i) {
+        var m = r[i] < ratio;
+        if (m) { nMask++; inp.push({ text: '<mask>', cls: 'tok-spec' }); tgt.push({ text: t, cls: 'tok-word' }); }
+        else { inp.push({ text: t, cls: 'tok-word' }); tgt.push({ text: t, cls: 'tok-word', dim: true }); }
+      });
+      host.appendChild(row('模型看到的输入', inp));
+      host.appendChild(row('要预测的目标（亮 = 参与损失）', tgt));
+      readout.innerHTML = 'MLM 遮了 <b style="color:var(--hue)">' + nMask + ' / ' + TOK.length + '</b> 个词元——只有这些位置产生监督信号。比例越小，能学的越少；越大，输入越残缺。BERT 取约 15% 是折中。';
+    } else if (obj === 1) {
+      var inp2 = TOK.slice(0, TOK.length - 1).map(function (t) { return { text: t, cls: 'tok-word' }; });
+      var tgt2 = TOK.slice(1).map(function (t, i) { return { text: t, cls: 'tok-word', hl: i === 0 }; });
+      host.appendChild(row('输入（错位一位）', inp2));
+      host.appendChild(row('目标：每个位置都预测下一个词', tgt2));
+      readout.innerHTML = 'CLM 把序列右移一位，<b style="color:var(--hue)">' + tgt2.length + ' 个位置全都在教模型</b>——样本效率比 MLM 高得多，这也是解码器强势的原因之一。';
+    } else {
+      var a = 3, len = 3, inp3 = [], tgt3 = [];
+      TOK.forEach(function (t, i) {
+        if (i === a) { inp3.push({ text: '<extra_id_0>', cls: 'tok-spec' }); }
+        else if (i > a && i < a + len) { /* skip: hidden span */ }
+        else inp3.push({ text: t, cls: 'tok-word' });
+      });
+      tgt3.push({ text: '<extra_id_0>', cls: 'tok-spec' });
+      for (var i2 = a; i2 < a + len; i2++) tgt3.push({ text: TOK[i2], cls: 'tok-word', hl: i2 === a });
+      host.appendChild(row('输入（中间一段换成哨兵）', inp3));
+      host.appendChild(row('目标：哨兵 + 缺失片段', tgt3));
+      readout.innerHTML = 'Span 去噪把一段连续文本换成哨兵，让解码器把缺的写回来——T5 的做法，把「预测下一词」变成「补全片段」。';
+    }
+  }
+  draw();
+});
+
+/* ============ w3 teacher forcing 对照 ============ */
+LT.widget('w3', function (root) {
+  var body = root.querySelector('.w-body');
+  var GOLD = ['我', '喜欢', '吃', '披萨'];
+  var WRONG = '喝';
+  var SOS = '\u27e8sos\u27e9';
+  var err = false;
+  var seg = LT.seg(['训练：teacher forcing', '推理：自由运行'], { onchange: function (v, i) { mode = i; draw(); } });
+  var mode = 0;
+  body.appendChild(LT.h('div', { class: 'flexrow', style: { marginBottom: '8px' } }, seg.el));
+  var b1 = LT.btn('注入一个错误', function () { err = true; draw(); LT.toast('已在 t2 注入错误'); }, { kind: 'primary' });
+  var b2 = LT.btn('清除', function () { err = false; draw(); });
+  body.appendChild(LT.h('div', { class: 'flexrow', style: { marginBottom: '10px' } }, b1, b2));
+  var host = LT.h('div'); body.appendChild(host);
+  var readout = LT.h('div', { class: 'small', style: { marginTop: '8px' } }); body.appendChild(readout);
+  function draw() {
+    var frPred = [];
+    for (var i = 0; i < 4; i++) { frPred.push((err && i === 1) ? WRONG : GOLD[i]); }
+    var frIn = [SOS]; for (var j = 1; j < 4; j++) frIn.push(frPred[j - 1]);
+    var tfIn = [SOS].concat(GOLD.slice(0, 3));
+    var html = '<table class="tbl"><tr><th>步 t</th><th>目标（真值）</th><th>训练输入（前一个真值）</th><th>推理输入（前一个预测）</th><th>推理预测</th></tr>';
+    for (var t = 0; t < 4; t++) {
+      var shifted = (tfIn[t] !== frIn[t]);
+      var wrongCell = (err && t === 1);
+      html += '<tr><td>' + (t + 1) + '</td><td>' + GOLD[t] + '</td><td>' + tfIn[t] + '</td>' +
+        '<td' + (shifted ? ' style="color:var(--warn)"' : '') + '>' + frIn[t] + '</td>' +
+        '<td' + (wrongCell ? ' style="color:var(--bad);font-weight:600"' : '') + '>' + frPred[t] + '</td></tr>';
+    }
+    html += '</table>';
+    host.innerHTML = html;
+    readout.innerHTML = err
+      ? '看 t3：推理输入从「喜欢」变成了「' + WRONG + '」——<b style="color:var(--warn)">一个早期错误把后续上下文整体带偏</b>；而训练那一列始终是「喜欢」，误差不累积。这就是 exposure bias。'
+      : '注入一个错误，看推理那一列怎么被带偏（训练那一列不受影响）。';
+  }
+  draw();
+});
+
+/* ============ w4 给任务选家族翻卡 ============ */
+LT.flip('w4', [
+  { f: '要一个向量', b: '检索 / 分类 / 聚类 / 去重 → 编码器（BERT 类）：双向读全句，压成定长表示，一次前向、极便宜。' },
+  { f: '开放生成', b: '对话 / 代码 / 推理 / 续写 → 解码器（GPT、Llama）：因果 + KV cache，生成便宜、可扩展到极大。' },
+  { f: '整段进、整段出', b: '翻译 / 语音转写 / 摘要 → 编解码（T5、Whisper）：先读全源、再对齐写目标，长度不齐也稳。' },
+  { f: '为什么 decoder-only 赢', b: '每个词元都产生监督；任何任务都能写成 prompt；一摞栈、一个目标，最好扩展也最好服务。' }
+]);
+
+/* ============ 自测 ============ */
+LT.quiz('q1', { questions: [
+  { q: '给一批商品评论做「情感分类」，最该选哪个家族？', opts: ['编码器（如 BERT）：双向读全句，输出一个表示再去分类', '解码器：逐词生成情感标签', '编解码：读评论再写结论'], a: 0,
+    why: '分类要的是「一个向量」，正是编码器双向编码的强项，一次前向就够、又快又省。解码器也能被 prompt 去做，但贵在逐词生成；编解码更适合「整段进、整段出」的转换任务。' },
+  { q: 'teacher forcing 训练出来的模型，为什么推理时会「一步错、步步错」？', opts: ['因为推理时温度更高', '因为训练时只见过正确前缀，推理时必须吃自己（可能出错的）输出，误差会滚雪球（exposure bias）', '因为它没有 KV cache'], a: 1,
+    why: '训练用真值作前一个词，模型从没见过「错误前缀」，也就没练过如何从错误里恢复；推理时它自己的输出被喂回去，早期一错就把后续上下文整体带偏。这是训练/推理的分布不匹配，也是 RL 后训练的价值所在。' },
+  { q: 'decoder-only 架构实际是哪种模型的简化？', opts: ['编码器的简化', '编解码模型删掉了编码器和交叉注意力——把「源」拼进同一条因果流当 prompt', '纯注意力没有 FFN'], a: 1,
+    why: 'decoder-only 保留了「读一段、写一段」的因果生成能力，但去掉了独立的编码器与交叉注意力，把源文本直接前置到 prompt 里。一摞栈、一个目标，使它最好扩展、最好服务，成了主流 LLM 的形状。' }
+]});
+</script>
+</body>
+</html>

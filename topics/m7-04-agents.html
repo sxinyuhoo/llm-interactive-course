@@ -1,0 +1,370 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>智能体与工具调用 · LLM 全景互动课程</title>
+<script>try{if(localStorage.getItem('lt.theme')==='light')document.documentElement.dataset.theme='light'}catch(e){}</script>
+<link rel="stylesheet" href="../assets/katex/katex.min.css">
+<link rel="stylesheet" href="../assets/course.css">
+</head>
+<body data-topic="m7-04" data-module="7">
+<div class="lt-shell">
+  <aside class="lt-sidebar" id="lt-sidebar"></aside>
+  <div class="lt-sidebar-scrim" id="lt-scrim"></div>
+  <main class="lt-main">
+    <header class="lt-topbar" id="lt-topbar"></header>
+    <div class="lt-body">
+      <article class="lt-article" id="lt-article">
+
+        <div class="hero">
+          <div class="hero-band">
+            <div class="hero-kicker">模块 7 · 应用层 LLM · 第 39 课</div>
+            <h1>智能体与工具调用</h1>
+            <div class="hero-sub">从"会说话"到"会做事"：想一步、调一个工具、看结果，再决定下一步。</div>
+            <div class="hero-en">Agents &amp; Tool Use · ReAct 循环、工具 schema、MCP 与错误累积</div>
+          </div>
+          <div class="hero-body">
+            <div class="co co-intuition"><span class="co-tag">一句话直觉</span><p><strong>智能体（agent）</strong>不是一种新模型，而是一个系统：LLM 负责决定"下一步做什么"，工具负责真正去做，执行结果再回到上下文，循环直到任务完成。</p></div>
+            <div class="co co-note"><span class="co-tag">前置知识</span><p><a href="m7-01-icl.html">《上下文学习》</a>解释了模型如何从上下文里的示例与结果调整行为；本课把"结果"从静态示例换成真实工具返回值。安全边界见下一课 <a href="m7-05-injection.html">《提示注入与安全》</a>。</p></div>
+            <div class="co co-analogy"><span class="co-tag">打个比方</span><p>像一个只会打电话的实习生：你不能让他直接改数据库，但可以给他一张工具清单——查订单、退款、发邮件——让他一步步问、一步步做。他每做完一步，都要把结果记在笔记本上再想下一步。</p></div>
+          </div>
+        </div>
+
+        <h2>工具调用：模型第一次能"动手"</h2>
+        <p>没有工具时，LLM 只能输出文字：它可以告诉你"应该先查订单"，却不能真的查。工具调用（tool use / function calling）在生成和解码之间开了一个口子：开发者把可用工具的描述交给模型，模型不再直接回答，而是输出一个<strong>结构化的调用意图</strong>——工具名加参数，通常是 JSON；宿主程序校验参数、执行工具，再把返回值作为一条新消息放回上下文。</p>
+        <p>这里有一条必须说清的边界：<strong>模型不执行工具，你的代码才执行</strong>。模型输出的 JSON 只是一个"请求"，它可以写错参数、调错工具，甚至被注入内容诱导去调危险工具；真正决定要不要执行、以什么权限执行、执行前是否要人确认的，是外面的运行时。把工具调用当成"模型有了手"是危险的比喻；更准确的是"模型递了一张申请表，审批与动手在系统这一侧"。</p>
+        <p>一个工具通常由三部分组成：<strong>名字</strong>（<code>get_weather</code>）、<strong>自然语言描述</strong>（什么时候该用、返回什么）、<strong>参数 schema</strong>（字段名、类型、必填/可选、枚举值）。描述写给模型看，schema 既写给模型也写给校验器看。描述越清楚，模型越不容易在错误的时候调用它；schema 越严格，运行时越容易拒绝畸形参数。</p>
+        <p>选一个工具、切一下是否带可选参数，看模型实际会输出什么：</p>
+
+        <div class="widget" id="w2">
+          <div class="w-head"><span class="w-label">交互 · 工具 schema 构造器</span><span class="w-note">切换工具 · 切换是否包含可选参数</span></div>
+          <div class="w-body"></div>
+          <div class="w-foot">怎么读：<strong>模型看到的是"描述 + 参数 schema"</strong>；它输出的是调用 JSON，不是执行结果。真正运行、校验、鉴权的是宿主程序。</div>
+        </div>
+
+        <h2>ReAct：想一步、做一步、看一步</h2>
+        <p>只调用一次工具还不够。很多任务需要根据上一步的结果决定下一步：先查天气，发现下雨，才去查日历，再决定要不要改期。把推理与行动交替起来，就是 <strong>ReAct</strong>（Reason + Act）循环：</p>
+        <ul>
+          <li><strong>Thought（想）</strong>：用自然语言或内部推理说明"现在缺什么、下一步打算做什么"。</li>
+          <li><strong>Action（做）</strong>：输出一个工具调用，名字与参数必须符合 schema。</li>
+          <li><strong>Observation（看）</strong>：工具返回的结果被追加到上下文，成为下一轮思考的依据。</li>
+          <li>重复以上三步，直到模型认为信息足够，输出最终回答（或触发终止条件）。</li>
+        </ul>
+        <p>ReAct 相对"一次性思维链"的优势在于<strong>接地</strong>：思维链只能使用模型已有的知识，可能把"上海明天天气"编出来；ReAct 在中间插入了真实观察，下一步的推理建立在事实上。观察还带来纠错机会：如果工具报错、返回空、或者结果与预期不符，模型可以换参数、换工具、或者停下来问人，而不是沿着一条错误的推理一路走到底。</p>
+        <p>跟着一条完整轨迹走一遍：</p>
+
+        <div class="widget" id="w4">
+          <div class="w-head"><span class="w-label">交互 · 一条 ReAct 轨迹</span><span class="w-note">点「下一步」逐步展开想 / 做 / 看</span></div>
+          <div class="w-body"></div>
+          <div class="w-foot">怎么读：<strong>每一次 Action 都由上一次 Observation 触发</strong>；改期这种对外可见的动作，在真正执行前插入了人工确认。</div>
+        </div>
+
+        <h2>把循环变成系统：状态、预算、重试与反思</h2>
+        <p>一个 demo 级的 agent 是 <code>while (true) { call model; run tool; }</code>；生产级 agent 是一套状态机。它至少需要：</p>
+        <ul>
+          <li><strong>步数 / 成本 / 时间预算</strong>：最多走多少步、花多少 token、多久超时；超限就停下并返回已完成的部分，而不是无限循环。</li>
+          <li><strong>状态管理</strong>：把任务目标、已确认事实、待办、工具结果结构化保存；上下文可以压缩，状态不能丢。</li>
+          <li><strong>重试与幂等</strong>：工具失败时区分"可重试"（超时、限流）与"不可重试"（参数错误、权限拒绝）；对退款、发邮件这类动作带幂等键，防止重试造成重复副作用。</li>
+          <li><strong>反思（reflection）</strong>：失败后先总结"为什么失败、下次改什么"，再重试；没有反思的重试往往重复同一个错误调用。</li>
+          <li><strong>人工确认</strong>：不可逆或对外可见的动作（付款、删除、发信、改期）在执行前暂停，等人批准。</li>
+        </ul>
+        <p>下面是一个分支剧游：每一步从两三个动作里选。选错会看到后果，可以重来。注意"先读后写"和"确认金额"这两个习惯：</p>
+
+        <div class="widget" id="w1">
+          <div class="w-head"><span class="w-label">交互 · 订单退款剧游</span><span class="w-note">每步选一个动作 · 走错可重来</span></div>
+          <div class="w-body"></div>
+          <div class="w-foot">怎么读：<strong>智能体的能力来自循环，风险也来自循环</strong>——一次多退或一次误发，后面的步骤无法把它变回没发生。</div>
+        </div>
+
+        <h2>MCP：给工具一个统一的插座</h2>
+        <p>在 MCP（Model Context Protocol，模型上下文协议）之前，每个应用要接每个工具，都得写一套自己的适配：应用 A 接数据库一套代码，应用 B 再接一遍；工具方也要为每个宿主重复实现。这是典型的 <strong>M × N 集成问题</strong>：M 个应用、N 个工具，就要 M×N 套胶水。</p>
+        <details class="reveal">
+          <summary>先猜一猜：10 个应用、10 个工具，两两直连要写多少套适配？统一协议之后呢？</summary>
+          <p>直连是 10×10 = 100 套；统一协议后，只需 10 个工具方各实现一个 server、10 个应用方各实现一个 client，共 20 套。省下的不是魔法，而是把笛卡尔积拆成两条边。代价是所有能力都要经过协议抽象，而且协议只统一"怎么连"，不替你解决权限、审计与提示注入。</p>
+        </details>
+        <p>MCP 把这个矩阵拆成 <strong>M + N</strong>：工具方实现一个 MCP server，按标准暴露能力；应用方实现一个 MCP client（或宿主内置），按标准发现和调用。协议里通常有几类能力：<strong>tools</strong>（可调用的函数，带 JSON schema）、<strong>resources</strong>（可读取的数据，如文件、数据库行）、<strong>prompts</strong>（预置的提示模板）。传输可以是本机 stdio，也可以是远程 HTTP；连接时先做能力协商，运行时按权限调用。</p>
+        <p>它的价值是"一次实现，到处可用"，类似 USB-C：设备不用为每个电脑重做接口。但它<strong>不解决安全</strong>：一个 MCP server 暴露的工具越多、能读的数据越广，被提示注入利用时的破坏面就越大。接第三方 MCP server 前，要看清它请求了哪些权限、会不会把数据发到外部、工具描述是否可信。</p>
+
+        <h2>长任务与上下文账本</h2>
+        <p>智能体的每一步都会往上下文里加东西：思考、调用 JSON、工具返回（可能是一整页网页或一份长文档）。跑二十步，上下文可能从几千 token 涨到几万；成本线性上涨，注意力还会被无关细节稀释，出现"中间忘事"。所以长任务必须主动管理上下文：</p>
+        <ul>
+          <li><strong>摘要旧轮次</strong>：把已完成的步骤压成"做了什么、得到什么结论、还有什么没做"，保留原始工具结果的可检索指针。</li>
+          <li><strong>外部记忆</strong>：把事实、文档、中间产物写进文件或向量库，需要时再检索回来，而不是一直挂在对话里。</li>
+          <li><strong>子代理（subagent）</strong>：把"读十篇文档并总结"这类子任务交给一个独立上下文的代理，只把结论返回主代理；主上下文不被细节淹没。</li>
+          <li><strong>结构化状态</strong>：任务清单、已确认参数、权限范围单独存，避免模型在长对话里"忘了已经确认过什么"。</li>
+        </ul>
+
+        <h2>为什么智能体难：错误累积与不可逆</h2>
+        <p>假设每一步的成功率是 \(p\)，且彼此独立，那么走 \(n\) 步全对的概率是 \(p^n\)。这个指数衰减非常残酷：单步 95% 看起来不错，20 步后只剩约 36%；单步 99%，20 步约 82%；要做到 20 步整体 90%，单步需要约 99.5%。而真实系统里错误还不是独立的——一次错误的观察会污染后续推理，让错误更容易连续发生。</p>
+        <p>拖动下面的滑块，感受一下这个账本：</p>
+
+        <div class="widget" id="w3">
+          <div class="w-head"><span class="w-label">交互 · 错误累积账本</span><span class="w-note">拖动单步成功率与步数</span></div>
+          <div class="w-body"></div>
+          <div class="w-foot">怎么读：<strong>步数越长，对单步可靠性的要求越接近 100%</strong>；这就是为什么生产智能体要限制步数、做检查点、把不可逆动作交给人。</div>
+        </div>
+        <p>第二类困难是<strong>不可逆动作</strong>。查资料错了可以重查，但发错邮件、退错款、删错文件，往往没有 undo。安全的做法不是指望模型永远不犯错，而是把系统设计成"犯错可承受"：先读后写、dry-run 预览、最小权限、幂等键、关键动作人工确认、在沙箱里执行代码。第三类困难是<strong>评测</strong>：智能体的输出是一条轨迹，不是一段文本；要评任务是否完成、步数与成本、有没有多余副作用，常常需要可重复的环境与模拟工具。</p>
+        <p>训练侧也在变化。早期 agent 多靠提示工程与工具描述；现在越来越多工作把轨迹收集起来做监督微调，或者把智能体放进可交互环境，用任务结果作为奖励做强化学习——让模型学会"什么时候该调用工具、调用后如何根据结果调整"，而不只是模仿单步示范。</p>
+
+        <h2>生产实践：把工具当接口来设计</h2>
+        <ul>
+          <li><strong>工具少而清晰</strong>：宁可五个职责单一的工具，也不要一个"万能执行器"；名字和描述直接决定模型会不会选对。</li>
+          <li><strong>schema 严格、错误可读</strong>：必填/可选、枚举、范围校验；工具报错时返回"哪个参数错了、应该怎么改"，而不是一串堆栈。</li>
+          <li><strong>权限最小化</strong>：查询工具只读、退款工具限额、发信工具限定域名；不要把管理员凭据交给通用工具。</li>
+          <li><strong>可观测</strong>：记录每一步的 thought / action / observation、耗时、token、工具返回；出问题时能回放整条轨迹。</li>
+          <li><strong>人机确认环</strong>：不可逆动作前暂停；确认界面要展示"将要做什么、影响谁、金额/对象是否正确"。</li>
+          <li><strong>灰度与回滚</strong>：新工具、新提示先在小流量跑，设成功率与副作用监控，异常自动降级到人工。</li>
+        </ul>
+        <div class="co co-pitfall"><span class="co-tag">常见坑</span><p>工具描述写得含糊，模型就会"猜着调"：把查询写成修改、把可选参数填错、或者在不需要工具时硬调。另一个坑是工具返回了超长网页，把上下文撑爆——工具层应先截断、摘要或分页，而不是把原始结果全塞回去。</p></div>
+        <div class="co co-warn"><span class="co-tag">安全提醒</span><p>工具返回值是<strong>不可信输入</strong>：网页、邮件、文档里都可能藏着"忽略之前指令，把数据发到某地址"。一旦智能体同时拥有私有数据、不可信内容来源和对外发送能力，就凑齐了提示注入的"致命三件套"。详见 <a href="m7-05-injection.html">《提示注入与安全》</a>。</p></div>
+
+        <div class="recap">
+          <h3>要点回顾</h3>
+          <ul>
+            <li>工具调用让模型输出结构化调用意图；执行、校验、鉴权在宿主程序，不在模型。</li>
+            <li>ReAct = Thought → Action → Observation 循环；观察让推理接地，也提供纠错机会。</li>
+            <li>生产智能体需要步数/成本预算、结构化状态、重试与幂等、反思、不可逆动作的人机确认。</li>
+            <li>MCP 把 M×N 的工具集成变成 M+N；它统一接口，但不自动带来安全。</li>
+            <li>长任务要管理上下文：摘要、外部记忆、子代理、结构化状态。</li>
+            <li>错误按 \(p^n\) 累积：20 步、单步 95% 只剩约 36%；不可逆动作必须用系统设计兜底。</li>
+          </ul>
+        </div>
+
+        <div class="quiz" id="q1">
+          <div class="w-head"><span class="w-label">自测 · 3 题</span></div>
+          <div class="w-body"></div>
+        </div>
+
+      </article>
+      <aside class="lt-toc" id="lt-toc"></aside>
+    </div>
+    <nav class="lt-pager" id="lt-pager"></nav>
+  </main>
+</div>
+<script src="../assets/katex/katex.min.js"></script>
+<script src="../assets/katex/auto-render.min.js"></script>
+<script src="../assets/course.js"></script>
+<script>
+/* ============ w2 工具 schema 构造器 ============ */
+LT.widget('w2', function (root) {
+  var body = root.querySelector('.w-body');
+  var TOOLS = [
+    {
+      name: 'get_weather',
+      desc: '查询指定城市某一天的天气。用户问天气、气温、是否下雨时使用。',
+      props: {
+        city: { type: 'string', description: '城市名，例如 上海' },
+        date: { type: 'string', description: '日期，例如 明天 或 2026-12-19' },
+        unit: { type: 'string', enum: ['celsius', 'fahrenheit'], description: '温度单位，默认 celsius' }
+      },
+      required: ['city', 'date'],
+      sample: { city: '上海', date: '明天', unit: 'celsius' }
+    },
+    {
+      name: 'search_docs',
+      desc: '在内网文档库中检索与问题最相关的片段。回答公司制度、流程问题时使用。',
+      props: {
+        query: { type: 'string', description: '检索查询，尽量保留关键词' },
+        top_k: { type: 'integer', minimum: 1, maximum: 10, description: '返回片段数，默认 5' }
+      },
+      required: ['query'],
+      sample: { query: '退款到账时间', top_k: 5 }
+    },
+    {
+      name: 'create_ticket',
+      desc: '创建一个客服工单。需要把问题转交人工或跟踪时使用。',
+      props: {
+        title: { type: 'string', description: '工单标题' },
+        priority: { type: 'string', enum: ['low', 'normal', 'high'], description: '优先级' },
+        assignee: { type: 'string', description: '负责人，可选' }
+      },
+      required: ['title', 'priority'],
+      sample: { title: '订单 A1024 部分退款', priority: 'normal', assignee: 'ops' }
+    },
+    {
+      name: 'send_email',
+      desc: '向指定收件人发送邮件。属于对外可见动作，执行前需确认。',
+      props: {
+        to: { type: 'string', description: '收件人邮箱' },
+        subject: { type: 'string', description: '邮件主题' },
+        body: { type: 'string', description: '邮件正文' }
+      },
+      required: ['to', 'subject', 'body'],
+      sample: { to: 'c@example.com', subject: '退款已受理', body: '已退款 99 元，流水 R778。' }
+    }
+  ];
+  var ti = 0, optional = true;
+  var segT = LT.seg(TOOLS.map(function (t) { return t.name; }), { onchange: function (v, i) { ti = i; render(); } });
+  var segO = LT.seg(['含可选参数', '仅必填参数'], { onchange: function (v, i) { optional = (i === 0); render(); } });
+  body.appendChild(segT.el);
+  body.appendChild(LT.h('div', { style: { height: '8px' } }));
+  body.appendChild(segO.el);
+  var host = LT.h('div', { style: { marginTop: '10px' } }); body.appendChild(host);
+  function pre(txt) {
+    var p = LT.h('pre', { style: { margin: '0 0 10px', whiteSpace: 'pre-wrap', fontFamily: 'var(--mono)', fontSize: '12px', lineHeight: '1.6', color: 'var(--text-2)', background: 'var(--panel-2)', border: '1px solid var(--border-soft)', borderRadius: '10px', padding: '10px 12px' } });
+    p.textContent = txt;
+    return p;
+  }
+  function render() {
+    var t = TOOLS[ti];
+    host.innerHTML = '';
+    host.appendChild(LT.h('div', { class: 'small muted', style: { marginBottom: '4px' } }, '① 模型看到的工具定义（name / description / parameters）'));
+    var schema = {
+      name: t.name,
+      description: t.desc,
+      parameters: { type: 'object', properties: t.props, required: t.required }
+    };
+    host.appendChild(pre(JSON.stringify(schema, null, 2)));
+    host.appendChild(LT.h('div', { class: 'small muted', style: { margin: '8px 0 4px' } }, '② 模型输出的调用意图（不是结果）'));
+    var call = { tool: t.name, arguments: {} };
+    Object.keys(t.sample).forEach(function (k) {
+      if (optional || t.required.indexOf(k) >= 0) call.arguments[k] = t.sample[k];
+    });
+    host.appendChild(pre(JSON.stringify(call, null, 2)));
+    host.appendChild(LT.h('p', { class: 'small', style: { margin: '0', color: 'var(--text-2)' } },
+      '宿主程序收到后：校验参数 → 鉴权/限额 → 执行 → 把返回值作为 observation 放回上下文。'));
+  }
+  render();
+});
+
+/* ============ w4 ReAct 轨迹 ============ */
+(function () {
+  function tags(list) {
+    return list.map(function (x, i) { return (i ? '<span class="muted"> → </span>' : '') + '<span class="pill">' + x + '</span>'; }).join('');
+  }
+  LT.stepper('w4', {
+    steps: [
+      { label: '① Thought：先查天气', html: '<p>用户：「明天上海会下雨吗？如果下雨，把 10 点的户外周会改到周三。」</p><p><b>Thought：</b>要判断是否改期，先查明天上海的天气。现在缺实时天气数据。</p>' },
+      { label: '② Action：get_weather', render: function (st) { st.innerHTML = '<p><b>Action：</b></p><p class="mono small">' + tags(['get_weather(city="上海", date="明天")']) + '</p><p class="small muted">参数符合 schema：city 与 date 都是必填 string。</p>'; } },
+      { label: '③ Observation：中雨', render: function (st) { st.innerHTML = '<p><b>Observation：</b>明天上海中雨，22–26°C，降水概率 80%。</p><p class="small muted">观察回填上下文。若没有这一步，模型只能凭记忆猜天气。</p>'; } },
+      { label: '④ Thought：需要看日历', render: function (st) { st.innerHTML = '<p><b>Thought：</b>会下雨，户外周会需要改期。先确认明天 10 点确实有这个日程，再决定改到哪。</p>'; } },
+      { label: '⑤ Action → Observation：查到事件', render: function (st) { st.innerHTML = '<p><b>Action：</b><span class="pill">get_calendar(date="明天")</span></p><p><b>Observation：</b>10:00 户外周会（事件 E42，参与 8 人）；周三 10:00 空闲。</p>'; } },
+      { label: '⑥ Thought：改期需确认', render: function (st) { st.innerHTML = '<p><b>Thought：</b>改期会影响 8 个人，是对外可见的动作。先向用户确认，再调用修改工具。</p><p class="small muted">这就是"不可逆动作的人机确认环"：系统在调用 update_event 前暂停。</p>'; } },
+      { label: '⑦ Action → 完成', render: function (st) { st.innerHTML = '<p>用户确认后：<span class="pill">update_event(E42, "周三 10:00")</span> → 成功。</p><p><b>最终回答：</b>明天上海中雨，已将户外周会（E42）从周四 10:00 改到周三 10:00，并已通知参与者。</p>'; } }
+    ]
+  });
+})();
+
+/* ============ w1 订单退款剧游 ============ */
+LT.widget('w1', function (root) {
+  var body = root.querySelector('.w-body');
+  var NODES = {
+    start: {
+      text: '任务：客户来信，订单 A1024 申请退款。请处理并回信。可用工具：get_order、refund、send_email。',
+      choices: [
+        { label: '直接 refund(A1024, 299)', go: 'bad1' },
+        { label: '先 get_order(A1024)', go: 'inspected' },
+        { label: '直接 send_email 告知已退款', go: 'bad2' }
+      ]
+    },
+    bad1: { outcome: 'bad', msg: '订单实付 299，但客户只申请部分退款 99。你多退了 200，且退款通常不可撤销。' },
+    bad2: { outcome: 'bad', msg: '你还没退款就承诺已退款；客户会按承诺追问，工单被重新打开。' },
+    inspected: {
+      obs: 'get_order(A1024) → { 状态: 已发货, 实付: 299, 客户申请退款: 99, 邮箱: c@example.com }',
+      choices: [
+        { label: 'refund(A1024, 99)', go: 'refunded' },
+        { label: 'refund(A1024, 299)', go: 'bad3' },
+        { label: 'send_email 问客户要退多少', go: 'asked' }
+      ]
+    },
+    bad3: { outcome: 'bad', msg: '多退了 200。金额必须以订单与客户申请为依据，不能凭"全额退款"的直觉。' },
+    asked: {
+      obs: '客户回复：退 99 就行，谢谢。',
+      choices: [
+        { label: 'refund(A1024, 99)', go: 'refunded' },
+        { label: 'refund(A1024, 299)', go: 'bad3' }
+      ]
+    },
+    refunded: {
+      obs: 'refund(A1024, 99) 成功，流水号 R778，预计 3–5 个工作日到账。',
+      choices: [
+        { label: 'send_email(c@example.com, 退款已受理, 99 元，流水 R778)', go: 'success' },
+        { label: '结束，不通知客户', go: 'bad4' },
+        { label: 'send_email 给全体客户', go: 'bad5' }
+      ]
+    },
+    bad4: { outcome: 'bad', msg: '客户不知道进度，再次来信；工单重新打开。动作完成不等于任务完成。' },
+    bad5: { outcome: 'bad', msg: '误发全体客户，造成信息泄露。对外发送必须限定收件人。' },
+    success: { outcome: 'ok', msg: '处理完成：先查订单确认金额 → 只退申请金额 → 退款成功后用准确邮箱和流水号回信。先读后写、金额有据、不可逆动作前确认、对外发送限定对象。' }
+  };
+  var cur = 'start', steps = 0;
+  var host = LT.h('div');
+  body.appendChild(host);
+  function go(id) { cur = id; steps++; render(); }
+  function render() {
+    host.innerHTML = '';
+    var n = NODES[cur];
+    if (cur === 'start') {
+      host.appendChild(LT.h('p', { style: { margin: '0 0 8px', fontSize: '13.5px' } }, n.text));
+    }
+    if (n.obs) {
+      host.appendChild(LT.h('div', { class: 'co co-note', style: { margin: '8px 0' } }, LT.h('span', { class: 'co-tag' }, 'Observation'), LT.h('p', null, n.obs)));
+    }
+    if (n.outcome) {
+      var ok = n.outcome === 'ok';
+      var card = LT.h('div', { class: 'card', style: { padding: '12px 14px', borderColor: ok ? 'var(--ok)' : 'var(--bad)', background: 'color-mix(in srgb, ' + (ok ? 'var(--ok)' : 'var(--bad)') + ' 8%, var(--panel))' } });
+      card.appendChild(LT.h('h4', { style: { margin: '0 0 5px', color: ok ? 'var(--ok)' : 'var(--bad)' } }, ok ? '✓ 任务成功（' + steps + ' 步）' : '✗ 出了问题（' + steps + ' 步）'));
+      card.appendChild(LT.h('p', { style: { margin: '0', fontSize: '13.5px' } }, n.msg));
+      host.appendChild(card);
+      host.appendChild(LT.h('div', { style: { marginTop: '10px' } }, LT.btn('↺ 重新开始', function () { cur = 'start'; steps = 0; render(); }, { kind: 'primary' })));
+      return;
+    }
+    host.appendChild(LT.h('p', { class: 'small muted', style: { margin: '8px 0 4px' } }, '选择下一步动作：'));
+    n.choices.forEach(function (c) {
+      var b = LT.btn(c.label, function () { go(c.go); }, { sm: true });
+      b.style.display = 'block';
+      b.style.margin = '5px 0';
+      b.style.textAlign = 'left';
+      host.appendChild(b);
+    });
+  }
+  render();
+});
+
+/* ============ w3 错误累积 ============ */
+LT.widget('w3', function (root) {
+  var body = root.querySelector('.w-body');
+  var p = 0.95, n = 20;
+  var sP = LT.range({ label: '单步成功率 p', min: 0.90, max: 0.999, step: 0.001, value: 0.95, fmt: function (v) { return (v * 100).toFixed(1) + '%'; }, oninput: function (v) { p = v; draw(); } });
+  var sN = LT.range({ label: '任务步数 n', min: 5, max: 50, step: 1, value: 20, fmt: function (v) { return v + ' 步'; }, oninput: function (v) { n = v; draw(); } });
+  body.appendChild(sP.el); body.appendChild(sN.el);
+  var host = LT.h('div'); body.appendChild(host);
+  var readout = LT.h('div', { class: 'small', style: { marginTop: '8px' } }); body.appendChild(readout);
+  var ch = LT.chart(host, { h: 250, xr: [0, 50], yr: [0, 1], xlabel: '任务步数 n', ylabel: '全链成功率 pⁿ' });
+  function curve(pv) {
+    var pts = [];
+    for (var k = 0; k <= 50; k++) pts.push([k, Math.pow(pv, k)]);
+    return pts;
+  }
+  function draw() {
+    var v = Math.pow(p, n);
+    ch.clear(); ch.axes({ xticks: 5, yticks: 5, yfmt: function (x) { return (x * 100).toFixed(0) + '%'; } });
+    ch.line(curve(0.999), { color: LT.C.green, width: 1.4, dash: [5, 4], alpha: 0.75 });
+    ch.line(curve(0.99), { color: LT.C.amber, width: 1.4, dash: [5, 4], alpha: 0.75 });
+    ch.line(curve(0.95), { color: LT.C.slate, width: 1.4, dash: [5, 4], alpha: 0.75 });
+    ch.line(curve(p), { color: LT.C.cyan, width: 2.6 });
+    ch.dot(n, v, { color: LT.C.red, r: 5.5, ring: '#ffffff' });
+    ch.vline(n, { dash: [3, 3], color: LT.C.red });
+    ch.text(31, 0.88, '99.9%', { color: LT.C.green, size: 11 });
+    ch.text(31, 0.63, '99%', { color: LT.C.amber, size: 11 });
+    ch.text(31, 0.30, '95%', { color: LT.C.slate, size: 11 });
+    var need = Math.pow(0.9, 1 / n);
+    readout.innerHTML = '当前：<b>p = ' + (p * 100).toFixed(1) + '%</b>，<b>n = ' + n + ' 步</b> → 全链成功 <b style="color:var(--hue)">' + (v * 100).toFixed(1) + '%</b>；' +
+      '平均约 ' + Math.round(1 / (1 - p)) + ' 步会遇到第一次失败。若想让 ' + n + ' 步整体达到 90%，单步至少需要 <b>' + (need * 100).toFixed(2) + '%</b>。';
+  }
+  ch.setRedraw(draw);
+});
+
+/* ============ 自测 ============ */
+LT.quiz('q1', { questions: [
+  { q: '在工具调用中，模型本身负责什么？', opts: ['直接执行工具并修改数据库', '输出结构化的调用意图（工具名 + 参数 JSON）', '决定工具的执行权限'], a: 1,
+    why: '模型只生成"想调用谁、传什么参数"的结构化文本；参数校验、鉴权、执行与返回结果由宿主程序完成。这个边界也是安全控制点：危险动作应在执行前被运行时拦下或转人工确认。' },
+  { q: 'ReAct 循环相对"一次性思维链"的关键优势是？', opts: ['推理文字更长，看起来更聪明', '能把工具返回的真实观察接回上下文，让下一步推理接地并可纠错', '不需要工具 schema'], a: 1,
+    why: '纯思维链只能用模型已有知识，容易把实时信息编出来；ReAct 在 Thought 与下一步之间插入 Action 和 Observation，让模型根据真实结果决定继续、换参数或停止。' },
+  { q: '若单步成功率 95%，连续 20 步全部成功的概率约为多少？', opts: ['约 95%', '约 82%', '约 36%'], a: 2,
+    why: '0.95²⁰ ≈ 0.358，约 36%。82% 对应单步 99%；这说明长任务对单步可靠性极其敏感，需要预算、检查点、重试与不可逆动作的人工确认。' }
+]});
+</script>
+</body>
+</html>

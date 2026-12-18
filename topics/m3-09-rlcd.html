@@ -1,0 +1,230 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RLCD 与 System One 模型 · LLM 全景互动课程</title>
+<script>try{if(localStorage.getItem('lt.theme')==='light')document.documentElement.dataset.theme='light'}catch(e){}</script>
+<link rel="stylesheet" href="../assets/katex/katex.min.css">
+<link rel="stylesheet" href="../assets/course.css">
+</head>
+<body data-topic="m3-09" data-module="3">
+<div class="lt-shell">
+  <aside class="lt-sidebar" id="lt-sidebar"></aside>
+  <div class="lt-sidebar-scrim" id="lt-scrim"></div>
+  <main class="lt-main">
+    <header class="lt-topbar" id="lt-topbar"></header>
+    <div class="lt-body">
+      <article class="lt-article" id="lt-article">
+
+        <div class="hero">
+          <div class="hero-band">
+            <div class="hero-kicker">模块 3 · 对齐与 RLHF · 第 26 课</div>
+            <h1>RLCD 与 System One 模型</h1>
+            <div class="hero-sub">让模型输出「带诚实置信度的决策」，而不只是一段文本。</div>
+            <div class="hero-en">Reinforcement Learning for Calibrated Decisions · 让代码能安全地信任模型的"把握"</div>
+          </div>
+          <div class="hero-body">
+            <div class="co co-intuition"><span class="co-tag">一句话直觉</span><p>这一模块的前几课都在教模型"把话说得更好、把题做得更对"。可如果下游是一段<b>代码</b>——它要拿模型的输出去路由工单、拦截交易、决定要不要报警——那代码真正需要的不是漂亮的句子，而是一个<b>可信的"把握"</b>：模型说 80% 有把握，就该真的对八成。</p></div>
+            <div class="co co-note"><span class="co-tag">前置知识</span><p><a href="m3-01-rewardmodels.html">《奖励模型》</a>与<a href="m3-02-rlhf.html">《RLHF》</a>讲的是"优化文本质量"，本课补上第三种目标——优化"校准的概率"。可顺带回看 <a href="m3-06-rlvr.html">《RLVR》</a>。</p></div>
+            <div class="co co-analogy"><span class="co-tag">打个比方</span><p>聊天助手像一位朋友：他说"我觉得是这样"，你自己会掂量真假，说错也不致命。而 RLCD 面向的是<b>接线员</b>：程式化的岗位，他说"我可以接这个工单"，系统就真的接了。朋友可以模糊，接线员不能——他说几成把握，就得有几成准。</p></div>
+          </div>
+        </div>
+
+        <h2>为什么聊天能容忍不校准，软件不行</h2>
+        <p>先厘清"校准"。一个模型输出"我有 0.8 的把握"，如果把它这类判断全都收集起来统计，实际正确的比例应当接近 80%——这样的置信度就叫<b>校准良好（calibrated）</b>。反过来，模型口口声声"很确定"却对一半不到——叫<b>过度自信（overconfident）</b>。</p>
+        <p>为什么聊天容忍它？因为中间隔着一个人：你说得再笃定，读者也会自己掂量；说错了顶多被吐槽。可一旦<b>下游是代码</b>，就没有这层"人的掂量"了：代码只会按你给的置信度分支——超过阈值就自动放行、否则转人工。这时置信度不是一个修辞，而是一个<b>被直接执行的数字</b>。数字没有意义，代码就分错了岔。</p>
+        <p>先猜一猜：一个准确率更高的模型，是不是就更值得信任它的置信度？</p>
+
+        <details class="reveal">
+          <summary>先猜一猜：更准的模型，它的置信度就更可信吗？</summary>
+          <p>不一定。准确率（accuracy）和校准（calibration）是<b>两件不同的事</b>。一个模型可以很准，却依然过度自信——它对答对的题说 0.99，对答错的题也说 0.95，平均对九成，但"99% 把握"的那一档里可能只有八成对。反过来，一个准确率平平但校准良好的模型，它的每一档置信度都能当真——对一个"按阈值分支"的系统来说，后者往往更有用。准确率管"平均做对多少"，校准管"你说的把握能不能当真"。</p>
+        </details>
+
+        <h2>System 1 / System 2 / System One：三个词别混</h2>
+        <p>名字很像，指的东西不一样：</p>
+        <table class="tbl">
+          <tr><th>名字</th><th>出处与含义</th></tr>
+          <tr><td>System 1</td><td>认知心理学概念：快、直觉、不费力的一路思维。</td></tr>
+          <tr><td>System 2</td><td>同一体系里的另一路：慢、审慎、需要费力推理。</td></tr>
+          <tr><td>System One</td><td>这里说的是另一回事：一类<b>不生成文本、而是返回类型化决策</b>的模型（"One"不是"第一"，而是指单一、类型化的那种）。</td></tr>
+        </table>
+        <p>"System One 模型"要解决的问题不是"想得快还是慢"，而是"<b>输出的是什么类型的东西</b>"。普通语言模型吐出一段自由文本；System One 模型吐出一个结构化的决定——比如"选择某个选项、标注某个类别、附带一个分数"。它的价值在于：下游代码能直接消费这个决定，而不必再去解析一段自然语言。</p>
+        <div class="co co-warn"><span class="co-tag">命名辨析</span><p>RLCD 这个缩写<b>有两个常见所指</b>，别搞混：一个是我们本课说的 "Reinforcement Learning for <b>Calibrated Decisions</b>"（为校准决策做强化学习）；另一个是部分文献里的 "Reinforcement Learning from <b>Contrastive Distillation</b>"（来自对比蒸馏的强化学习），那是另一条技术线。看到缩写，先看它展开成哪句。</p></div>
+
+        <h2>RLCD 是什么：奖励「诚实概率」的后训练目标</h2>
+        <p>把这一模块的三个目标并排看，差异一目了然：</p>
+        <ul>
+          <li><strong>RLHF</strong> 优化的是"文本质量"——回答更讨人喜欢、更无害、更有帮助。</li>
+          <li><strong>RLVR</strong> 优化的是"正确率"——在答案可验证的任务上，把"做对"的比例提上去。</li>
+          <li><strong>RLCD</strong> 优化的是"校准"——让模型给它每个决策附上<b>诚实的把握</b>：说 0.8，就该对八成。</li>
+        </ul>
+        <p>关键在于"诚实"二字。RLCD 的奖励不只问"你有没有选对"，还问"<b>你说的把握和你的实际正确率对不对得上</b>"。这意味着两件事都被奖励：选对一个高风险的判断、并给它一个高把握；而在没把握时<b>如实地说没把握</b>——哪怕因此被降权，也比"蒙着却说很确定"更受鼓励。这类"奖励校准"的目标，与机器学习里早就存在的"恰当评分规则"（proper scoring rule，见下）思想一脉相承。</p>
+        <div class="co co-idea"><span class="co-tag">一个洞察</span><p>校准有一个反直觉的甜头：<b>一个诚实说"我不确定"的模型，反而更可信</b>。因为它的高把握档位里真的装着高正确率，系统就敢对"高把握"这一档放手自动处理。校准的价值不在"更准"，而在"让那个数字变得可用"。</p></div>
+
+        <h2>校准怎么量：可靠性图、ECE、Brier</h2>
+        <p>要把"把握"当指标优化，先得能<b>量</b>它。最经典的图是<b>可靠性图（reliability diagram）</b>：把所有预测按置信度分桶（0-10%、10-20%……），看每个桶里<b>预测置信的平均值</b>与<b>实际正确率</b>是否贴合。对角线=完美校准。<b>ECE（期望校准误差，Expected Calibration Error）</b>就是把每个桶的"置信−实际正确率"取绝对值、按桶样本量加权求和——一个数概括"偏离对角线多远"。另一个常用的是 <b>Brier 分数</b>：直接把"预测概率"与"实际结果（0 或 1）"的平方误差平均，能同时惩罚"不准"和"不校准"。</p>
+        <p>下面亲手做一次校准实验室：拖温度，把同一批预测的置信度"拉尖锐"或"压平"，看可靠性图怎么变、ECE 怎么动。（"温度"在这里是个简化的比喻：越训练越自信，往往越尖锐。）</p>
+
+        <div class="widget" id="w1">
+          <div class="w-head"><span class="w-label">交互 · 校准图实验室</span><span class="w-note">拖动温度 · 看可靠性图与 ECE</span></div>
+          <div class="w-body"></div>
+          <div class="w-foot">怎么读：<b>点越靠近对角线，校准越好</b>。温度=1 时模型置信≈真实概率，ECE 最小；往两边调（越自信或越保守），点都会离开对角线，ECE 升高。</div>
+        </div>
+
+        <h2>用校准置信度做事：阈值路由与人工兜底</h2>
+        <p>校准立起来之后，用法很直接：给每个决策设一个<b>阈值</b>——置信度够高，交给系统自动处理；不够高，转人工。阈值不是随便定的，它直接决定两件事：<b>自动处理的覆盖比例</b>（省了多少人力）和<b>自动处理里出错的比例</b>（误放了多少）。把同一批带置信度的决策按阈值分流，亲手看看这对利弊：</p>
+
+        <div class="widget" id="w2">
+          <div class="w-head"><span class="w-label">交互 · 置信度阈值路由</span><span class="w-note">拖动阈值 · 看自动率与误放率</span></div>
+          <div class="w-body"></div>
+          <div class="w-foot">怎么读：<b>阈值越高，自动率越低、误放率越低、转人工的越多（成本越高）</b>。校准好的模型，这条权衡曲线才平滑好用；校准差的模型，阈值怎么调都别扭。</div>
+        </div>
+
+        <div class="widget" id="w3">
+          <div class="w-head"><span class="w-label">交互 · 三个优化目标对照（翻卡）</span><span class="w-note">点卡片翻面</span></div>
+          <div class="w-body"></div>
+          <div class="w-foot">怎么读：<b>RLHF 管"说得好"，RLVR 管"做得对"，RLCD 管"说得准（把握诚实）"</b>——三个目标可以叠加，但别指望用一个顶替另一个。</div>
+        </div>
+
+        <p>把这两个组件连起来想，你就得到了 System One 的完整图景：模型返回一个<b>类型化的决策</b>（选了什么、属于哪类、附带分数），而下游代码用一个<b>校准过的阈值</b>决定自动还是转人工。RLCD 训练的是前半段（让那个分数诚实），阈值路由是后半段（让那个诚实用起来）。</p>
+
+        <h2>生产实践：把「把握」当成可用的信号</h2>
+        <div class="co co-prod"><span class="co-tag">生产实践</span><p>要把校准的置信度真正用起来，团队通常做四件事：<b>① 留出校准集</b>——绝不能用训练数据评估校准，不然会自我美化；<b>② 画可靠性图并报 ECE</b>——把"把握是否诚实"变成可追踪的发布指标；<b>③ 定阈值靠数据不靠拍脑袋</b>——在留出集上扫阈值，按"能接受多少误放"反推自动率，再算人力账；<b>④ 上监控与漂移告警</b>——数据一变，校准会悄悄退化，阈值也得跟着重调。</p></div>
+        <p>一个具体例子是类型化决策模型：它返回的不再是一段话，而是"<b>选项 + 类别 + 分数</b>"这样的结构——选定某个选项、标注某个类别、附上一个校准过的把握。它特别强调的一件事是「<b>不宣称自己没在宣称的东西</b>」：没把握就明确标出低分，交给人工，而不是用一段自信的文字把它糊过去。这与"聊天可以模糊"形成鲜明对照。</p>
+        <div class="co co-pitfall"><span class="co-tag">常见坑 / 坦白</span><p>这一课所在的领域很新，公开证据有限。<b>把话说清楚</b>：RLCD 的确切奖励形式尚未完整公开，本课相关的产品例子多为厂商自述，应以"待独立验证"看待；而"用恰当评分规则奖励校准"这一思想本身，早已有同行评审的学术工作支撑。本课把"确凿的思想"与"厂商的主张"分开讲，你引用时也要分开。</p></div>
+
+        <div class="recap">
+          <h3>要点回顾</h3>
+          <ul>
+            <li>校准 = 置信度说 0.8、实际就对八成；它与准确率是两回事，更准不等于更校准。</li>
+            <li>聊天能容忍不校准（有人替你把关），软件不行（代码按置信度直接分支）。</li>
+            <li>System 1 / System 2 是快慢两路思维；System One 指的是"返回类型化决策"的模型，别混。</li>
+            <li>三个目标：RLHF 优化文本质量，RLVR 优化正确率，RLCD 优化"把握是否诚实"。</li>
+            <li>量校准：可靠性图（置信 vs 实际正确率）+ ECE + Brier；温度式地拉尖锐会让 ECE 升高。</li>
+            <li>用法是阈值路由：阈值越高自动率越低、误放率越低、转人工越多；校准好，曲线才好用。</li>
+            <li>生产要点：留出校准集、报 ECE、按数据定阈值、监控漂移；领域很新，厂商主张需独立验证。</li>
+          </ul>
+        </div>
+
+        <div class="quiz" id="q1">
+          <div class="w-head"><span class="w-label">自测 · 3 题</span></div>
+          <div class="w-body"></div>
+        </div>
+
+      </article>
+      <aside class="lt-toc" id="lt-toc"></aside>
+    </div>
+    <nav class="lt-pager" id="lt-pager"></nav>
+  </main>
+</div>
+<script src="../assets/katex/katex.min.js"></script>
+<script src="../assets/katex/auto-render.min.js"></script>
+<script src="../assets/course.js"></script>
+<script>
+/* ============ w1 校准图实验室 ============ */
+LT.widget('w1', function (root) {
+  var body = root.querySelector('.w-body');
+  var N = 400, NB = 10;
+  var rnd = LT.rng(20260901);
+  var zs = [], us = [], corr = [], i;
+  for (i = 0; i < N; i++) { zs.push(LT.gauss(rnd)); us.push(rnd()); }
+  for (i = 0; i < N; i++) { var p0 = 1 / (1 + Math.exp(-zs[i])); corr.push(us[i] < p0 ? 1 : 0); }
+  function confOf(z, T) { return 1 / (1 + Math.exp(-z / T)); }
+  var T0 = 1;
+  var sT = LT.range({ label: '温度（越尖锐=越自信）', min: 0.3, max: 3, step: 0.05, value: 1, fmt: function (v) { return v.toFixed(2); }, oninput: function (v) { T0 = v; draw(); } });
+  body.appendChild(sT.el);
+  var chartHost = LT.h('div');
+  body.appendChild(chartHost);
+  var readout = LT.h('div', { class: 'small', style: { marginTop: '8px' } });
+  body.appendChild(readout);
+  var ch = LT.chart(chartHost, { h: 300, xr: [0, 1], yr: [0, 1], xlabel: '预测置信度（分桶均值）', ylabel: '实际正确率' });
+  function draw() {
+    var bins = [];
+    for (var b = 0; b < NB; b++) bins.push({ n: 0, sc: 0, sa: 0 });
+    for (i = 0; i < N; i++) {
+      var c = confOf(zs[i], T0);
+      var bi = Math.min(NB - 1, Math.floor(c * NB));
+      bins[bi].n++; bins[bi].sc += c; bins[bi].sa += corr[i];
+    }
+    var ece = 0, pts = [];
+    for (var b2 = 0; b2 < NB; b2++) {
+      var bn = bins[b2];
+      if (bn.n === 0) continue;
+      var mc = bn.sc / bn.n, ma = bn.sa / bn.n;
+      ece += (bn.n / N) * Math.abs(ma - mc);
+      pts.push({ x: mc, y: ma, n: bn.n });
+    }
+    ch.clear(); ch.axes({ xticks: 5, yticks: 5 });
+    ch.line([[0, 0], [1, 1]], { color: LT.C.slate, width: 1.6, dash: [5, 4] });
+    ch.text(0.72, 0.6, '完美校准线', { color: LT.C.slate, size: 11, dx: 4, dy: -4 });
+    pts.forEach(function (pt) {
+      ch.dot(pt.x, pt.y, { r: 3 + Math.sqrt(pt.n) * 0.7, color: LT.C.cyan, ring: '#fff' });
+    });
+    readout.innerHTML = '温度 T = <b>' + T0.toFixed(2) + '</b> ｜ ECE = <b style="color:' + (ece < 0.04 ? 'var(--ok, #34d399)' : ece < 0.09 ? 'var(--warn,#fbbf24)' : 'var(--bad, #f87171)') + '">' + (ece * 100).toFixed(1) + '%</b>（越低越校准）。' +
+      (T0 < 0.95 ? '当前偏"自信"：置信比真实概率更尖锐，点整体位于对角线下方——说过头了。' : T0 > 1.05 ? '当前偏"保守"：置信被压向中间，点整体位于对角线上方——把握被低估了。' : '当前接近校准：点基本贴在完美校准线上。');
+  }
+  ch.setRedraw(draw);
+});
+
+/* ============ w2 阈值路由 ============ */
+LT.widget('w2', function (root) {
+  var body = root.querySelector('.w-body');
+  var N = 500;
+  var rnd = LT.rng(20260101);
+  var conf = [], corr = [], i;
+  for (i = 0; i < N; i++) { var c = rnd(); conf.push(c); corr.push(rnd() < c ? 1 : 0); }
+  var tau = 0.7;
+  var sT = LT.range({ label: '自动处理阈值 τ', min: 0, max: 1, step: 0.02, value: 0.7, fmt: function (v) { return v.toFixed(2); }, oninput: function (v) { tau = v; draw(); } });
+  body.appendChild(sT.el);
+  var chartHost = LT.h('div');
+  body.appendChild(chartHost);
+  var legendHost = LT.h('div');
+  body.appendChild(legendHost);
+  var readout = LT.h('div', { class: 'small', style: { marginTop: '8px' } });
+  body.appendChild(readout);
+  var ch = LT.chart(chartHost, { h: 260, xr: [0, 1], yr: [0, 1], xlabel: '阈值 τ', ylabel: '比例' });
+  LT.legend(legendHost, [{ color: LT.C.green, label: '自动处理率（覆盖）' }, { color: LT.C.red, label: '误放率（自动里的错误）' }]);
+  function stats(t) {
+    var auto = 0, wrongAuto = 0, human = 0, wrongHuman = 0;
+    for (var k = 0; k < N; k++) {
+      if (conf[k] >= t) { auto++; if (!corr[k]) wrongAuto++; }
+      else { human++; if (!corr[k]) wrongHuman++; }
+    }
+    return { auto: auto, autoRate: auto / N, wrongAuto: wrongAuto, errRate: auto ? wrongAuto / auto : 0, humanRate: human / N, wrongHumanRate: human ? wrongHuman / human : 0 };
+  }
+  function draw() {
+    ch.clear(); ch.axes({ xticks: 5, yticks: 5 });
+    var cov = [], err = [];
+    for (var t = 0; t <= 1.0001; t += 0.02) { var s = stats(t); cov.push([t, s.autoRate]); err.push([t, s.errRate]); }
+    ch.line(cov, { color: LT.C.green, width: 2.4 });
+    ch.line(err, { color: LT.C.red, width: 2.4 });
+    ch.vline(tau, { dash: [3, 3], color: LT.C.slate });
+    var s = stats(tau);
+    ch.dot(tau, s.autoRate, { color: LT.C.green, r: 4, ring: '#fff' });
+    ch.dot(tau, s.errRate, { color: LT.C.red, r: 4, ring: '#fff' });
+    readout.innerHTML = '阈值 τ = <b>' + tau.toFixed(2) + '</b>：自动处理 <b style="color:var(--ok, #34d399)">' + (s.autoRate * 100).toFixed(1) + '%</b>（' + s.auto + '/' + N + ' 条），其中误放 <b style="color:var(--bad, #f87171)">' + (s.errRate * 100).toFixed(1) + '%</b>；转人工 <b>' + (s.humanRate * 100).toFixed(1) + '%</b>（人工侧里本来有 <b>' + (s.wrongHumanRate * 100).toFixed(1) + '%</b> 是错的，靠人工兜住）。' +
+      (tau < 0.5 ? '阈值偏低：自动率高，但误放也多。' : tau > 0.85 ? '阈值偏高：误放很低，可人工负担大。' : '处在中等：在"省人力"与"少放错"之间取舍。');
+  }
+  ch.setRedraw(draw);
+});
+
+/* ============ w3 三个优化目标对照（翻卡） ============ */
+LT.flip('w3', [
+  { f: 'RLHF', b: '优化"文本质量"。靠人类（或 AI）偏好对，训练模型把回答说得更讨喜、更有帮助、更无害。衡量：胜率、人评、抽检。' },
+  { f: 'RLVR', b: '优化"正确率"。奖励来自可验证程序（答案匹配 / 单元测试），把"做对"的比例提上去。衡量：各基准上的准确率。' },
+  { f: 'RLCD', b: '优化"把握是否诚实"。奖励不只问对错，还问"你说的把握与实际正确率对不对得上"。衡量：可靠性图、ECE、Brier。' }
+]);
+
+/* ============ 自测 ============ */
+LT.quiz('q1', { questions: [
+  { q: '"校准良好"最准确的描述是？', opts: ['模型准确率高', '模型说 0.8 有把握时，这类判断真的约有八成是对的', '模型从不过度自信'], a: 1,
+    why: '校准讲的是"置信度与真实正确率的吻合"：把同类判断收集起来，置信 0.8 的档位里实际正确率应接近 80%。它与准确率是两回事——可以很准却仍过度自信。' },
+  { q: '为什么聊天可以容忍不校准，而"代码直接消费输出"的系统不行？', opts: ['聊天用户更宽容（有人替你把关），代码则按置信度直接分支，数字没意义就分错岔', '因为代码比人算得快', '因为聊天不需要置信度'], a: 0,
+    why: '聊天中间隔着一个人，会掂量真假；而系统里的代码只按你给的置信度阈值自动放行或转人工——置信度成了被直接执行的数字，必须校准才有意义。' },
+  { q: '阈值路由里把自动处理阈值调高，会发生什么？', opts: ['自动处理率上升', '自动处理率下降、误放率下降、转人工比例上升（人力成本上升）', 'ECE 会自动降到 0'], a: 1,
+    why: '只有高置信度的决策才自动放行：阈值越高，能自动的越少（覆盖↓），但自动里出错的也越少（误放↓），转人工的样本就越多（成本↑）。校准好，这条权衡曲线才平滑可用。' }
+]});
+</script>
+</body>
+</html>

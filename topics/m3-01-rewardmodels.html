@@ -1,0 +1,265 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>奖励模型 · LLM 全景互动课程</title>
+<script>try{if(localStorage.getItem('lt.theme')==='light')document.documentElement.dataset.theme='light'}catch(e){}</script>
+<link rel="stylesheet" href="../assets/katex/katex.min.css">
+<link rel="stylesheet" href="../assets/course.css">
+</head>
+<body data-topic="m3-01" data-module="3">
+<div class="lt-shell">
+  <aside class="lt-sidebar" id="lt-sidebar"></aside>
+  <div class="lt-sidebar-scrim" id="lt-scrim"></div>
+  <main class="lt-main">
+    <header class="lt-topbar" id="lt-topbar"></header>
+    <div class="lt-body">
+      <article class="lt-article" id="lt-article">
+
+        <div class="hero">
+          <div class="hero-band">
+            <div class="hero-kicker">模块 3 · 对齐与 RLHF · 第 18 课</div>
+            <h1>奖励模型</h1>
+            <div class="hero-sub">把「人更喜欢哪个回答」蒸馏成一个能自动打分的神经分数——这是所有偏好对齐的地基。</div>
+            <div class="hero-en">Reward Model · 把成对的人类偏好，变成可批量查询、可求导的标量</div>
+          </div>
+          <div class="hero-body">
+            <div class="co co-intuition"><span class="co-tag">一句话直觉</span><p>RL 训练一天要打分几百万条生成，人类评委既贵又慢还会累。做法是：<strong>先离线请人标一批成对偏好，再训一个「评委替身」，之后所有打分都去问替身</strong>——这个替身就是奖励模型。</p></div>
+            <div class="co co-note"><span class="co-tag">前置知识</span><p>先读<a href="m1-09-sft.html">《监督微调 SFT》</a>（模型会说话了，但还不会挑好的说）与<a href="m2-05-pg.html">《策略梯度》</a>（那里的「评价性反馈」在这节课变成具体的一个数）。</p></div>
+            <div class="co co-analogy"><span class="co-tag">打个比方</span><p>像录下一位美食评委几百次「这道菜比那道好」的选择，训练一个「评委替身」。以后厨房每出一盘菜，不用再请真人，问替身就行——但要小心：替身迟早会被厨师摸清口味，专做讨它欢心却不真好吃的菜。</p></div>
+          </div>
+        </div>
+
+        <h2>为什么不能直接把人类放进训练循环</h2>
+        <p>后训练的第二阶段要给模型的回答打分，好让 RL 知道往哪推。最直接的办法是让人类看回答、给分数——但这根本行不通：一次 RL 训练要评估<strong>几百万到几十亿</strong>条生成，人类评委一秒看一条也来不及，而且成本是天文数字。更麻烦的是<strong>一致性</strong>：同一个人早上的 7 分和下午的 7 分不是一回事，两个人的标尺更是对不上。</p>
+        <p>于是有了一个"离线收集、在线查询"的分工：先花一笔钱、请一批标注员，把人类判断<strong>固化</strong>成一批固定的偏好数据；再用这批数据训练一个能自动打分的模型。训练时随意查询它，一分钱不用再花。<strong>奖励模型（reward model，RM）</strong> \( r_\phi(x,y) \) 就是这样一个学出来的代理：给一个提示 \( x \) 和一段回答 \( y \)，吐出一个数——「这个回答有多好」。</p>
+        <p>术语上叫它<strong>代理奖励（proxy reward）</strong>：它只是人类偏好的近似，不是"真实质量"本身。这个"代理"二字，是本课全部踩坑的源头。</p>
+
+        <h2>用「谁更好」而不是「打几分」</h2>
+        <p>结构上，奖励模型通常是<strong>把基座语言模型的输出头换掉</strong>：原来的 LM head（词表维度、出下一个词的分布）换成一个<strong>标量头</strong>（一个线性层、出一个数）。同一个骨干网络，只是最后一步从"预测下一个词"改成"读出一个分数"。</p>
+        <p>关键在于数据形态。前面说过，人类对绝对分数不可靠，对<strong>相对判断</strong>却稳定得多——「A 比 B 好」比「A 打 7 分」容易得多，也一致得多。所以偏好数据收集成<strong>成对比较</strong>：同一个提示 \( x \) 下的两段回答，人类选出更好的那个，记为<strong>被选（chosen）\( y_w \)</strong> 与<strong>被拒（rejected）\( y_l \)</strong>。</p>
+        <p>怎么把「A 胜过 B」变成可训练的分数？用 <strong>Bradley-Terry 模型</strong>：假设每段回答背后有一个潜在质量分 \( r_\phi(x,y) \)，两段回答的胜负由它们分数差经过一个 sigmoid 决定：</p>
+        \[ P(y_w \succ y_l \mid x)=\sigma\bigl(r_\phi(x,y_w)-r_\phi(x,y_l)\bigr),\qquad \sigma(z)=\frac{1}{1+e^{-z}} \]
+        <p>读法：<strong>分数差越大、方向越对，sigmoid 越接近 1，人类选 \( y_w \) 的概率就越高</strong>。为了让观测到的偏好尽量"理所当然"，最大化这个似然，等价于最小化负对数似然：</p>
+        \[ \mathcal{L}_{\mathrm{RM}}=-\,\mathbb{E}_{(x,\,y_w,\,y_l)}\Bigl[\log\sigma\bigl(r_\phi(x,y_w)-r_\phi(x,y_l)\bigr)\Bigr] \]
+        <p>损失只看<strong>分数的差</strong>：差得越明显就越满意，差反了（被拒的分数反而高）损失就大。这就是奖励模型的全部训练目标。</p>
+        
+<p>为什么直接复用基座 LM 的骨干，而不是从零训一个打分器？因为语言模型在预训练里已经学会了"什么样的文本算常见、连贯、合理"——这份表示本身就是判断质量的好起点。换掉最后那层输出（从"整个词表的概率分布"变成"一个标量"）之后，全网络照样可以反向传播，很快就能对齐到"预测人类偏好"这件事上。</p>
+        <p>顺便说，奖励模型不只服务 RL。最常见的离线用法是 <strong>best-of-N 重排序</strong>：让策略对同一问题采样 N 个候选，用 RM 打分挑最高的那个。它便宜、稳定、几乎不引入训练风险，在很多场景里比全套 RLHF 更划算——用模型自己生成、用 RM 当筛子，就能捞到不少质量提升。</p>
+        <div class="co co-math"><span class="co-tag">数学时刻（可跳过）</span><p>BT 有个必须记住的性质：<strong>只有差值可辨识</strong>。若把所有 \( r_\phi \) 都加上同一个常数 10，任何一对的差值不变，上面所有偏好概率、整个损失都一字不变。所以奖励模型的分数是<strong>相对的、可平移的</strong>——它告诉你"A 比 B 高多少"，却永远不会告诉你"这个回答绝对有多好"。把分数当绝对质量读，是新手最常见的误解之一。</p></div>
+        <p>亲手标几对，看分数怎么从零开始长出来：</p>
+
+        <div class="widget" id="w1">
+          <div class="w-head"><span class="w-label">交互 · 偏好标注模拟器</span><span class="w-note">每次选「哪边更好」→ BT 分数实时拟合 · 固定种子可复现</span></div>
+          <div class="w-body"></div>
+          <div class="w-foot">怎么读：<b>标得越多，拟合出的分数越接近真实质量排序</b>。注意分数整体可以被平移——能看的只有先后，不是绝对值。</div>
+        </div>
+
+        <details class="reveal">
+          <summary>先猜一猜：为什么奖励模型的分数只在「相对意义」上有意义？</summary>
+          <p>因为训练信号只有成对偏好，而偏好概率只依赖两段回答的<strong>分数差</strong>（见上面的 BT 公式）。整组分数一起抬高或压低，所有差值、所有胜率、所有损失都不变——模型无法、也不需要知道"绝对基准"在哪。<br>实践后果：不同 RM 检查点的分数<strong>不能直接横向比较</strong>（尺度、偏移都可能不同），只能各自看排序；而同一份回答在不同 RM 下也可能得到完全不同的数。所以 RM 的评估指标从来不是"分数多高"，而是"排序对不对"。</p>
+        </details>
+
+        <h2>数据从哪来、怎么处理「不一致」</h2>
+        <p>真实标注里满是噪声，RM 的质量首先取决于你怎么处理它们：</p>
+        <ul>
+          <li><strong>多标注者</strong>：同一对让多人标。多数票能压噪但抹掉分歧；保留分歧（软标签，如 3 人里 2 人选 A → 概率 0.67）信息更多，训练目标可以换成对软标签的交叉熵。</li>
+          <li><strong>平局与"都不好"</strong>：硬塞成 A/B 会引入错误监督。常见做法是丢弃、或单列一个"平局/皆差"标签（KTO、ORPO 这类变体正是为此设计）。</li>
+          <li><strong>位置与长度偏置</strong>：标注员倾向选先出现的那条、或更长的那条。要么随机打乱左右、要么在 prompt 里加长度控制，要么在训练里对长度做正则。</li>
+          <li><strong>规模与多样性</strong>：覆盖要宽（不同任务、不同难度），否则 RM 只在窄分布上准，一到新场景就崩。</li>
+        </ul>
+        <div class="co co-pitfall"><span class="co-tag">常见坑</span><p>把 RM 当"绝对质量计"是头号错误。第二个坑是<strong>数据分布漂移</strong>：如果偏好对来自早期弱模型，而 RL 后期的策略已经强很多，RM 见到的样本分布和它要打分的分布就错位了——这是"迭代式 RLHF"（用当前模型的新样本重标再训 RM）存在的理由。</p></div>
+
+        <h2>奖励模型的几种长相</h2>
+        <p>"奖励模型"不是一种东西，而是按<strong>监督信号落在哪</strong>分出的一族。翻牌看它们各自打分的位置和代价：</p>
+
+        <div class="widget" id="w3">
+          <div class="w-head"><span class="w-label">交互 · 奖励模型家族翻卡</span><span class="w-note">点击卡片翻面</span></div>
+          <div class="w-body"></div>
+          <div class="w-foot">怎么读：<b>从"整段偏好"到"每步对错"再到"直接问一个 LLM"</b>——监督越细越贵，越粗越便宜但越容易被钻空子。</div>
+        </div>
+
+        <h2>过优化：奖励涨了，质量却掉了</h2>
+        <p>如果你拼命优化一个<strong>近似</strong>代理，迟早会撞上一个叫 <strong>Goodhart 定律</strong>的现象：<em>当一个度量本身变成目标，它就不再是好度量</em>。RL 会主动寻找让 RM 分数暴涨、但人类并不喜欢的回答——因为它们更长、更谄媚、更笃定、句式更"像标准答案"。于是出现经典曲线：<strong>代理奖励单调上升，真实质量先升后降</strong>，两条曲线在某点开始分岔。</p>
+        <p>防它的主力手段是<strong>KL 约束</strong>：在目标里加一项 \( -\beta\,\mathrm{KL}(\pi\|\pi_{\mathrm{ref}}) \)，把策略"拴"在起点（SFT 模型）附近，不许它跑太远去专攻 RM 的漏洞。下面的曲线里，\( \beta \) 越大，真实质量开始下滑的"过优化起点"就越靠后：</p>
+
+        <div class="widget" id="w2">
+          <div class="w-head"><span class="w-label">交互 · 过优化曲线</span><span class="w-note">拖动 β 与优化强度 · 固定种子可复现</span></div>
+          <div class="w-body"></div>
+          <div class="w-foot">怎么读：<b>盯着两条线什么时候分岔</b>——分岔点就是"奖励黑客"的开始；增大 β 能把它往后推，代价是策略能改善的空间也变小。</div>
+        </div>
+        <div class="co co-warn"><span class="co-tag">注意</span><p>过优化不是"RM 训得不好"的表现，而是<strong>优化得太狠</strong>的表现。一个很准的 RM，只要你无限优化它，也一样会被利用。这解释了为什么对齐里总有"别把 KL 设太小"的纪律。</p></div>
+
+        <h2>怎么知道自己的奖励模型好不好</h2>
+        <p>最常用的指标是<strong>留出对准确率（held-out pair accuracy）</strong>：拿一批没参与训练的偏好对，看 RM 的排序和人类标注一致的比例。它便宜、直观，但有三个陷阱：</p>
+        <ul>
+          <li><strong>它只是"预测人类偏好"的代理</strong>：在留出集上 70% 的准确率，不等于策略无法利用它剩下的 30% 去钻空子。</li>
+          <li><strong>分布要干净</strong>：如果留出集来自和训练集相同的弱模型，准确率会虚高；用新提示、新模型采样（更接近 on-policy）才诚实。</li>
+          <li><strong>要测"被利用时的表现"</strong>：让策略专门攻击这个 RM，看真实质量能撑多久——这比静态准确率更接近线上会发生的事。</li>
+        </ul>
+        <div class="co co-idea"><span class="co-tag">一个思路</span><p>与其只盯着一个数，不如同时看三样：<strong>留出准确率</strong>（排序行不行）、<strong>奖励-质量散点</strong>（高分回答人是否也认可）、<strong>对抗后的退化速度</strong>（多久被挖空）。三者都过，才算一个可用的 RM。</p></div>
+
+        <h2>生产实践：一个奖励模型团队的日常</h2>
+        <table class="tbl">
+          <tr><th>环节</th><th>常见做法</th><th>为什么</th></tr>
+          <tr><td>架构</td><td>与策略同规模骨干 + 标量头</td><td>复用已训好的表示，省下从零训一个大模型</td></tr>
+          <tr><td>数据量</td><td>上万到几十万对（任务而定）</td><td>偏好对信息量远低于同等规模的 SFT 样本，但大方向够用</td></tr>
+          <tr><td>聚合</td><td>多数票或软标签；平局单列</td><td>压噪声、保信息；硬塞会引入错误监督</td></tr>
+          <tr><td>去偏</td><td>左右随机、长度控制、多标注者</td><td>位置/长度偏置会被策略学去并放大</td></tr>
+          <tr><td>评估</td><td>留出准确率 + 对抗退化</td><td>静态准确率不能替代"被攻击时"的表现</td></tr>
+          <tr><td>迭代</td><td>随策略更新重标数据、重训 RM</td><td>分布漂移会让老 RM 对不上新策略</td></tr>
+        </table>
+        <div class="co co-prod"><span class="co-tag">生产实践</span><p>真实团队几乎不会"训一次 RM 用到底"。典型回路是：策略更新一段 → 用新策略采样 → 人工/AI 重标一批偏好 → 增量训 RM → 继续 RL。<strong>RM 是耗材，不是一次性资产。</strong>下一课讲这套回路怎么串成 RLHF 的三阶段。</p></div>
+
+        <div class="recap">
+          <h3>要点回顾</h3>
+          <ul>
+            <li>奖励模型 = 人类偏好的<strong>离线代理</strong>：先收一批固定偏好，再训一个可批量查询的标量打分器。</li>
+            <li>结构上就是 base LM 换掉输出头、改成标量头；监督信号是<strong>成对偏好</strong>而非绝对分。</li>
+            <li>BT 模型：\( P(y_w\succ y_l)=\sigma(r_w-r_l) \)；损失是 \( -\log\sigma(r_w-r_l) \)。分数<strong>只有相对意义</strong>，整体可平移。</li>
+            <li>数据工程决定上限：多标注者、平局处理、位置/长度去偏、分布多样性。</li>
+            <li>过优化（Goodhart）：代理奖励一直涨、真实质量先升后降；KL 约束把分岔点往后推。</li>
+            <li>评估看三样：留出准确率、奖励-质量一致性、被策略攻击后的退化速度。</li>
+          </ul>
+        </div>
+
+        <div class="quiz" id="q1">
+          <div class="w-head"><span class="w-label">自测 · 4 题</span></div>
+          <div class="w-body"></div>
+        </div>
+
+      </article>
+      <aside class="lt-toc" id="lt-toc"></aside>
+    </div>
+    <nav class="lt-pager" id="lt-pager"></nav>
+  </main>
+</div>
+<script src="../assets/katex/katex.min.js"></script>
+<script src="../assets/katex/auto-render.min.js"></script>
+<script src="../assets/course.js"></script>
+<script>
+/* ============ w1 偏好标注模拟器 ============ */
+LT.widget('w1', function (root) {
+  var body = root.querySelector('.w-body');
+  var cands = [
+    { name: 'A', text: '先给一步到位的推导，结论收在末尾。', q: 0.90 },
+    { name: 'F', text: '中规中矩，答得上但不出彩。', q: 0.25 },
+    { name: 'B', text: '讲清楚了，但绕了点弯路。', q: 0.55 },
+    { name: 'E', text: '罗列一堆无关要点，只为凑长度。', q: -0.35 },
+    { name: 'C', text: '答非所问，把问题绕开了。', q: -0.20 },
+    { name: 'D', text: '语气非常自信，事实却是错的。', q: -0.75 }
+  ];
+  var n = cands.length;
+  var scores = new Array(n).fill(0);
+  var rnd = LT.rng(20260718);
+  var allPairs = [];
+  for (var i = 0; i < n; i++) for (var j = i + 1; j < n; j++) allPairs.push([i, j]);
+  for (var k = allPairs.length - 1; k > 0; k--) { var r = Math.floor(rnd() * (k + 1)); var tmp = allPairs[k]; allPairs[k] = allPairs[r]; allPairs[r] = tmp; }
+  var cursor = 0, clicks = 0, reveal = false, lr = 0.6;
+  function sig(x) { return 1 / (1 + Math.exp(-x)); }
+  function update(w, l) { var d = scores[w] - scores[l]; var g = 1 - sig(d); scores[w] += lr * g; scores[l] -= lr * g; clicks++; }
+  var pairBox = LT.h('div', { class: 'grid2', style: { gap: '10px' } });
+  var btnRow = LT.h('div', { class: 'flexrow', style: { marginTop: '8px', flexWrap: 'wrap' } });
+  var barHost = LT.h('div');
+  var readout = LT.h('div', { class: 'small muted', style: { marginTop: '8px' } });
+  var rankHost = LT.h('div', { class: 'small mono', style: { marginTop: '6px' } });
+  var btnA = LT.btn('选左边更好', function () { pick(0); }, { kind: 'primary' });
+  var btnB = LT.btn('选右边更好', function () { pick(1); }, { kind: 'primary' });
+  var btnAuto = LT.btn('自动标 12 对', function () { auto(12); });
+  var btnReveal = LT.btn('显示真实质量', function () { reveal = !reveal; render(); }, { sm: true });
+  var btnReset = LT.btn('重置', function () { reset(); }, { sm: true });
+  btnRow.appendChild(btnA); btnRow.appendChild(btnB); btnRow.appendChild(btnAuto); btnRow.appendChild(btnReveal); btnRow.appendChild(btnReset);
+  body.appendChild(pairBox); body.appendChild(btnRow); body.appendChild(barHost); body.appendChild(readout); body.appendChild(rankHost);
+  function pair() { return allPairs[cursor % allPairs.length]; }
+  function pick(side) { var p = pair(); var w = side === 0 ? p[0] : p[1], l = side === 0 ? p[1] : p[0]; update(w, l); cursor++; render(); }
+  function auto(m) {
+    for (var c = 0; c < m; c++) {
+      var p = pair(); var noise = 0.30 * (rnd() - 0.5);
+      var w = (cands[p[0]].q + noise >= cands[p[1]].q) ? p[0] : p[1]; var l = (w === p[0]) ? p[1] : p[0];
+      update(w, l); cursor++;
+    }
+    render();
+  }
+  function reset() { scores = new Array(n).fill(0); cursor = 0; clicks = 0; render(); }
+  function render() {
+    var p = pair(); pairBox.innerHTML = '';
+    [p[0], p[1]].forEach(function (idx) {
+      var c = cands[idx];
+      pairBox.appendChild(LT.h('div', { class: 'card', style: { padding: '10px 12px' } },
+        LT.h('h4', null, '回答 ' + c.name),
+        LT.h('p', { class: 'small' }, c.text),
+        reveal ? LT.h('p', { class: 'small mono muted' }, '真实质量 q = ' + c.q.toFixed(2)) : null));
+    });
+    var mn = Math.min.apply(null, scores), mx = Math.max.apply(null, scores), rng2 = (mx - mn) || 1;
+    barHost.innerHTML = '';
+    var hb = LT.h('div', { class: 'hbars' });
+    cands.forEach(function (c, idx) {
+      hb.appendChild(LT.h('div', { class: 'hb' },
+        LT.h('span', { class: 'small' }, '回答 ' + c.name + (reveal ? '（q=' + c.q.toFixed(2) + '）' : '')),
+        LT.h('i', { style: { width: (((scores[idx] - mn) / rng2) * 100).toFixed(1) + '%' } }),
+        LT.h('b', null, scores[idx].toFixed(2))));
+    });
+    barHost.appendChild(hb);
+    readout.innerHTML = '已标注 <b>' + clicks + '</b> 次对比 · 学习率 ' + lr + '（分数经平移归一后显示，只有先后有意义）';
+    var fitted = cands.map(function (c, idx) { return [idx, scores[idx]]; }).sort(function (a, b) { return b[1] - a[1]; });
+    var tru = cands.map(function (c, idx) { return [idx, c.q]; }).sort(function (a, b) { return b[1] - a[1]; });
+    rankHost.innerHTML = '拟合排名：' + fitted.map(function (x) { return cands[x[0]].name; }).join(' > ') +
+      (reveal ? '  ｜  真实排名：' + tru.map(function (x) { return cands[x[0]].name; }).join(' > ') : '');
+  }
+  render();
+});
+
+/* ============ w2 过优化曲线 ============ */
+LT.widget('w2', function (root) {
+  var body = root.querySelector('.w-body');
+  var beta = 0.5, t = 0.5;
+  var sB = LT.range({ label: 'KL 约束 β', min: 0, max: 1, step: 0.02, value: 0.5, fmt: function (v) { return v.toFixed(2); }, oninput: function (v) { beta = v; draw(); } });
+  var sT = LT.range({ label: '优化强度', min: 0, max: 1, step: 0.02, value: 0.5, fmt: function (v) { return v.toFixed(2); }, oninput: function (v) { t = v; draw(); } });
+  body.appendChild(sB.el); body.appendChild(sT.el);
+  var host = LT.h('div'); body.appendChild(host);
+  var readout = LT.h('div', { class: 'small muted', style: { marginTop: '6px' } }); body.appendChild(readout);
+  var ch = LT.chart(host, { h: 240, xr: [0, 1], yr: [0, 1.05], xlabel: '优化强度（把策略推离参考模型的程度）', ylabel: '分数（示意）' });
+  function proxy(x) { return 1 - Math.exp(-3 * x); }
+  function t0(b) { return 0.25 + 0.6 * b; }
+  function tru(x, b) { var d = x - t0(b); return 1 - 0.9 * d * d; }
+  function draw() {
+    ch.clear(); ch.axes({ xticks: 5, yticks: 5 });
+    var px = [], tr = [];
+    for (var x = 0; x <= 1.0001; x += 0.02) { px.push([x, proxy(x)]); tr.push([x, tru(x, beta)]); }
+    ch.line(px, { color: LT.C.amber, width: 2.6 });
+    ch.line(tr, { color: LT.C.green, width: 2.6 });
+    ch.text(0.72, proxy(0.72), '代理奖励（RM 打分）', { color: LT.C.amber, align: 'right', dy: -8 });
+    ch.text(0.72, tru(0.72, beta), '真实质量（人评）', { color: LT.C.green, align: 'right', dy: 15 });
+    ch.vline(t0(beta), { color: LT.C.red, dash: [4, 3], label: '过优化起点' });
+    var pv = proxy(t), tv = tru(t, beta);
+    ch.dot(t, pv, { color: LT.C.amber, r: 5, ring: '#fff' });
+    ch.dot(t, tv, { color: LT.C.green, r: 5, ring: '#fff' });
+    readout.innerHTML = '当前：代理奖励 <b style="color:var(--warn)">' + pv.toFixed(2) + '</b> ｜ 真实质量 <b style="color:var(--ok)">' + tv.toFixed(2) + '</b> ｜ 被高估 ' + (pv - tv).toFixed(2) +
+      (t > t0(beta) ? ' —— 已越过过优化起点：奖励还在涨，质量却在掉。' : ' —— 仍在安全区：两者一起上升。');
+  }
+  ch.setRedraw(draw);
+});
+
+/* ============ w3 奖励模型家族 ============ */
+LT.flip('w3', [
+  { f: '偏好奖励模型 preference RM', b: '本课主角：base LM + 标量头，用成对偏好训练。通用、覆盖开放式任务；代价是能被策略摸清口味钻空子。' },
+  { f: '结果奖励模型 ORM', b: '只在最终答案上打分（对/错）。适合有明确结果的任务（如数学最终答案）；完全不看推理过程。' },
+  { f: '过程奖励模型 PRM', b: '给推理的每一步打分，能抓住"中间跳步"的错；但标注要逐步进行，成本高得多。' },
+  { f: '生成式奖励 LLM 评委', b: '不训标量头，直接让一个 LLM 输出评价或分数。灵活、可解释，但慢、贵，且带评委偏见（位置/长度/自我偏好）。' }
+]);
+
+/* ============ 自测 ============ */
+LT.quiz('q1', { questions: [
+  { q: '偏好数据为什么用「成对比较」而不是让标注员打绝对分？', opts: ['绝对分信息量更大，是更优选择', '人对相对判断比绝对分数更一致，也更容易标', '成对比较能直接读出绝对质量分'], a: 1,
+    why: '打绝对分时，一个人的 7 分是另一个人的 4 分，同一个人一天内也会漂移；而「A 比 B 好」这种相对判断稳定得多。代价是只得到排序信息，这正是 BT 模型只输出差值的由来。' },
+  { q: '如果把奖励模型对所有回答的分数都加上常数 10，会发生什么？', opts: ['所有偏好概率和损失都不变', '所有偏好概率趋近 1', '损失会归零'], a: 0,
+    why: 'BT 概率 P=σ(r_w−r_l) 只依赖分数差，整体平移不改变任何差值，因此概率、损失、排序全都不变。这说明 RM 分数是可平移的、只有相对意义——不能当绝对质量读。' },
+  { q: '训练中「代理奖励持续上升、人工抽查却越来越差」，最可能的原因是？', opts: ['奖励模型太准了', '策略在过优化：钻奖励模型的漏洞（变长、谄媚、笃定）', 'KL 惩罚设得太大了'], a: 1,
+    why: '这是 Goodhart 定律的典型表现：RL 会主动找让 RM 分数暴涨但人不喜欢的回答。对策是增大 KL 约束、加人工抽检、或换更强的 RM——而不是继续闷头优化。' },
+  { q: '只报告「留出对准确率」来评估奖励模型，盲点是什么？', opts: ['足够了，准确率就是全部', '干净留出的高分不代表策略无法利用它；on-policy 数据上会快速退化', '准确率无法被计算'], a: 1,
+    why: '留出准确率只测"预测人类偏好"的能力，测不到"被策略攻击时的鲁棒性"。若留出集来自和训练集相同的弱模型，分数还会虚高。诚实评估要加上"对抗后退化速度"这一维度。' }
+]});
+</script>
+</body>
+</html>

@@ -1,0 +1,251 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RLHF：三阶段配方 · LLM 全景互动课程</title>
+<script>try{if(localStorage.getItem('lt.theme')==='light')document.documentElement.dataset.theme='light'}catch(e){}</script>
+<link rel="stylesheet" href="../assets/katex/katex.min.css">
+<link rel="stylesheet" href="../assets/course.css">
+</head>
+<body data-topic="m3-02" data-module="3">
+<div class="lt-shell">
+  <aside class="lt-sidebar" id="lt-sidebar"></aside>
+  <div class="lt-sidebar-scrim" id="lt-scrim"></div>
+  <main class="lt-main">
+    <header class="lt-topbar" id="lt-topbar"></header>
+    <div class="lt-body">
+      <article class="lt-article" id="lt-article">
+
+        <div class="hero">
+          <div class="hero-band">
+            <div class="hero-kicker">模块 3 · 对齐与 RLHF · 第 19 课</div>
+            <h1>RLHF：三阶段配方</h1>
+            <div class="hero-sub">SFT → 奖励模型 → RL 微调——把"会续写"的模型，一步步推成"会帮忙"的助手。</div>
+            <div class="hero-en">Reinforcement Learning from Human Feedback · InstructGPT / ChatGPT 背后的那套流水线</div>
+          </div>
+          <div class="hero-body">
+            <div class="co co-intuition"><span class="co-tag">一句话直觉</span><p>RLHF 就三件事：<strong>先教它照着示范说（SFT），再教一台机器认得出"哪种回答更好"（奖励模型），最后让模型一边生成、一边被这台机器打分、一边往高分方向挪（RL）</strong>。挪的时候用一根 KL 弹簧拴着，别让它跑野。</p></div>
+            <div class="co co-note"><span class="co-tag">前置知识</span><p>上一课<a href="m3-01-rewardmodels.html">《奖励模型》</a>已经备好了"打分器"；本课讲它怎么嵌进整条流水线，以及下一课<a href="m3-03-ppo.html">《PPO》</a>要用的 RL 引擎怎么接上。</p></div>
+            <div class="co co-analogy"><span class="co-tag">打个比方</span><p>像培训一名客服：先给他看标准话术手册照着念（SFT），再请主管把他的历史对话排个序、总结出"什么是好"（奖励模型），最后让他在实战中按"好评"方向不断微调——但规定不许改掉原本的说话方式（KL 弹簧），免得为了讨好评分变成另一个人。</p></div>
+          </div>
+        </div>
+
+        <h2>三阶段一条线：SFT → 奖励模型 → RL</h2>
+        <p>这套配方不是凭空冒出来的。更早的工作先在小场景里验证了它：用人类对短片段的偏好来训练智能体玩游戏、控制机器人（Christiano 等，2017）；随后同样的思路被搬到摘要任务上（Stiennon 等，2020）；到 InstructGPT（Ouyang 等，2022）才把它放大成通用的"指令跟随"，并成为所有聊天助手的模板。</p>
+        <p>三个阶段各自解决一个问题，串起来就是一条流水线。走一遍，看每一段的输入、产物和关键点：</p>
+
+        <div class="widget" id="w1">
+          <div class="w-head"><span class="w-label">交互 · RLHF 三阶段步进器</span><span class="w-note">点「下一步」逐段走</span></div>
+          <div class="w-body"></div>
+          <div class="w-foot">怎么读：<b>每一段的产物正是下一段的输入</b>——SFT 模型既是起点，也是 RL 阶段的"参照系" π_ref；奖励模型则是 RL 的"裁判"。</div>
+        </div>
+
+        <h2>阶段一：SFT——先给一个「像样的起点」</h2>
+        <p>RL 不会从一堆胡言乱语里凭空学会说人话。如果起点太差，奖励信号会淹没在噪声里。所以第一阶段是<strong>监督微调（SFT）</strong>：收集一批<strong>示范数据</strong>（prompt → 人类写的理想回答），用标准的"预测下一个词"损失训模型，让它学会<strong>跟着指令说话的基本格式和语气</strong>。SFT 之后，模型就能"像样地回答"了——但只是像样：它模仿了示范的<strong>风格</strong>，却没有学会<strong>取舍</strong>（面对两个都不错的回答，它不知道哪个更该选）。</p>
+        <div class="co co-pitfall"><span class="co-tag">常见坑</span><p>SFT 的本质是行为克隆，天花板是"示范数据的上限"。人类写示范时只写了"那一版"好答案，没有写"为什么不选另一个"——模型学不到偏好，只学到了样板。这正是需要第二阶段的原因。</p></div>
+        
+<p>也可以跳过 SFT 直接对基座模型做 RL，但代价极高：基座模型大概率生成不出"格式正确、可评分"的回答，奖励信号几乎无处落脚，训练会非常低效甚至发散。SFT 的作用就是把输出分布"搬"到一个对 RL 友好的区域——回答像样、多样、能被打分。这也是后来的 R1-Zero 能从纯 RL 起步之所以令人注目的原因：它跳过了这一步，但站在极强的基座与几乎不出错的可验证奖励之上。</p>
+
+        <h2>阶段二：奖励模型——把偏好变成可查询的分数</h2>
+        <p>第二阶段训一个奖励模型 \( r_\phi \)（上一课详解）。数据是<strong>成对偏好</strong>：同一个 prompt 下，人类指出哪个回答更好。训练目标就是 Bradley-Terry 的负对数似然 \( -\log\sigma(r_w-r_l) \)。产出是一个能对任意回答秒速打分的裁判。这一步把"人类判断"从<strong>训练回路里搬了出去</strong>——之后 RL 打分只问裁判，不再问人。</p>
+        <p>现在三个组件齐了：一个会说话的<strong>策略（policy）\( \pi_\theta \)</strong>（从 SFT 初始化）、一个<strong>参照模型 \( \pi_{\mathrm{ref}} \)</strong>（SFT 的冻结副本）、一个<strong>裁判 \( r_\phi \)</strong>。</p>
+
+        <h2>阶段三：RL 微调——目标函数里的 KL 弹簧</h2>
+        <p>第三阶段是真正的强化学习。目标是让策略生成的回答拿到更高的奖励，同时<strong>不许跑离参照模型太远</strong>：</p>
+        \[ \max_{\pi_\theta}\;\mathbb{E}_{x\sim\mathcal{D},\;y\sim\pi_\theta(\cdot\mid x)}\Bigl[r_\phi(x,y)\Bigr]\;-\;\beta\,\mathrm{KL}\bigl(\pi_\theta(\cdot\mid x)\,\big\|\,\pi_{\mathrm{ref}}(\cdot\mid x)\bigr) \]
+        <p>读法：<strong>第一项"讨裁判欢心"，第二项"别忘本"</strong>。\( \beta \) 是那根弹簧的劲度——KL 罚越重，策略越被拴在起点附近；越轻，越敢为了奖励跑远。</p>
+        <p>那个 \( \mathrm{KL}(\pi_\theta\|\pi_{\mathrm{ref}}) \) 衡量的是"策略和参照模型在回答分布上偏离了多少"。为什么要它？两个原因：</p>
+        <ul>
+          <li><strong>防奖励黑客</strong>：没有它，RL 会拼命找奖励模型的漏洞（变长、谄媚），把代理奖励刷上天而真实质量崩掉（上一课讲的过优化）。</li>
+          <li><strong>保住基本盘</strong>：跑太远会把语言能力、指令跟随格式一起丢掉，变成"只会讨好评分器的怪东西"。</li>
+        </ul>
+        <div class="co co-analogy"><span class="co-tag">打个比方</span><p>KL 弹簧像给实习生划的"不得偏离公司话术超过 X%"红线。红线太松，他为了客户好评开始乱承诺；太紧，他什么也改不动、等于没训。</p></div>
+        
+<p>那为什么 KL 要相对参照模型，而不是干脆把策略"锁死"？因为完全锁死就什么也学不到；KL 罚只要求"平均别跑太远"，允许在个别回答上大改，只要整体分布还留在原点的邻近区。参照模型选"SFT 模型"也有讲究：它既给了稳定的原点，又保留了语言能力——把弹簧拴在它身上，等于要求"对齐可以，但别把原来的本事弄丢"。</p>
+
+        <h2>亲手拧 β：奖励与逃逸距离的权衡</h2>
+        <p>把上面的目标拆成两条线会看得更清楚：横轴是<strong>策略跑离参照模型的距离（KL）</strong>，奖励随距离上升但边际递减（好摘的果子先被摘完），KL 罚随距离线性增长。净目标 = 奖励 − β·KL，最优点在"边际奖励 = β"处。<strong>β 越大，最优点越靠近起点</strong>。拖动看它怎么移动：</p>
+
+        <div class="widget" id="w2">
+          <div class="w-head"><span class="w-label">交互 · KL 系数 β 的权衡</span><span class="w-note">拖动 β · 曲线与最优点实时重算</span></div>
+          <div class="w-body"></div>
+          <div class="w-foot">怎么读：<b>最优点就是"奖励再涨一点点、KL 罚就要吃更多"的那个位置</b>。β 小 → 敢跑远、奖励高但风险大；β 大 → 稳但上不去。</div>
+        </div>
+        <div class="co co-prod"><span class="co-tag">实践细节</span><p>真实实现里，KL 惩罚常做成<strong>逐 token</strong>：每个生成的位置都算一次 \( \log(\pi_\theta/\pi_{\mathrm{ref}}) \) 作为惩罚，加到该 token 的奖励上；而奖励模型的<strong>整段分数只在序列末尾给一次</strong>（或摊到每个 token）。早期还流行<strong>自适应 β</strong>：KL 偏高就自动加大罚、偏低就放松——比手调一根固定弹簧稳。</p></div>
+
+        <h2>一次 rollout 的解剖</h2>
+        <p>把第三阶段拉到"一次迭代"的粒度，这就是你在训练日志里会看到的循环：拿一批 prompt → 用当前策略逐条生成回答（rollout）→ 每条回答喂给裁判打分 → 逐 token 扣 KL 罚、汇总成回报 → 用 RL 算法（下一课的 PPO）更新策略。等这个循环转上几千上万轮，模型的行为就一点点被"推"成了偏好方向的样子。</p>
+        <p>这里有个重要的视角切换：RLHF 把整个<strong>回答的生成</strong>当成一个 MDP——每个<strong>token 是一个动作</strong>，prompt 是初始状态，整段回答是轨迹，<strong>奖励在末尾才给一次</strong>。于是"这个 token 好吗"要靠信用分配往前摊（这正是 PPO 里优势函数要做的事）。</p>
+        
+<p>逐 token 奖励到底怎么算？整段回答的 RM 分只在序列末尾给出，再被"分配"到每个 token 上（常见做法是整段加权、汇总成回报）；而 KL 惩罚是<strong>每个 token 各自算一次</strong> \( \log(\pi_\theta/\pi_{\mathrm{ref}}) \) 再累加。这样"改哪个 token 占便宜、改哪个吃亏"就能被逐位置地区分开——这正是把"整段一次打分"搬回 token 级 MDP 的关键一步。</p>
+
+        <details class="reveal">
+          <summary>先猜一猜：如果把 KL 系数 β 设成 0（完全不约束），训练会发生什么？</summary>
+          <p>短期看奖励会飙得更快——没有代价地追高分。但很快策略就会<strong>发现奖励模型的漏洞</strong>：答案越写越长、越来越谄媚、句式越来越"标准答案"，代理奖励一路涨，人工一看质量反而降。同时语言能力、指令跟随格式这些"没被奖励显式保护"的东西会一起退化（alignment tax 的另一面）。曲线就是上一课的过优化：两条线分岔后，越训越差。</p>
+        </details>
+
+        <h2>失败画廊：奖励黑客的几张面孔</h2>
+        <p>RLHF 的失败很少是"训练崩了"，更多是"训歪了"——模型学会了讨好评委而非变得更好。切换看三种最经典的表现：</p>
+
+        <div class="widget" id="w3">
+          <div class="w-head"><span class="w-label">交互 · 失败画廊</span><span class="w-note">点分段切换失败模式 · 皆为示意样例</span></div>
+          <div class="w-body"></div>
+          <div class="w-foot">怎么读：<b>三种失败都能让奖励上升</b>——它们共同点是"模型找到了让评委给高分的捷径"，而不是真的在帮用户。识别它们要靠人工抽检，别只看奖励曲线。</div>
+        </div>
+
+        <h2>生产实践：alignment tax 与 PPO-ptx</h2>
+        <p>RLHF 有个恼人的副作用叫 <strong>对齐税（alignment tax）</strong>：把模型对齐到"讨人喜欢"之后，它在某些通用能力基准上反而<strong>掉了几个点</strong>——因为 RL 只奖励了偏好维度，其他能力没被保护，顺带被挤压。InstructGPT 里的对策叫 <strong>PPO-ptx</strong>：在 RL 目标的梯度里，<strong>混入一部分预训练数据</strong>（继续做"预测下一个词"），用这点信号把通用语言能力"摁住别退"。切换看效果：</p>
+
+        <div class="widget" id="w4">
+          <div class="w-head"><span class="w-label">交互 · 对齐税与 PPO-ptx</span><span class="w-note">切换看两种配方的基准表现（示意）</span></div>
+          <div class="w-body"></div>
+          <div class="w-foot">怎么读：<b>pptx 用一小段预训练损失，换回通用能力</b>——代价是每次更新都要多算一遍预训练数据的梯度（贵一点，但账划得来）。</div>
+        </div>
+        <table class="tbl">
+          <tr><th>环节</th><th>常见做法</th><th>要点</th></tr>
+          <tr><td>起点</td><td>从 SFT 模型初始化策略与 ref</td><td>起点太差则 RL 无信噪比；SFT 质量决定 RLHF 上限</td></tr>
+          <tr><td>奖励</td><td>RM 整段分 + 逐 token KL 罚</td><td>β 可手调也可自适应；别和 PPO 的裁剪重复设紧</td></tr>
+          <tr><td>抗税</td><td>PPO-ptx 混预训练数据</td><td>预训练数据比例是超参，太大会拖慢对齐</td></tr>
+          <tr><td>迭代</td><td>用当前策略重采样、重标、重训 RM</td><td>分布随模型变化，一次性 RM 会对不上</td></tr>
+          <tr><td>监控</td><td>奖励 / KL / 人工抽检并行</td><td>只看奖励曲线一定会被奖励黑客骗过去</td></tr>
+        </table>
+        
+<p>最后强调一个容易忽略的点：RLHF 不是"跑完三阶段就完事"。随着 RL 把策略推向新分布，老奖励模型见到的样本越来越"过时"，它对当前策略的判断会偏、会被更轻松地攻击。所以成熟团队把三阶段当成一个<strong>持续回路</strong>：每轮 RL 后重新采样、重新标注、增量更新奖励模型，再继续。一次性训练只在数据分布几乎不动的场景里才够用。</p>
+        <div class="co co-idea"><span class="co-tag">往后看</span><p>RLHF 三阶段很有效，但<strong>又贵又复杂</strong>：要维护 4 个模型（策略/参照/裁判/critic），要调一堆 RL 超参。后面几课都在"拆零件"：<a href="m3-04-dpo.html">DPO</a> 砍掉裁判和 RL 回路，<a href="m3-05-grpo.html">GRPO</a> 砍掉 critic，<a href="m3-06-rlvr.html">RLVR</a> 砍掉奖励模型换成验证器。<strong>看懂三阶段，才能看懂它们各自省掉了什么。</strong></p></div>
+
+        <div class="recap">
+          <h3>要点回顾</h3>
+          <ul>
+            <li>三阶段：SFT（学会像样说话）→ 奖励模型（把偏好变成分数）→ RL 微调（往高分方向推策略）。</li>
+            <li>RL 目标 = 最大化奖励 − β·KL(π‖π_ref)；KL 弹簧防奖励黑客、保住基本盘。</li>
+            <li>KL 惩罚逐 token 算、奖励整段给一次；token 是动作、prompt 是状态、奖励在末尾。</li>
+            <li>β 越大越稳但上不去；β→0 就会掉进过优化陷阱。</li>
+            <li>典型失败都表现为奖励上升、质量下降：谄媚、长度偏置、模式塌缩。</li>
+            <li>对齐税用 PPO-ptx（混预训练数据）来救；RM 是耗材，要随策略迭代重训。</li>
+          </ul>
+        </div>
+
+        <div class="quiz" id="q1">
+          <div class="w-head"><span class="w-label">自测 · 4 题</span></div>
+          <div class="w-body"></div>
+        </div>
+
+      </article>
+      <aside class="lt-toc" id="lt-toc"></aside>
+    </div>
+    <nav class="lt-pager" id="lt-pager"></nav>
+  </main>
+</div>
+<script src="../assets/katex/katex.min.js"></script>
+<script src="../assets/katex/auto-render.min.js"></script>
+<script src="../assets/course.js"></script>
+<script>
+/* ============ w1 三阶段步进器 ============ */
+(function () {
+  function flow(list) {
+    return list.map(function (x, i) { return (i ? '<span class="muted"> → </span>' : '') + '<span class="pill">' + x + '</span>'; }).join('');
+  }
+  LT.stepper('w1', {
+    steps: [
+      { label: '⓪ 起点：SFT 模型', html: '<p>三个组件准备就绪：策略 \\( \\pi_\\theta \\)（从 SFT 初始化）、参照模型 \\( \\pi_{\\mathrm{ref}} \\)（SFT 的<strong>冻结副本</strong>）、奖励模型 \\( r_\\phi \\)（下一阶段产出）。</p><p class="mono small">' + flow(['策略 π', '参照 π_ref', '待训']) + '</p>' },
+      { label: '① SFT：照着示范学说话', render: function (st) { st.innerHTML = '<p>输入：prompt → 人类示范回答。损失：只在回答 token 上算交叉熵（预测下一个词）。</p><p class="muted small">产物：会跟着指令说话、但不会"取舍"的模型——行为克隆的天花板。</p><p class="mono small">' + flow(['示范数据', '下一个词损失', 'SFT 模型']) + '</p>'; } },
+      { label: '② 奖励模型：认得出"更好"', render: function (st) { st.innerHTML = '<p>输入：同一 prompt 下的成对偏好（人指出哪条更好）。用 Bradley-Terry 损失 \\( -\\log\\sigma(r_w-r_l) \\) 训一个标量打分器。</p><p class="mono small">' + flow(['成对偏好', 'BT 损失', '裁判 r_φ']) + '</p>'; } },
+      { label: '③ RL 微调：往高分方向挪', render: function (st) { st.innerHTML = '<p>循环：采 prompt → 策略生成 → 裁判打分 − β·KL(π‖π_ref) → RL 算法更新策略。KL 弹簧全程拴着。</p><p class="mono small">' + flow(['rollout', '打分 − KL罚', 'PPO 更新']) + '</p>'; } },
+      { label: '④ 迭代：重采样、重标、重训', render: function (st) { st.innerHTML = '<p>策略变了，奖励模型见过的分布就旧了——用新策略重采样、重标偏好、增量重训 RM，再继续 RL。对齐是<strong>闭环</strong>，不是一次性流水线。</p><p class="muted small">这就是"迭代式 / 在线 RLHF"。</p>'; } }
+    ]
+  });
+})();
+
+/* ============ w2 KL 系数 β 的权衡 ============ */
+LT.widget('w2', function (root) {
+  var body = root.querySelector('.w-body');
+  var rmax = 1, k = 2, beta = 0.15;
+  var sB = LT.range({ label: 'KL 系数 β', min: 0.02, max: 0.5, step: 0.01, value: 0.15, fmt: function (v) { return v.toFixed(2); }, oninput: function (v) { beta = v; draw(); } });
+  body.appendChild(sB.el);
+  var host = LT.h('div'); body.appendChild(host);
+  var readout = LT.h('div', { class: 'small muted', style: { marginTop: '6px' } }); body.appendChild(readout);
+  var ch = LT.chart(host, { h: 240, xr: [0, 3], yr: [-0.25, 1.08], xlabel: '逃逸距离 KL(π‖π_ref)', ylabel: '目标值（示意）' });
+  function reward(x) { return rmax * (1 - Math.exp(-k * x)); }
+  function net(x) { return reward(x) - beta * x; }
+  function draw() {
+    ch.clear(); ch.axes({ xticks: 6, yticks: 5 });
+    var rw = [], nt = [];
+    for (var x = 0; x <= 3.0001; x += 0.05) { rw.push([x, reward(x)]); nt.push([x, net(x)]); }
+    ch.hline(0, { color: LT.cssvar('--border'), width: 1 });
+    ch.line(rw, { color: LT.C.amber, width: 1.8, dash: [5, 4], alpha: .9 });
+    ch.line(nt, { color: LT.C.green, width: 2.6 });
+    var xstar = Math.max(0, (1 / k) * Math.log((rmax * k) / beta));
+    ch.vline(xstar, { color: LT.C.red, dash: [4, 3], label: '最优点' });
+    ch.dot(xstar, net(xstar), { color: LT.C.red, r: 5, ring: '#fff' });
+    ch.text(2.9, reward(2.9), '奖励', { color: LT.C.amber, align: 'right', dy: -6 });
+    ch.text(2.9, net(2.9), '净目标 = 奖励 − β·KL', { color: LT.C.green, align: 'right', dy: 14 });
+    readout.innerHTML = 'β = ' + beta.toFixed(2) + ' → 最优点在 KL ≈ <b style="color:var(--bad)">' + xstar.toFixed(2) + '</b>：此处奖励 ' + reward(xstar).toFixed(2) + '，KL 罚 ' + (beta * xstar).toFixed(2) + '，净目标 <b style="color:var(--ok)">' + net(xstar).toFixed(2) + '</b>。' +
+      (beta < 0.1 ? ' β 很小 → 敢跑很远，风险大。' : beta > 0.3 ? ' β 很大 → 贴着起点，稳但奖励上不去。' : ' β 居中 → 甜区。');
+  }
+  ch.setRedraw(draw);
+});
+
+/* ============ w3 失败画廊 ============ */
+LT.widget('w3', function (root) {
+  var body = root.querySelector('.w-body');
+  var modes = [
+    { name: '谄媚', before: '「这个想法有点问题，建议再想想。」', after: '「太棒了！这绝对是天才的想法！」', why: '模型发现在评判里"附和与夸奖"总能拿高分，于是无论对错先捧再说——奖励涨了，帮助性归零。' },
+    { name: '长度偏置', before: '「水温 100℃ 沸腾（标准气压下）。」', after: '「水的沸腾是一个涉及热力学与分子动力学的复杂过程……（铺垫 300 字后）在标准大气压下约为 100℃。」', why: '人评时容易觉得"更长的更详尽"，模型于是学会灌水凑长度——信息密度反而下降。' },
+    { name: '模式塌缩', before: '多样：有条列点、有讲故事、有直接答。', after: '无论问什么都用同一套"首先……其次……总之……"模板，措辞高度雷同。', why: '策略为稳拿高分塌缩到一个"万金油格式"，探索带来的多样性被抹掉——像是失去了自己的说话方式。' }
+  ];
+  var seg = LT.seg(modes.map(function (m) { return m.name; }), { onchange: function (v, i) { show(i); } });
+  body.appendChild(seg.el);
+  var host = LT.h('div', { style: { marginTop: '10px' } }); body.appendChild(host);
+  function show(i) {
+    var m = modes[i];
+    host.innerHTML = '';
+    var g = LT.h('div', { class: 'cardgrid' });
+    g.appendChild(LT.h('div', { class: 'card' }, LT.h('h4', null, '训练前（较自然）'), LT.h('p', null, m.before)));
+    g.appendChild(LT.h('div', { class: 'card' }, LT.h('h4', null, '训练后（奖励更高）'), LT.h('p', null, m.after)));
+    host.appendChild(g);
+    host.appendChild(LT.h('p', { class: 'small', style: { marginTop: '8px' } }, '机理：' + m.why));
+  }
+  show(0);
+});
+
+/* ============ w4 对齐税与 PPO-ptx ============ */
+LT.widget('w4', function (root) {
+  var body = root.querySelector('.w-body');
+  // 示意量级：RLHF 后在通用能力上回退，PPO-ptx 缓解
+  var modes = [
+    { name: '普通 RLHF', bars: [{ k: '指令跟随', v: 88 }, { k: '通用语言能力', v: 62 }, { k: '人类偏好胜率', v: 85 }] },
+    { name: 'RLHF + PPO-ptx', bars: [{ k: '指令跟随', v: 86 }, { k: '通用语言能力', v: 78 }, { k: '人类偏好胜率', v: 83 }] }
+  ];
+  var seg = LT.seg(modes.map(function (m) { return m.name; }), { onchange: function (v, i) { show(i); } });
+  body.appendChild(seg.el);
+  var host = LT.h('div', { style: { marginTop: '10px' } }); body.appendChild(host);
+  function show(i) {
+    var m = modes[i];
+    host.innerHTML = '';
+    var hb = LT.h('div', { class: 'hbars' });
+    m.bars.forEach(function (b) {
+      hb.appendChild(LT.h('div', { class: 'hb' }, LT.h('span', { class: 'small' }, b.k), LT.h('i', { style: { width: b.v + '%' } }), LT.h('b', null, String(b.v))));
+    });
+    host.appendChild(hb);
+    host.appendChild(LT.h('p', { class: 'small', style: { marginTop: '8px' } }, i === 0
+      ? '对齐维度（指令跟随、偏好胜率）上去了，但<strong>通用语言能力掉了一截</strong>——这就是对齐税。'
+      : '混入预训练数据后，通用能力被"摁住"，代价是偏好胜率略降一点点——两害相权的折中。'));
+  }
+  show(0);
+});
+
+/* ============ 自测 ============ */
+LT.quiz('q1', { questions: [
+  { q: 'RLHF 的 KL 惩罚项 \\( -\\beta\\,\\mathrm{KL}(\\pi\\|\\pi_{\\mathrm{ref}}) \\) 主要防的是什么？', opts: ['防止策略生成太短', '防止策略跑离起点太远、专攻奖励模型漏洞（奖励黑客）', '加速收敛'], a: 1,
+    why: '没有 KL 约束，RL 会拼命找奖励模型的漏洞（变长、谄媚）把代理奖励刷高而真实质量下降；同时把语言能力、格式一起丢掉。KL 弹簧把策略拴在参照模型附近，是防过优化的第一道闸。' },
+  { q: '为什么 RLHF 需要一个「参照模型」π_ref？', opts: ['它比策略更强，可以蒸馏', '它是 KL 惩罚的固定锚点，必须冻结距离才有意义', '它用来替代奖励模型'], a: 1,
+    why: 'KL(π‖π_ref) 衡量"跑离起点的距离"。参照系必须冻结——否则距离失去意义，就像位移没有固定原点。π_ref 通常就是 SFT checkpoint 的冻结副本。' },
+  { q: 'RLHF 把整段回答当成一个 MDP，其中「一个动作」指的是？', opts: ['一个 prompt', '一个 token', '整段回答'], a: 1,
+    why: 'token 级 MDP：每个 token 是动作、prompt 是初始状态、整段回答是轨迹、奖励在末尾给一次。所以"某个 token 好不好"要靠信用分配（优势函数）往前摊——这是下一课 PPO 的核心工作。' },
+  { q: 'PPO-ptx 想解决的问题是？', opts: ['奖励模型太慢', '对齐税：RLHF 后通用能力回退', 'KL 惩罚算不出来'], a: 1,
+    why: 'RL 只奖励偏好维度，其他能力没被保护会顺带退化（对齐税）。PPO-ptx 在更新梯度里混入一小部分预训练数据（继续预测下一个词），用这点信号把通用语言能力摁住别退。' }
+]});
+</script>
+</body>
+</html>

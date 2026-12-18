@@ -1,0 +1,307 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>混合专家 MoE · LLM 全景互动课程</title>
+<script>try{if(localStorage.getItem('lt.theme')==='light')document.documentElement.dataset.theme='light'}catch(e){}</script>
+<link rel="stylesheet" href="../assets/katex/katex.min.css">
+<link rel="stylesheet" href="../assets/course.css">
+</head>
+<body data-topic="m1-10" data-module="1">
+<div class="lt-shell">
+  <aside class="lt-sidebar" id="lt-sidebar"></aside>
+  <div class="lt-sidebar-scrim" id="lt-scrim"></div>
+  <main class="lt-main">
+    <header class="lt-topbar" id="lt-topbar"></header>
+    <div class="lt-body">
+      <article class="lt-article" id="lt-article">
+
+        <div class="hero">
+          <div class="hero-band">
+            <div class="hero-kicker">模块 1 · LLM 训练管线 · 第 10 课</div>
+            <h1>混合专家 MoE</h1>
+            <div class="hero-sub">参数量 ×大，计算量 ×小——把稠密的 FFN 换成一屋子专家加一个路由器。</div>
+            <div class="hero-en">Mixture of Experts · 稀疏激活：把「知道多少」和「跑一次多贵」拆开</div>
+          </div>
+          <div class="hero-body">
+            <div class="co co-intuition"><span class="co-tag">一句话直觉</span><p>稠密模型里<strong>每个参数都为每个 token 干活</strong>——知识容量和运行成本被焊死在一起。MoE 把一个 FFN 拆成 \( E \) 个专家，每个 token 只叫醒其中 \( k \) 个（通常 2 个）：参数总量随 \( E \) 涨，每 token 的计算量只随 \( k \) 涨。</p></div>
+            <div class="co co-note"><span class="co-tag">前置知识</span><p>要先懂<a href="m1-02-transformer.html">《Transformer 架构》</a>里那块「注意力 + FFN」的积木——尤其<strong>FFN 是参数大头</strong>这一点，MoE 动刀的地方正是它。第 3 课<a href="m1-03-attention.html">《注意力变体》</a>里也顺带提过 GQA/MLA 怎么省显存，可以对照着看。</p></div>
+            <div class="co co-analogy"><span class="co-tag">打个比方</span><p>像一间大医院：你知道的专科越全（参数量），不代表每个病人（token）都要挨个挂一遍号。分诊台（路由器）看一眼，把你分到最对口的 2 个科室即可——<b>楼盖得越大，不代表每次看病越慢</b>。</p></div>
+          </div>
+        </div>
+
+        <h2>稠密模型的两难：知道得多，就得算得多</h2>
+        <p>前面每一课里的模型都是<strong>稠密（dense）</strong>的：一次前向里，<b>每一个权重都参与计算</b>。这带来一个很难受的绑定——你把模型参数堆得越多，它记得的知识越多，但每生成一个 token 要乘加的次数（也就是 FLOPs）也同比例上涨。<strong>参数（容量）和 FLOPs（成本）是绑在一起的</strong>。</p>
+        <p>对一个要大规模服务的模型来说，这很要命：你想要「万亿参数级」的知识储备，但绝不想为每个 token 付万亿参数的计算账单。上一课<a href="m1-09-sft.html">《监督微调 SFT》</a>里 LoRA 是用「冻结基座、只训旁路」去省显存；MoE 则是从架构上直接把这个绑定<strong>剪断</strong>。</p>
+        <p>今天跑在前沿的很多模型——Mixtral、DeepSeek-V3/R1、Qwen3-MoE、Grok，以及被普遍认为属于 GPT-4 一档的系统——都是 MoE。它是「一个万亿参数的模型，服务成本却比它的大小看起来便宜得多」这件事的主要原因。</p>
+
+        <h2>把 FFN 换成一群专家：路由怎么工作</h2>
+        <p>回忆一个 Transformer 块：<strong>注意力</strong>负责让 token 之间交换信息，<strong>FFN</strong>负责就地把每个 token 的向量加工一遍，而 FFN 通常吃掉一层里约三分之二的参数。MoE 的做法极其直接：把它换成 \( E \) 个并行的 FFN——叫<strong>专家（expert）</strong>——再加一个很小的<strong>路由器（router）</strong>，一个单层线性映射，专门决定「这个 token 该找谁」。</p>
+        <p><strong>稀疏激活（sparse activation）</strong>：每个 token 只被送进它的 <b>top-k</b> 个专家（通常 \( k=2 \)，也有 \( k=1 \) 或更多），其余专家这一步完全不跑。路由器给每个 token 算一组分数，取分最高的 \( k \) 个，再把这 \( k \) 个分数 softmax 归一成门控权重，最后按权重把几个专家的输出加起来：</p>
+        \[ g(x)=\mathrm{softmax}\bigl(\mathrm{TopK}(x\cdot W_g,\ k)\bigr),\qquad y=\sum_{i\in\mathrm{TopK}} g_i(x)\cdot E_i(x) \]
+        <p>读法：\( x\cdot W_g \) 是路由器给这个 token 打的「对每个专家的匹配分」；\( \mathrm{TopK} \) 只留下最高的 \( k \) 个；softmax 把留下的几个变成和为 1 的权重；\( y \) 是被选中的几个专家输出的加权和。<strong>没被选中的专家，参数一个也不动。</strong></p>
+        <p>亲手拨一拨，看一个 token 如何被分派到专家、以及专家们各自接了多少活：</p>
+
+        <div class="widget" id="w1">
+          <div class="w-head"><span class="w-label">交互 · MoE 路由玩具</span><span class="w-note">拖动种子 / 专家数 · 切换负载均衡开与关</span></div>
+          <div class="w-body"></div>
+          <div class="w-foot">怎么读：<b>看专家负载条有多不匀</b>——均衡关掉后，路由器会「越来越偏心」，几个专家包揽大半 token，剩下的饿死；打开均衡，负载被拽回接近均分。</div>
+        </div>
+
+        <details class="reveal">
+          <summary>先猜一猜：如果放着一个 MoE 不管，让路由器自由地学，训练下去会怎样？</summary>
+          <p>它会<strong>自己坍缩（collapse）</strong>。路由器是个可学习的网络，存在一个恶性循环：早期某个专家稍微多接了点活 → 被训练得更好 → 于是更被偏爱 → 接更多活……直到少数几个专家包揽全部流量，大多数专家<b>一个 token 都分不到</b>（它们没被选中过，也就从没被训练，参数白占显存）。不干预，路由一定会崩——这正是下一节要治的病。</p>
+        </details>
+
+        <h2>为什么稀疏有效：条件计算与专家分工</h2>
+        <p>MoE 的收益建立在一个朴素的信念上：<strong>对任何一个具体的 token，网络里大部分参数其实用不上</strong>，让它们全都跑一遍是浪费；稀疏激活就是把这些「用不上的部分」跳过去。这就是<strong>条件计算（conditional computation）</strong>——算力花在哪，由输入临时决定。</p>
+        <p>它通常从两个方向被解释：一是<strong>专门化</strong>——不同的专家可以各自学一类 token（代码、散文、数学，或更细的句法层面），模型不必把所有本事硬塞进同一个 MLP；二是<strong>容量</strong>——同样的 FLOPs 预算，现在能买到一个参数多得多的模型来存放模式。</p>
+        <div class="co co-math"><span class="co-tag">量级参考</span><p>Mixtral-8×7B：每层 8 个专家、top-2 路由，<b>总参数约 47B，但每个 token 只激活约 13B</b>——付的是 13B 模型的计算成本，却带着远大于 13B 的知识储备。具体数字以各模型技术报告为准。</p></div>
+        <p>代价挪到了别处：<strong>所有专家都必须常驻显存</strong>，哪怕每步只用其中 \( k \) 个。所以 MoE 是「显存胃口大、算力便宜」（memory-hungry, FLOPs-cheap）。稠密换稀疏的本质，就是<strong>用显存换计算</strong>。这个权衡下面用滑块摊开看：</p>
+
+        <div class="widget" id="w2">
+          <div class="w-head"><span class="w-label">交互 · 稠密 vs MoE：两条曲线</span><span class="w-note">拖动专家数 E 与 top-k · 固定对比口径</span></div>
+          <div class="w-body"></div>
+          <div class="w-foot">怎么读：<b>紫色线（总参数）随 E 一路涨，青色线（激活参数）只随 k 走</b>。两线之间的缺口，就是 MoE 想赚的东西——多出来的知识容量不额外收算力费。</div>
+        </div>
+
+        <h2>路由的历史难题：专家坍缩与负载均衡</h2>
+        <p>上面那个恶性循环是 MoE 最早、也最出名的失败模式。标准解法是给训练目标加一项<strong>辅助负载均衡损失（auxiliary load-balancing loss）</strong>：谁接的 token 比例高、同时路由器给它的平均概率也高，就罚谁，把流量往均匀里推。Switch Transformer 用的那一版长这样：</p>
+        \[ \mathcal{L}_{\text{aux}}=\alpha\cdot E\cdot\sum_{i=1}^{E} f_i\,P_i \]
+        <p>读法：\( f_i \) 是实际被路由到专家 \( i \) 的 token 比例，\( P_i \) 是路由器对专家 \( i \) 的平均概率。相乘再求和，只有当「某专家很挤」且「路由器还很偏爱它」时这一项才大——把它压低，就等于逼路由器雨露均沾。</p>
+        <p>真实批次还受容量限制，于是有三根常用的额外旋钮：</p>
+        <ul>
+          <li><strong>容量因子（capacity factor）</strong>：每个专家有一个固定缓冲区，大小约 \( \text{tokens}/E\times\text{capacity\_factor} \)。挤爆了怎么办？<b>溢出的 token 被丢弃</b>，直接跳过 FFN、只走残差。调大容量丢得少，但会为凑数浪费算力。</li>
+          <li><strong>路由器 z-loss</strong>：对路由 logits 的大小加一个小惩罚，防止它数值爆炸——MoE 训练本就容易不稳。</li>
+          <li><strong>噪声 / 抖动路由</strong>：训练时给门控 logits 加一点噪声，让早期探索更均匀地摊到各专家上。</li>
+        </ul>
+        <div class="co co-pitfall"><span class="co-tag">一条新路线</span><p>DeepSeek-V3 换了个思路：它主要<strong>不靠辅助损失</strong>（辅助损失会和语言建模主目标「打架」、可能伤质量），而是给每个专家挂一个偏置项：只有它参与「选哪 k 个专家」的决策，被选中后再把原本的分数当作门控权重。每步训练完后，偏置给欠载的专家往上调一点、给过载的往下压一点。<b>均衡被做成了「只影响选择、不产生额外梯度」的旁路</b>，因此不干扰主目标——这就是「无辅助损失均衡」。</p></div>
+
+        <h2>系统代价：专家并行与 all-to-all 通信</h2>
+        <p>专家一多，单张卡装不下，就得把专家分散到不同设备上，这叫<strong>专家并行（expert parallelism, EP）</strong>。麻烦随之而来：路由不再只是「查表」，而变成了一次<strong>网络操作</strong>——每个 token 都要被「寄」到持有它所选专家的那台设备上，算完再寄回来。一层 MoE，就有<strong>两次 all-to-all 通信</strong>（去程一次、回程一次）。</p>
+        <p>再叠加负载不均：某些设备上的专家特别挤（要排队），另一些闲着——整批计算的节拍被最慢的那台拖住（straggler 效应）。<strong>通信 + 负载不均</strong>就是 MoE 的主要工程成本，也是各家框架拼命做均衡、做「计算与通信重叠」的原因。跟着走一遍一层 MoE 的完整流程：</p>
+
+        <div class="widget" id="w3">
+          <div class="w-head"><span class="w-label">交互 · 一层 MoE 的前向与 all-to-all</span><span class="w-note">点「下一步」逐步走</span></div>
+          <div class="w-body"></div>
+          <div class="w-foot">怎么读：<b>注意第 ③⑤ 步是网络通信，不是算力</b>——MoE 省的是 FLOPs，花的是带宽；这也是它「吃带宽」的由来。</div>
+        </div>
+
+        <h2>路由家族与现代配方</h2>
+        <p>路由策略演化出一大家子，各自解决不同侧面：</p>
+        <table class="tbl">
+          <tr><th>方案</th><th>专家数 / top-k</th><th>代表性想法</th></tr>
+          <tr><td>Switch Transformer</td><td>可上千 / 1</td><td>top-1 路由最简，证明 MoE 能规模化</td></tr>
+          <tr><td>GShard</td><td>多 / 2</td><td>首个大规模 top-2，带容量 + 辅助损失配方</td></tr>
+          <tr><td>Mixtral 8×7B</td><td>每层 8 / 2</td><td>把开源 MoE 带进主流，约 47B 总参 / 约 13B 激活</td></tr>
+          <tr><td>DeepSeek-MoE / V3</td><td>细粒度 + 共享 / 8 of 256</td><td>细粒度专家 + 常驻共享专家 + 无辅助损失均衡</td></tr>
+          <tr><td>Expert-Choice</td><td>多 / 可变</td><td>反转路由：让每个专家去挑它最想要的那批 token → 天然完美均衡</td></tr>
+        </table>
+        <p>眼下两条主流设计方向值得记住：<strong>细粒度专家（fine-grained experts）</strong>——把 FFN 剁成很多小专家、每个 token 路由到更多个（如 8 of 256 而非 2 of 8），给路由器多得多的组合可挑，激活参数预算不变；<strong>共享专家（shared experts）</strong>——留一两个「每个 token 都必过」的专家，把通用的公共计算吸收掉，让被路由的专家腾出手去做专精。</p>
+        <p>点点卡片，认一下这几个名字：</p>
+
+        <div class="widget" id="w4">
+          <div class="w-head"><span class="w-label">交互 · 路由家族翻卡</span><span class="w-note">点击翻面</span></div>
+          <div class="w-body"></div>
+          <div class="w-foot">怎么读：四张卡对应四种「怎么选专家」的哲学，从最简单的 top-1 到反转路由，越往后越强调「均衡」。</div>
+        </div>
+
+        <h2>生产实践：什么时候值得上 MoE</h2>
+        <p>把取舍摊成一张表，选型时逐行对：</p>
+        <table class="tbl">
+          <tr><th>维度</th><th>稠密</th><th>稀疏 MoE</th></tr>
+          <tr><td>参数 vs FLOPs</td><td>绑定</td><td>解耦：参数多，算力不涨</td></tr>
+          <tr><td>显存</td><td>较低</td><td>高：所有专家常驻</td></tr>
+          <tr><td>每 FLOPs 的质量</td><td>基线</td><td>更高（有效容量更大）</td></tr>
+          <tr><td>训练稳定性</td><td>省心</td><td>更麻烦：路由坍缩、均衡、z-loss</td></tr>
+          <tr><td>微调</td><td>直接</td><td>更难：稀疏专家易过拟合、均衡会漂</td></tr>
+          <tr><td>推理</td><td>简单可预测</td><td>需要专家并行 + all-to-all</td></tr>
+          <tr><td>最适合</td><td>算力富余、显存紧张</td><td>显存富余、想把「每服务 FLOPs 的质量」拉满</td></tr>
+        </table>
+        <div class="co co-prod"><span class="co-tag">生产实践</span><p>真实团队训练 MoE 时盯的几件事：<b>①专家负载直方图</b>——有没有专家长期接近 0（死了）或长期爆满（拖后腿）；<b>②all-to-all 的通信占比</b>——它常是吞吐瓶颈，要靠通信/计算重叠压下去；<b>③路由温度与容量因子</b>——太尖会坍缩，太大纯浪费；<b>④微调阶段单独调均衡</b>——直接拿预训练那套超参去微调，均衡往往漂掉。一句话：MoE 的「省」是在算力账上省，代价换到了显存和网络，谁更容易成为瓶颈，取决于是训练还是推理、是单机还是多机。</p></div>
+        <div class="co co-idea"><span class="co-tag">一句话带走</span><p>MoE 把稠密的 FFN 拆成一堆专精专家加一个路由器，用<strong>显存和工程复杂度</strong>换来「每 FLOPs 更高的质量」。它是今天前沿模型「在不增加服务成本的前提下把容量做大」的主要手段——所以只看稠密的参数量，只看到了现代故事的一半。</p></div>
+
+        <div class="recap">
+          <h3>要点回顾</h3>
+          <ul>
+            <li>稠密模型把参数容量和每 token 计算量焊死；MoE 用稀疏激活把它剪开。</li>
+            <li>结构 = \( E \) 个专家 FFN + 一个线性路由器；每 token 只跑 top-k（通常 2）个专家，门控加权求和。</li>
+            <li>稀疏有效的两个直觉：条件计算（跳过用不上的部分）+ 专家专门化。</li>
+            <li>代价是显存：所有专家常驻，MoE 是「显存贵、算力便宜」——用显存换计算。</li>
+            <li>天然失败模式是专家坍缩；解法有辅助负载均衡损失、z-loss、容量因子、噪声路由，以及 DeepSeek 的「无辅助损失」偏置均衡。</li>
+            <li>系统代价是专家并行与每层两次 all-to-all 通信；通信与负载不均常是真正的瓶颈。</li>
+            <li>现代方向：细粒度专家 + 共享专家 + 高效均衡。</li>
+          </ul>
+        </div>
+
+        <div class="quiz" id="q1">
+          <div class="w-head"><span class="w-label">自测 · 3 题</span></div>
+          <div class="w-body"></div>
+        </div>
+
+      </article>
+      <aside class="lt-toc" id="lt-toc"></aside>
+    </div>
+    <nav class="lt-pager" id="lt-pager"></nav>
+  </main>
+</div>
+<script src="../assets/katex/katex.min.js"></script>
+<script src="../assets/katex/auto-render.min.js"></script>
+<script src="../assets/course.js"></script>
+<script>
+/* ============ w1 MoE 路由玩具 ============ */
+LT.widget('w1', function (root) {
+  var body = root.querySelector('.w-body');
+  var K = 2, D = 3, T = 32;
+  var E = 8, seedIdx = 1, balance = true;
+  var feats, Wg;
+  function seedVal() { return 1000 + seedIdx * 137; }
+  function makeData() {
+    var rnd = LT.rng(seedVal()), t, d, e;
+    feats = []; Wg = [];
+    for (t = 0; t < T; t++) { var f = []; for (d = 0; d < D; d++) f.push(LT.gauss(rnd)); feats.push(f); }
+    for (e = 0; e < E; e++) { var w = []; for (d = 0; d < D; d++) w.push(LT.gauss(rnd) * 0.9); Wg.push(w); }
+  }
+  function route(bal) {
+    var N = 40, lr = 0.6, ideal = T * K / E;
+    var b = [], i, e;
+    for (i = 0; i < E; i++) b.push(0);
+    var load = [], assign = [];
+    for (var it = 0; it < N; it++) {
+      load = [];
+      for (i = 0; i < E; i++) load.push(0);
+      assign = [];
+      for (var t = 0; t < T; t++) {
+        var s = [];
+        for (e = 0; e < E; e++) { var dot = 0; for (var d = 0; d < D; d++) dot += feats[t][d] * Wg[e][d]; s.push(dot + b[e]); }
+        var probs = LT.softmax(s, 1);
+        var pairs = probs.map(function (p, ee) { return [p, ee]; }).sort(function (a, c) { return c[0] - a[0]; }).slice(0, K);
+        var denom = pairs.reduce(function (a, c) { return a + c[0]; }, 0) + 1e-9;
+        assign.push({ t: t, picks: pairs.map(function (pr) { return { e: pr[1], w: pr[0] / denom }; }) });
+        for (i = 0; i < pairs.length; i++) load[pairs[i][1]]++;
+      }
+      var dir = bal ? -1 : 1;
+      for (e = 0; e < E; e++) b[e] += dir * lr * (load[e] - ideal) / T;
+    }
+    return { load: load, assign: assign };
+  }
+  var seg = LT.seg(['负载均衡：开', '关'], { onchange: function (v) { balance = (v === 0); render(); } });
+  var sSeed = LT.range({ label: '数据种子', min: 1, max: 6, step: 1, value: 1, fmt: function (v) { return '#' + LT.fmt(v, 0); }, oninput: function (v) { seedIdx = v; makeData(); render(); } });
+  var sE = LT.range({ label: '专家数 E', min: 4, max: 16, step: 2, value: 8, fmt: function (v) { return LT.fmt(v, 0); }, oninput: function (v) { E = v; makeData(); render(); } });
+  body.appendChild(LT.h('div', { class: 'flexrow', style: { marginBottom: '6px' } }, seg.el));
+  body.appendChild(sSeed.el); body.appendChild(sE.el);
+  var readout = LT.h('div', { class: 'small', style: { margin: '6px 0 2px' } }); body.appendChild(readout);
+  var barsHost = LT.h('div'); body.appendChild(barsHost);
+  var tokHost = LT.h('div', { style: { marginTop: '10px' } }); body.appendChild(tokHost);
+  function render() {
+    var res = route(balance), load = res.load, ideal = T * K / E;
+    var mean = LT.sum(load) / E, vsum = 0, dead = 0, over = 0, i;
+    for (i = 0; i < E; i++) { vsum += Math.pow(load[i] - mean, 2); if (load[i] === 0) dead++; if (load[i] > 1.5 * ideal) over++; }
+    var cv = Math.sqrt(vsum / E) / (mean || 1);
+    readout.innerHTML = '均衡损失 <b style="color:' + (balance ? 'var(--ok)' : 'var(--bad)') + '">' + (balance ? '开' : '关') + '</b>' +
+      ' ｜ 不平衡度 CV = <b style="color:var(--hue)">' + cv.toFixed(2) + '</b>（越接近 0 越均匀）' +
+      ' ｜ 理想每个专家 ' + ideal.toFixed(0) + ' 个 token ｜ 饿死专家 <b>' + dead + '</b> 个 ｜ 过载专家 <b>' + over + '</b> 个';
+    barsHost.innerHTML = '';
+    var hb = LT.h('div', { class: 'hbars' });
+    var maxLoad = Math.max.apply(null, load.concat([1]));
+    for (i = 0; i < E; i++) {
+      var col = load[i] === 0 ? 'var(--bad)' : (load[i] > 1.5 * ideal ? 'var(--warn)' : 'var(--hue)');
+      var lab = load[i] === 0 ? '（饿死）' : (load[i] > 1.5 * ideal ? '（过载）' : '');
+      hb.appendChild(LT.h('div', { class: 'hb' },
+        LT.h('span', null, 'E' + (i + 1)),
+        LT.h('i', { style: { width: (load[i] / maxLoad * 100).toFixed(1) + '%', background: 'color-mix(in srgb, ' + col + ' 60%, transparent)' } }),
+        LT.h('b', null, load[i] + ' ' + lab)));
+    }
+    barsHost.appendChild(hb);
+    tokHost.innerHTML = '';
+    tokHost.appendChild(LT.h('div', { class: 'small', style: { marginBottom: '4px' } }, '示例 token 的 top-' + K + ' 路由（token id → 专家(门控权重)）：'));
+    var box = LT.h('div', { class: 'flexrow', style: { gap: '6px' } });
+    for (var t = 0; t < Math.min(8, T); t++) {
+      var a = res.assign[t];
+      var txt = 't' + (t + 1) + ' → ' + a.picks.map(function (p) { return 'E' + (p.e + 1) + '(' + p.w.toFixed(2) + ')'; }).join(' + ');
+      box.appendChild(LT.h('span', { class: 'pill mono', style: { fontSize: '11.5px' } }, txt));
+    }
+    tokHost.appendChild(box);
+  }
+  makeData(); render();
+});
+
+/* ============ w2 稠密 vs MoE 对比滑块 ============ */
+LT.widget('w2', function (root) {
+  var body = root.querySelector('.w-body');
+  var E = 8, K = 2;
+  var sE = LT.range({ label: '专家数 E（总容量）', min: 2, max: 64, step: 2, value: 8, fmt: function (v) { return LT.fmt(v, 0); }, oninput: function (v) { E = v; draw(); } });
+  var sK = LT.range({ label: '每 token 激活 top-k', min: 1, max: 8, step: 1, value: 2, fmt: function (v) { return LT.fmt(v, 0); }, oninput: function (v) { K = v; draw(); } });
+  body.appendChild(sE.el); body.appendChild(sK.el);
+  var host = LT.h('div'); body.appendChild(host);
+  var chHost = LT.h('div', { style: { marginTop: '8px' } }); body.appendChild(chHost);
+  var readout = LT.h('div', { class: 'small muted', style: { marginTop: '8px' } }); body.appendChild(readout);
+  var ch = LT.chart(chHost, { h: 230, xr: [2, 64], yr: [0, 64], xticks: 6, yticks: 6, xlabel: '专家数 E', ylabel: '相对稠密 FFN 的「份数」' });
+  function draw() {
+    var k = Math.min(K, E);
+    host.innerHTML = '';
+    var hb = LT.h('div', { class: 'hbars' });
+    hb.appendChild(LT.h('div', { class: 'hb' }, LT.h('span', null, '稠密（1 个 FFN）'),
+      LT.h('i', { style: { width: (1 / 64 * 100).toFixed(1) + '%' } }), LT.h('b', null, '1 份 · 激活 1')));
+    hb.appendChild(LT.h('div', { class: 'hb' }, LT.h('span', null, 'MoE 总参数'),
+      LT.h('i', { style: { width: (E / 64 * 100).toFixed(1) + '%', background: 'color-mix(in srgb, var(--hue) 60%, transparent)' } }), LT.h('b', null, E + ' 份')));
+    hb.appendChild(LT.h('div', { class: 'hb' }, LT.h('span', null, 'MoE 激活（每 token）'),
+      LT.h('i', { style: { width: (k / 64 * 100).toFixed(1) + '%', background: 'color-mix(in srgb, #22d3ee 60%, transparent)' } }), LT.h('b', null, k + ' 份')));
+    host.appendChild(hb);
+    readout.innerHTML = '容量 = 稠密的 <b style="color:var(--hue)">' + E + '×</b>，每 token 计算量 = ' + k + '/' + E + '（<b>' + (k / E * 100).toFixed(0) + '%</b>）——' +
+      '这就是「参数随 E 涨、FLOPs 随 k 涨」的解耦。';
+    ch.clear(); ch.axes({ xticks: 6, yticks: 6 });
+    var total = [], active = [], e;
+    for (e = 2; e <= 64; e++) { total.push([e, e]); active.push([e, Math.min(k, e)]); }
+    ch.line(total, { color: LT.C.violet, width: 2.4 });
+    ch.line(active, { color: LT.C.cyan, width: 2.4 });
+    ch.hline(1, { dash: [4, 4], color: LT.C.slate, label: '稠密基线 1 份' });
+    ch.dot(E, E, { color: LT.C.violet, r: 4, ring: '#fff' });
+    ch.dot(E, k, { color: LT.C.cyan, r: 4, ring: '#fff' });
+    ch.text(44, 52, '总参数 ∝ E（占显存）', { color: LT.C.violet });
+    ch.text(44, 9, '激活参数 ∝ k（花 FLOPs）', { color: LT.C.cyan });
+  }
+  ch.setRedraw(draw);
+});
+
+/* ============ w3 一层 MoE 的前向与 all-to-all ============ */
+(function () {
+  function flow(list) {
+    return list.map(function (x, i) {
+      return (i ? '<span class="muted"> → </span>' : '') + '<span class="pill">' + x + '</span>';
+    }).join('');
+  }
+  LT.stepper('w3', {
+    title: '',
+    steps: [
+      { label: '① 归一化 + 投影', html: '<p>每个 token 的向量先过 RMSNorm，投影到 FFN 的输入维度。这一步和稠密模型完全一样，没有专家概念。</p><p class="mono small">' + flow(['token', 'RMSNorm', '投影']) + '</p>' },
+      { label: '② 路由器打分', render: function (st) { st.innerHTML = '<p>用那个小线性层给 token 的每个专家打匹配分，softmax 后取 top-2，得到门控权重 \\(g_1, g_2\\)。</p><p class="small muted">注意：这里只决定「去哪」，还没开始算 FFN。</p>'; } },
+      { label: '③ all-to-all（去程，网络）', render: function (st) { st.innerHTML = '<p>专家被分在不同设备上。每个 token 得被<b>寄到</b>持有它目标专家的那台机器——这一步是<b>纯通信</b>，不产生任何有用算力。</p><p class="mono small">' + flow(['本地 token', 'all-to-all', '目标设备']) + '</p>'; } },
+      { label: '④ 专家 FFN 计算（算力）', render: function (st) { st.innerHTML = '<p>只有被选中的专家跑自己的 FFN。没被选中的专家这步完全不动——<b>这就是省下来的 FLOPs</b>。</p><p class="small muted">但请记住：没跑的专家，参数仍占着显存。</p>'; } },
+      { label: '⑤ all-to-all（回程，网络）', render: function (st) { st.innerHTML = '<p>算完的输出再被<b>寄回</b> token 原来的设备。去程 + 回程 = 每层两次 all-to-all，这是 MoE 的通信账单。</p>'; } },
+      { label: '⑥ 门控加权 + 残差', render: function (st) { st.innerHTML = '<p>把 2 个专家的输出按门控权重 \\(g_1, g_2\\) 加权求和，再加回残差；随后进入下一层（注意力、下一个 MoE 块……）。</p><p class="mono small">' + flow(['g₁·E_a', '+ g₂·E_b', '+ 残差']) + '</p>'; } }
+    ]
+  });
+})();
+
+/* ============ w4 路由家族翻卡 ============ */
+LT.flip('w4', [
+  { f: 'Switch Transformer', b: 'top-1 路由：每个 token 只找 1 个专家。最简单，首个证明 MoE 能规模化到上千专家的方案。' },
+  { f: 'Mixtral 8×7B', b: '每层 8 专家、top-2。约 47B 总参、约 13B 激活——把开源 MoE 带进主流的模型。' },
+  { f: 'DeepSeek-V3', b: '细粒度专家 + 常驻共享专家；用「无辅助损失」的偏置方案做均衡——只影响选谁、不污染主目标的梯度。' },
+  { f: 'Expert-Choice', b: '反转路由：不是 token 选专家，而是每个专家各自挑它最想要的 token。负载按构造天然完美均衡。' }
+]);
+
+/* ============ 自测 ============ */
+LT.quiz('q1', { questions: [
+  { q: 'MoE 相对稠密模型，真正「省」下来的是什么？', opts: ['省显存——专家按需加载', '省计算量——每 token 只跑 top-k 个专家', '省参数量——总参数更少'], a: 1,
+    why: 'MoE 解耦的是「容量」与「计算」：参数总量随专家数 E 增长（更吃显存），但每 token 只激活 top-k 个专家，FLOPs 只随 k 增长。所以省的是每 token 的计算量，不是显存，也不是参数。' },
+  { q: '为什么不加负载均衡，MoE 的路由会「坍缩」？', opts: ['因为路由器参数太少', '因为存在正反馈：越热门的专家被训得越好、于是更热门，直到其余专家饿死', '因为 softmax 数值溢出'], a: 1,
+    why: '这是一个富者愈富的恶性循环：早期略有优势的专家获得更多 token → 训练更充分 → 更被路由器偏爱 → 拿到更多 token。最终少数专家包揽、其余专家从未被选中因而从未被训练，参数白占。辅助负载均衡损失（或 DeepSeek 的偏置方案）就是用来打断这个循环的。' },
+  { q: '「专家并行」给 MoE 带来的核心工程成本是什么？', opts: ['权重初始化更难', '每层两次 all-to-all 通信，把 token 送去再取回，且负载不均会让部分设备空等', '词表要重新切分'], a: 1,
+    why: '专家分散在不同设备后，路由变成网络操作：token 必须被传到持有其目标专家的设备、算完再传回，一层就是两次 all-to-all。再加上专家负载不均产生的 straggler（慢机拖累整批），通信与均衡常是 MoE 真正的瓶颈，而不是 FLOPs。' }
+]});
+</script>
+</body>
+</html>

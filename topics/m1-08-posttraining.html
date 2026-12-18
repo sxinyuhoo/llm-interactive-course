@@ -1,0 +1,269 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>后训练全景 · LLM 全景互动课程</title>
+<script>try{if(localStorage.getItem('lt.theme')==='light')document.documentElement.dataset.theme='light'}catch(e){}</script>
+<link rel="stylesheet" href="../assets/katex/katex.min.css">
+<link rel="stylesheet" href="../assets/course.css">
+</head>
+<body data-topic="m1-08" data-module="1">
+<div class="lt-shell">
+  <aside class="lt-sidebar" id="lt-sidebar"></aside>
+  <div class="lt-sidebar-scrim" id="lt-scrim"></div>
+  <main class="lt-main">
+    <header class="lt-topbar" id="lt-topbar"></header>
+    <div class="lt-body">
+      <article class="lt-article" id="lt-article">
+
+        <div class="hero">
+          <div class="hero-band">
+            <div class="hero-kicker">模块 1 · LLM 训练管线 · 第 08 课</div>
+            <h1>后训练全景</h1>
+            <div class="hero-sub">预训练长大的是「能力」，后训练决定「哪种行为被表现出来」——用极少量数据，把续写器变成助手。</div>
+            <div class="hero-en">Post-training · SFT → 偏好优化 → 安全 → 蒸馏</div>
+          </div>
+          <div class="hero-body">
+            <div class="co co-intuition"><span class="co-tag">一句话直觉</span><p>预训练给了模型全部的知识，却把它训练成了一个「文档续写器」——你问它一个问题，它常常接着<b>再问你几个问题</b>，因为网页文本里问答就是这么并列的。后训练（post-training）做的，是把这种潜藏的能力<b>引出来、摆正</b>成有用的行为。</p></div>
+            <div class="co co-note"><span class="co-tag">前置知识</span><p>本课是后训练的总览地图；下一课<a href="m1-09-sft.html">《监督微调 SFT》</a>细讲第一步。第 2、3 模块的<a href="m3-02-rlhf.html">《RLHF》</a>与<a href="m3-03-ppo.html">《PPO》</a>再回来讲第二步之后的偏好优化。</p></div>
+            <div class="co co-analogy"><span class="co-tag">打个比方</span><p>像一位满腹经纶但不会接话的老教授：预训练让他读完了所有书，后训练则是几十课时的「沟通礼仪」——教他什么时候该答、该拒、该用工具、什么时候说完就停。</p></div>
+          </div>
+        </div>
+
+        <h2>从「续写器」到「助手」</h2>
+        <p>一个基座模型（base model）本质上是下一 token 预测器，不是助手。你给它一句问题，它可能给出答案，也可能顺着再抛几个问题——两种在网页文本里都常见。后训练把它变成会遵循指令、能对话、会用工具、该拒绝时拒绝、说完了会停的助手。</p>
+        <p>和后训练的数据量相比，预训练简直是天文数字：后训练只用到<b>几千到几百万</b>条样本，而预训练是几万亿 token。<strong>LIMA 论文</strong>（Zhou 等，2023）把这个现象推到极致，提出「表层对齐假说」：模型的知识几乎全部来自预训练，对齐主要教它<b>用哪种格式和风格</b>来作答。这个观点有争议——今天的大规模 RL 确实在教模型<b>新技能</b>，比如长链条推理——但它解释了一个事实：为什么这么少的数据能改变这么大的观感。</p>
+        <p>为什么这么划算？因为预训练已经把「所有可能的续写」都塞进了分布里，后训练只是<b>挑出其中我们想要的那一支、并把它放大</b>。就像一大罐颜料早已调好，后训练只往里面滴几滴方向色——成本极低，观感变化极大。这也是为什么后训练团队的瓶颈往往不是算力，而是<b>数据的品味</b>。</p>
+
+        <details class="reveal">
+          <summary>先猜一猜：为什么一个训练有素的基座模型，你问它问题，它反而可能回敬你更多问题？</summary>
+          <p>因为它只学过「怎么续写文本」，没学过「怎么当助手」。网页、论坛、问答站点的文本里，问题后面接问题、接评论、接链接，全都很常见。基座模型面对一句话，只是在做「最自然的续写」——它把「问题」当成了一段需要延续的文本，而不是一个需要被回答的请求。把这一步摆正，正是 SFT 的活儿。</p>
+        </details>
+
+        <h2>标准配方：三步</h2>
+        <p>后训练的经典模板只有三步：先教格式，再教偏好，最后强化。亲手走一遍每个阶段的输入、目标、产物和它最容易踩的坑：</p>
+
+        <div class="widget" id="w1">
+          <div class="w-head"><span class="w-label">交互 · 后训练流水线</span><span class="w-note">点「下一步」逐步走</span></div>
+          <div class="w-body"></div>
+          <div class="w-foot">怎么读：<b>每个阶段都吃上一阶段的产物</b>——SFT 出的策略去生成偏好数据，偏好数据训出奖励模型，奖励模型再驱动 RL。中间的黏合剂是拒绝采样。</div>
+        </div>
+
+        <p>三步之外，真实管线还会前后各挂一段：前面有一步 <strong>mid-training</strong>（也叫退火，在预训练尾段把数学、代码、指令类高质量数据上采样），后面有安全微调、蒸馏与部署。整条链：</p>
+        <p class="mono small" style="line-height:2.2">
+          <span class="pill">预训练</span> → <span class="pill">mid-training 退火</span> → <span class="pill">SFT</span> → <span class="pill">奖励模型</span> → <span class="pill">偏好优化</span> → <span class="pill">安全 / 评测</span> → <span class="pill">蒸馏 / 部署</span>
+        </p>
+
+        <h2>真实配方在演化</h2>
+        <p>「三步」只是模板。看几家公开的配方，就能看出它是怎么长出来的——切换看看吧：</p>
+
+        <div class="widget" id="w2">
+          <div class="w-head"><span class="w-label">交互 · 配方对比器</span><span class="w-note">点选一个机构 · 看它的阶段流水与亮点</span></div>
+          <div class="w-body"></div>
+          <div class="w-foot">怎么读：<b>反复出现的模式是「先 SFT，再用偏好或 RL 反复迭代，拒绝采样做黏合，能验证答案的地方用 RLVR」</b>。</div>
+        </div>
+
+        <div class="co co-note"><span class="co-tag">模式总结</span><p>把上面对比出的共性拎出来：<b>① SFT 打头</b>；<b>② 偏好 / RL 阶段一轮一轮地重复</b>（Llama 2 跑了五轮、Llama 3 六轮）；<b>③ 拒绝采样把相邻阶段黏起来</b>；<b>④ 只要答案可验证，就用 RLVR</b>（数学、代码）。</p></div>
+
+        <h2>拒绝采样：阶段之间的黏合剂</h2>
+        <p><strong>拒绝采样微调（rejection-sampling fine-tuning，也叫 best-of-N 微调或专家迭代）</strong>是最常见的连接步骤：对每个 prompt，用当前最好的模型<b>采样若干条回答</b>，用奖励模型或验证器打分，<b>只留下最好的那几条</b>，然后当作普通 SFT 数据再训一遍。</p>
+        <p>它的巧妙之处在于：<b>用了奖励信号，却没有任何 RL 的不稳定</b>——训练步就是朴素的监督学习。亲手感受一下 best-of-N 的收益递减：</p>
+
+        <div class="widget" id="w3">
+          <div class="w-head"><span class="w-label">交互 · 拒绝采样实验室（best-of-N）</span><span class="w-note">拖动 N · 固定种子可复现</span></div>
+          <div class="w-body"></div>
+          <div class="w-foot">怎么读：<b>N 越大，挑出的最好样本质量越高，但边际收益递减</b>——曲线很快变平。这就是它的上限。</div>
+        </div>
+        <p>一个具体例子：对一道数学题，模型采样 16 次可能只有 2 次算对；把这两条正确解法挑出来当 SFT 数据回炉，模型下次就更可能一次算对。反复几轮，正确的解法在分布里被一点点「抬起来」。代价是每题要生成很多候选，采样成本随 N 线性增长——所以 N 要卡在收益开始变平的拐点附近。</p>
+
+        <div class="co co-warn"><span class="co-tag">它的天花板</span><p>拒绝采样<b>只能从成功里学习</b>——它筛掉失败样本，从不去分析为什么失败。而且 best-of-N 的上限就是「模型自己能生出的最好结果」：如果模型根本生不出正确的解，再多采样也挑不出来。这正是管线通常在它之后接上 DPO 或 RL 的原因——那些方法也会<b>从失败里学</b>。</p></div>
+
+        <h2>为什么配方要迭代，以及模型合并</h2>
+        <p>一个偏好数据集或奖励模型，是<b>由某一个模型的输出</b>做出来的，描述的也只是那个模型。一旦策略变强，它犯的就是不同的错误、出现在旧数据没覆盖到的地方——旧数据对不上新模型了。所以配方一遍遍地跑：用最新模型生成 → 在它的输出上收集新偏好或验证样本 → 重训 → 评测 → 再来。RLHF 把这叫<strong>迭代 / 在线训练</strong>。Llama 2 迭代了五轮，Llama 3 六轮。</p>
+        <p>在这一套流程旁边，还坐着一样几乎白捡的技术：<strong>模型合并（model merging）</strong>——不做任何训练，直接把几个微调模型的权重合成一个。它有效，是因为从同一个基座微调出来的模型在权重空间里靠得很近，它们的插值仍然处在表现不错的那片区域：</p>
+        \[ \theta_{\text{merged}}=\theta_{\text{base}}+\sum_i \lambda_i\,(\theta_i-\theta_{\text{base}}) \]
+        <p>读法：把「微调后 − 基座」当成一个可加的<strong>任务向量（task vector）</strong>，按权重 \\( \lambda_i \\) 叠加回基座。拖一拖 \\( \lambda \\)，看看把两种技能混在一起会发生什么：</p>
+
+        <div class="widget" id="w4">
+          <div class="w-head"><span class="w-label">交互 · 模型合并（任务向量）</span><span class="w-note">拖动混合系数 λ</span></div>
+          <div class="w-body"></div>
+          <div class="w-foot">怎么读：<b>合并不是「既要又要」的魔法</b>——λ 偏向谁，谁就强，另一边就回落；但取个平衡点，两边都能「不难看」。TIES/DARE 这类方法专门减少合并时的相互干扰。</div>
+        </div>
+
+        <p>合并家族里几个常见名字：<strong>权重平均 / model soups</strong>（Wordtsman 等）把同一基座微调出的多个模型平均一下，往往比其中最好的单个还好，且推理不涨价；<strong>task arithmetic</strong>（Ilharco 等）把任务向量加一加得技能、减一减去行为；<strong>TIES-merging</strong> 只信「符号一致」的那部分更新、剪掉零碎改动，<strong>DARE</strong> 则随机丢掉任务向量里的大部分再按比例放回——它们都在处理同一个问题：合并时的相互干扰。</p>
+
+        <h2>安全微调与过度拒绝</h2>
+        <p>安全也是用同一套工具训的：用安全回答的 SFT 样本、单独的安全奖励模型、对抗性的「红队」提示，以及写下来的原则（宪法 AI）。难的不是训，而是<b>度</b>。安全训练太弱，模型会去帮真正有害的请求；太强，它就开始<b>过度拒绝</b>——把听起来危险但无害的请求也拒掉，比如「怎么 kill 掉一个 Python 进程？」。XSTest 这类基准专门量这件事，Llama 2 也在安全指标旁边一并跟踪了「误拒率」。安全训练还可能拖累通用能力，这就是 RLHF 里说的 <strong>alignment tax（对齐税）</strong>。</p>
+        <p>还有一种隐藏代价：为了安全而做的对齐，可能顺手削弱通用能力或创造多样性。业界的做法之一，是把预训练数据混一点进 RL 阶段（如 InstructGPT 的 PPO-ptx），或者用模型合并把「安全版」与「能力版」的权重平均一下，尽量两者兼得。</p>
+        <div class="co co-pitfall"><span class="co-tag">常见坑</span><p>把「安全」理解成「多拒绝」。真正难的两难是<b>双指标</b>：既要压低有害合规率，又要压住过度拒绝率。只盯一个，另一个一定恶化。发布前评估必须两条一起看（详见<a href="m3-08-safety.html">《安全与红队》</a>）。</p></div>
+
+        <h2>生产实践：现代管线还在加什么</h2>
+        <p>标准三步只是骨架。如今的大管线在上面叠了更多阶段，且越来越多是<b>迭代式</b>的（多轮采集偏好数据 + 优化）：</p>
+        <table class="tbl">
+          <tr><th>新阶段</th><th>做什么</th><th>典型代表</th></tr>
+          <tr><td>mid-training（退火）</td><td>预训练尾段把高质量数学/代码/指令数据上采样，同时学习率衰减</td><td>多数前沿实验室</td></tr>
+          <tr><td>推理 RL（RLVR）</td><td>对可验证答案用长链条思维训练</td><td>DeepSeek-R1</td></tr>
+          <tr><td>工具 / 智能体训练</td><td>在工具调用轨迹与沙箱环境里训</td><td>见《智能体与工具调用》</td></tr>
+          <tr><td>长上下文</td><td>专开一段在长文档上继续训</td><td>见《长上下文》</td></tr>
+          <tr><td>蒸馏</td><td>用更强模型的输出训更小的模型</td><td>见《知识蒸馏》</td></tr>
+        </table>
+        <div class="co co-prod"><span class="co-tag">生产实践</span><p>一条实用心法：<b>后训练不去改模型「知道什么」，而是决定它「怎么表现」。</b>几千条精心挑选的好样本，就能大幅改变观感质量，却不触碰底层知识。所以团队把大把精力花在<b>数据质量、去污染、风格一致</b>上——而不是模型的规模。</p></div>
+
+        <div class="recap">
+          <h3>要点回顾</h3>
+          <ul>
+            <li>预训练长大的是能力，后训练决定哪种行为被表现出来；它用几千到几百万条样本，盘活几万亿 token 学来的知识。</li>
+            <li>标准三步：SFT（学格式）→ 奖励模型（学偏好）→ 偏好优化（RLHF/DPO/GRPO）。前后各挂 mid-training 退火与安全/蒸馏。</li>
+            <li>真实配方反复迭代（Llama 2 五轮、Llama 3 六轮），因为偏好数据描述的是「生成它的那个模型」，策略一变就得刷新。</li>
+            <li>拒绝采样 = best-of-N 微调：采样多条、打分留最好、当作 SFT 数据；用了奖励信号却不用 RL，代价是只能从成功里学、上限受模型自身上限约束。</li>
+            <li>模型合并：任务向量 \\( \theta_i-\theta_{\text{base}} \\) 按权重叠加；权重平均常胜过单个，TIES/DARE 处理干扰。</li>
+            <li>安全训练的两难：太弱则无底线，太强则过度拒绝；必须同时看有害合规率与误拒率，还要防对齐税。</li>
+          </ul>
+        </div>
+
+        <div class="quiz" id="q1">
+          <div class="w-head"><span class="w-label">自测 · 3 题</span></div>
+          <div class="w-body"></div>
+        </div>
+
+      </article>
+      <aside class="lt-toc" id="lt-toc"></aside>
+    </div>
+    <nav class="lt-pager" id="lt-pager"></nav>
+  </main>
+</div>
+<script src="../assets/katex/katex.min.js"></script>
+<script src="../assets/katex/auto-render.min.js"></script>
+<script src="../assets/course.js"></script>
+<script>
+/* ============ w1 后训练流水线 ============ */
+(function () {
+  function flow(list) {
+    return list.map(function (x, i) { return (i ? '<span class="muted"> → </span>' : '') + '<span class="pill">' + x + '</span>'; }).join('');
+  }
+  LT.stepper('w1', {
+    title: '',
+    steps: [
+      { label: '① SFT：学助手格式', html: '<p>用高质量的 (prompt → response) 示范，教模型「面对指令该怎么答、答完要停」。机械上和预训练同一个交叉熵目标，只是数据换了、损失只在助手回答上算。</p><p class="mono small">' + flow(['示范数据', '掩码损失', '遵循指令的策略']) + '</p><p class="muted small">细节见下一课《SFT》。</p>' },
+      { label: '② 奖励模型：把偏好蒸馏成分数', render: function (st) { st.innerHTML = '<p>让标注者（或 AI）对同一个 prompt 的两条回答选更好的，训一个「基座 + 标量头」的模型，把「人更喜欢哪个」变成可计算的分数。</p><p class="mono small">' + flow(['成对偏好', 'Bradley-Terry', '标量奖励']) + '</p>'; } },
+      { label: '③ 偏好优化：让策略对齐分数', render: function (st) { st.innerHTML = '<p>用 RLHF（PPO）或它的离线表亲 DPO，或对可验证任务用 GRPO，去优化策略。目标里通常带一个「别跑离参考模型太远」的约束。</p><p class="mono small">' + flow(['策略 π', 'max 奖励 − KL', '更好的策略']) + '</p>'; } },
+      { label: '④ 安全 / 评测', render: function (st) { st.innerHTML = '<p>用安全 SFT 与安全偏好对训练「该拒绝什么」，同时用误拒率守住「别过度拒绝」；跑基准与红队，量 ASR 与过度拒绝率。</p>'; } },
+      { label: '⑤ 蒸馏 / 部署', render: function (st) { st.innerHTML = '<p>用更强的教师把能力蒸馏到更小的学生，或把权重合并、量化后上线。回到 ②③ 再迭代——因为策略变强后，它犯的错误也变了。</p><p class="mono small">' + flow(['教师输出', '蒸馏/合并/量化', '上线']) + '</p>'; } }
+    ]
+  });
+})();
+
+/* ============ w2 配方对比器 ============ */
+LT.widget('w2', function (root) {
+  var body = root.querySelector('.w-body');
+  var recipes = [
+    { name: 'InstructGPT', steps: ['SFT', '奖励模型', 'PPO'], note: '最初的模板；PPO 里混入了预训练梯度（PPO-ptx），以限制能力回退。' },
+    { name: 'Llama 2-Chat', steps: ['SFT', '偏好→RM→拒绝采样×5', '最后一轮加 PPO'], note: '五轮迭代，帮助性与安全性用两个独立的奖励模型。' },
+    { name: 'Llama 3', steps: ['RM→拒绝采样→SFT→DPO×6', '权重平均'], note: '用 DPO 取代 PPO，并对各阶段不同 run 的模型做权重平均。' },
+    { name: 'Tülu 3', steps: ['SFT', 'DPO（on/off-policy 混合）', 'RLVR'], note: '完全开源配方，最后加一段可验证奖励的 RL。' },
+    { name: 'DeepSeek-R1', steps: ['冷启动 SFT', '推理 RL（GRPO）', '拒绝采样 SFT', '全任务 RL'], note: '推理能力主要靠 RL 学到（见《推理模型训练》）。' }
+  ];
+  var seg = LT.seg(recipes.map(function (r) { return r.name; }), { onchange: function (v, i) { show(i); } });
+  body.appendChild(seg.el);
+  var host = LT.h('div', { style: { marginTop: '12px' } }); body.appendChild(host);
+  function show(i) {
+    var r = recipes[i];
+    host.innerHTML = '';
+    var fr = LT.h('div', { style: { lineHeight: '2.2' } });
+    r.steps.forEach(function (s, k) {
+      if (k) fr.appendChild(LT.h('span', { class: 'muted' }, ' → '));
+      fr.appendChild(LT.h('span', { class: 'pill' }, s));
+    });
+    host.appendChild(fr);
+    host.appendChild(LT.h('p', { class: 'small', style: { margin: '8px 0 0' } }, '亮点：' + r.note));
+  }
+  show(0);
+});
+
+/* ============ w3 拒绝采样实验室 ============ */
+LT.widget('w3', function (root) {
+  var body = root.querySelector('.w-body');
+  var rnd = LT.rng(20260808);
+  var P = 40, K = 64;
+  var samples = [], rmax = [];
+  for (var p = 0; p < P; p++) {
+    var mu = 0.30 + rnd() * 0.55;           // 每题模型的基础水平（难度不同）
+    var arr = [], run = 0;
+    for (var k = 0; k < K; k++) {
+      var val = mu + LT.gauss(rnd) * 0.14;
+      val = LT.clamp(val, 0, 1);
+      arr.push(val);
+      if (val > run) run = val;
+      if (k === 0) rmax[p] = [run]; else rmax[p].push(run);
+    }
+    samples.push(arr);
+  }
+  var N = 8;
+  var sN = LT.range({ label: '采样的回答数 N', min: 1, max: 64, step: 1, value: 8, fmt: function (v) { return v + ' 条'; }, oninput: function (v) { N = v; draw(); } });
+  body.appendChild(sN.el);
+  var host = LT.h('div', { style: { marginTop: '8px' } }); body.appendChild(host);
+  var readout = LT.h('div', { class: 'small', style: { marginTop: '8px' } }); body.appendChild(readout);
+  var ch = LT.chart(host, { h: 230, xr: [1, 64], yr: [0, 1], xlabel: 'N（每题采样的回答数）', ylabel: '挑出最好的质量分' });
+  function bestN(n) { var s = 0, i; for (i = 0; i < P; i++) s += rmax[i][n - 1]; return s / P; }
+  function draw() {
+    ch.clear(); ch.axes({ xticks: 6, yticks: 4, xfmt: function (v) { return v.toFixed(0); }, yfmt: function (v) { return v.toFixed(2); } });
+    var pts = [], i;
+    for (i = 1; i <= K; i++) pts.push([i, bestN(i)]);
+    ch.line(pts, { color: LT.C.blue, width: 2.4 });
+    ch.vline(N, { dash: [3, 3], color: LT.C.amber, label: 'N=' + N });
+    ch.dot(N, bestN(N), { color: LT.C.amber, r: 5, ring: '#fff' });
+    // 平均基础质量作为对照线
+    var avg = samples.reduce(function (a, arr) { return a + arr.reduce(function (x, y) { return x + y; }, 0) / arr.length; }, 0) / P;
+    ch.hline(avg, { dash: [4, 4], color: LT.C.slate, label: '不筛选（基线 ' + avg.toFixed(2) + '）' });
+    readout.innerHTML = 'N = <b>' + N + '</b>：挑出的平均质量分 ≈ <b style="color:var(--hue)">' + bestN(N).toFixed(3) + '</b>（基线 ' + avg.toFixed(3) + '）。' +
+      '从 N=1 涨到 N=' + N + '，提升约 ' + ((bestN(N) - bestN(1)) * 100).toFixed(1) + ' 个百分点；越往后每加一条边际收益越小。';
+  }
+  ch.setRedraw(draw);
+});
+
+/* ============ w4 模型合并 ============ */
+LT.widget('w4', function (root) {
+  var body = root.querySelector('.w-body');
+  var lam = 0.5;
+  var s = LT.range({ label: '混合系数 λ（偏向任务 A）', min: 0, max: 1, step: 0.05, value: 0.5, fmt: function (v) { return v.toFixed(2); }, oninput: function (v) { lam = v; draw(); } });
+  body.appendChild(s.el);
+  var host = LT.h('div', { style: { marginTop: '10px' } }); body.appendChild(host);
+  var readout = LT.h('div', { class: 'small', style: { marginTop: '8px' } }); body.appendChild(readout);
+  function draw() {
+    var A = 0.5 + 0.5 * lam, B = 0.5 + 0.5 * (1 - lam);
+    var avg = (A + B) / 2;
+    host.innerHTML = '';
+    var hb = LT.h('div', { class: 'hbars' });
+    [{ k: '任务 A 上的得分', v: A, c: LT.C.blue }, { k: '任务 B 上的得分', v: B, c: LT.C.green },
+     { k: '两项平均', v: avg, c: LT.C.amber }].forEach(function (it) {
+      hb.appendChild(LT.h('div', { class: 'hb' }, LT.h('span', { class: 'small' }, it.k),
+        LT.h('i', { style: { width: (it.v * 100).toFixed(1) + '%' } }), LT.h('b', null, it.v.toFixed(2))));
+    });
+    host.appendChild(hb);
+    readout.innerHTML = 'λ = <b>' + lam.toFixed(2) + '</b>：任务 A ' + A.toFixed(2) + '、任务 B ' + B.toFixed(2) +
+      '，平均 <b style="color:var(--hue)">' + avg.toFixed(2) + '</b>。' +
+      (Math.abs(lam - 0.5) < 0.01 ? '平衡点：两项都「能用」，但都不到单项的峰值。' :
+        (lam > 0.5 ? '偏向 A，B 在回落。' : '偏向 B，A 在回落。'));
+  }
+  draw();
+});
+
+/* ============ 自测 ============ */
+LT.quiz('q1', { questions: [
+  { q: '拒绝采样（best-of-N）微调的「上限」由什么决定？',
+    opts: ['由奖励模型的大小决定', '由当前模型自己能生出的最好结果决定——它只从成功里学，生不出来的解就筛不出来', '由样本数量决定，越多越高'],
+    a: 1,
+    why: '拒绝采样采样多条、只留最好的去 SFT，本质是「只学成功」。若模型根本生不出某类正确解，再多采样也挑不出来。而且它从不分析失败原因——所以管线通常在它之后接 DPO/RL，那些方法能从失败里学。' },
+  { q: '为什么后训练配方要一轮一轮地迭代，而不是一次跑完？',
+    opts: ['因为算力分期到账', '因为偏好/奖励数据描述的是「生成它的那个模型」，策略一变强就犯新错误、进入旧数据没覆盖的区域', '因为要凑够训练步数'],
+    a: 1,
+    why: '一个偏好数据集或奖励模型，是用某一版模型的输出来做的。策略更新后，它在旧数据没覆盖的地方犯出新的错误，旧偏好对它就失效了。所以要「用最新模型生成 → 采集新偏好 → 重训」反复跑，Llama 2 跑了五轮、Llama 3 六轮。' },
+  { q: '安全微调里说「过度拒绝也是失败」，指什么？',
+    opts: ['模型拒绝得还不够狠', '把听起来危险但无害的请求（如「怎么 kill 一个进程」）也拒掉了，损失可用性', '拒绝时语气不够礼貌'],
+    a: 1,
+    why: '安全训练太弱会帮真正有害的请求，太强就开始误拒无害请求——这是同一根跷跷板的两端。所以发布前必须同时跟踪有害合规率和误拒率（如 XSTest），只盯一个另一个一定恶化。' }
+]});
+</script>
+</body>
+</html>

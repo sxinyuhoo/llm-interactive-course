@@ -1,0 +1,289 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>状态空间模型（Mamba） · LLM 全景互动课程</title>
+<script>try{if(localStorage.getItem('lt.theme')==='light')document.documentElement.dataset.theme='light'}catch(e){}</script>
+<link rel="stylesheet" href="../assets/katex/katex.min.css">
+<link rel="stylesheet" href="../assets/course.css">
+</head>
+<body data-topic="m1-11" data-module="1">
+<div class="lt-shell">
+  <aside class="lt-sidebar" id="lt-sidebar"></aside>
+  <div class="lt-sidebar-scrim" id="lt-scrim"></div>
+  <main class="lt-main">
+    <header class="lt-topbar" id="lt-topbar"></header>
+    <div class="lt-body">
+      <article class="lt-article" id="lt-article">
+
+        <div class="hero">
+          <div class="hero-band">
+            <div class="hero-kicker">模块 1 · LLM 训练管线 · 第 11 课</div>
+            <h1>状态空间模型（Mamba）</h1>
+            <div class="hero-sub">计算量随序列长度线性增长——一种既像 RNN 又像 Transformer 的序列模型。</div>
+            <div class="hero-en">State-Space Models · 固定大小的状态、O(N) 的序列成本、像 Transformer 一样并行训练</div>
+          </div>
+          <div class="hero-body">
+            <div class="co co-intuition"><span class="co-tag">一句话直觉</span><p>注意力的成本随序列长度<strong>平方</strong>增长（谁都得看谁）。SSM 换了个思路：<strong>带着一个固定大小的状态一路往前扫</strong>，每读一个 token 就更新它一次——成本随长度<b>线性</b>增长，生成时每 token 只做 O(1) 的活。</p></div>
+            <div class="co co-note"><span class="co-tag">前置知识</span><p>本课紧跟前两课：<a href="m1-03-attention.html">《注意力变体》</a>里一句话带过的「状态空间」在这里展开，<a href="m1-02-transformer.html">《Transformer 架构》</a>里「残差 + 归一化 + 门控 MLP」的积木也会被直接复用。</p></div>
+            <div class="co co-analogy"><span class="co-tag">打个比方</span><p>像一边听一边记笔记：笔记本（状态）厚度固定，每听一句就改写一遍。好处是纸永远够用、速度恒定；坏处是<b>写久了最早的内容会被挤掉</b>——想要精确回忆三小时前说过的一个字，就不如「录音回放」（注意力的 KV 缓存）靠谱。</p></div>
+          </div>
+        </div>
+
+        <h2>从循环说起：一个固定大小的状态</h2>
+        <p>Transformer 之前，序列是用 <strong>RNN（循环神经网络）</strong>建模的：带着一个隐藏状态 \( h \)，一个 token 一个 token 地更新它。开生成时它很省——状态大小固定，每 token 只花 O(1)；但有两个硬伤：<strong>训练天生是串行的</strong>（第 t 步依赖第 t−1 步，没法在序列方向上并行），而且<strong>长程记忆会衰减</strong>（状态被一遍遍重写，早期信息被挤掉）。</p>
+        <p>Transformer 用注意力同时解决了两者，代价是那个平方成本。<strong>状态空间模型（state-space model, SSM）</strong>则回头捡起循环的思路，用一套更讲究的数学去补它的两个漏洞。它的血统其实更老：来自控制论里经典的线性状态空间模型（Kalman，1960），把一维信号 \( x(t) \) 通过一个隐状态 \( h(t)\in\mathbb{R}^N \) 映射成 \( y(t) \)：</p>
+        \[ h'(t)=A\,h(t)+B\,x(t),\qquad y(t)=C\,h(t) \]
+        <p>要在离散的 token 上跑，就把它<strong>离散化</strong>：用一个可学习的步长 \( \Delta \) 把连续的 \( (A,B) \) 变成离散的 \( (\bar A,\bar B) \)，剩下的就是一条干净的线性递推（和 RNN 的一步更新同形，只是步与步之间没有非线性）：</p>
+        \[ h_t=\bar A\,h_{t-1}+\bar B\,x_t,\qquad y_t=C\,h_t \]
+        <p>这里 \( h_t \) 是「到目前为止所有信息的一个运行摘要」，而 \( \bar A \) 控制旧信息衰减得多快。把 \( N \) 维状态拆开看，每个维度就是一个独立的「漏桶累加器」，各漏各的。亲手扫一遍，看一个固定大小的状态如何吸收整句话：</p>
+
+        <div class="widget" id="w1">
+          <div class="w-head"><span class="w-label">交互 · 状态递推步进器</span><span class="w-note">拖动衰减 a · 点「下一个 token」逐步扫</span></div>
+          <div class="w-body"></div>
+          <div class="w-foot">怎么读：<b>状态 h 是过去所有 token 的加权和，权重按 a 逐级衰减</b>。a 大 → 记得久但变化慢；a 小 → 只在乎眼前、忘得快。右下的贡献条就是「每个 token 此刻还剩多少影响力」。</div>
+        </div>
+
+        <h2>同一个递推，两种看法：卷积与递归</h2>
+        <p>这条递推的特别之处在于它是<strong>线性</strong>的（步与步之间没有非线性）。线性意味着它可以用两种数学等价的方式计算，你在哪个场景用哪种更快就选哪种：</p>
+        <ul>
+          <li><strong>看成一次全局卷积（训练用）</strong>：把递推展开会发现，整个输出就是输入序列和一条固定的「SSM 核」的一次卷积。因为核不依赖输入，可以<strong>事先算好、整条序列并行地卷</strong>——于是训练能像 Transformer 一样并行，没有串行瓶颈。</li>
+          <li><strong>看成逐步递归（推理用）</strong>：生成时切回逐 token 的形式——每步只做一次固定大小的状态更新，O(1) 显存、O(1) 计算，而且<strong>没有随长度增长的 KV 缓存</strong>。（引子中的「并行扫描（parallel scan）」是这座桥：用 O(log N) 的串行深度就能把整条递推并行算出来。）</li>
+        </ul>
+        <p>两种看法合起来给了一件既像 RNN、又像 Transformer 的东西：<strong>Transformer 的并行训练 + RNN 的恒定内存生成</strong>——这是单独任何一方都给不了的组合。不过卷积这条捷径有个前提：\( (\bar A,\bar B,C) \) 对所有时间点都相同，这个性质叫<strong>线性时不变（linear time-invariance, LTI）</strong>。后面会看到，正是它埋下了短板。</p>
+
+        <details class="reveal">
+          <summary>先猜一猜：SSM 明明是循环的，RNN 就栽在「训练不能并行」上，Mamba 为什么反而能并行训练？</summary>
+          <p>因为它的循环是<b>线性</b>的。线性递推可以改写成卷积，也可以用一个叫<strong>关联扫描（associative scan）</strong>的算法来算——两者都能把「从头到尾的串行依赖」拆成可以并行合并的运算，串行深度只有 O(log N)。RNN 卡住不是因为「有循环」，而是因为它的递推里有非线性（tanh/sigmoid），拆不开。<b>去掉非线性，就等于把串行换成了并行。</b></p>
+        </details>
+
+        <h2>三块矩阵各管什么：A / B / C / Δ</h2>
+        <p>就像一个 Transformer 块由学出来的投影 \( W_Q,W_K,W_V,W_O \) 拼成，一个 SSM 层也由一小组学出来的算子拼成。只有三块矩阵，各是「输入 → 状态 → 输出」流水线上的一次变换：</p>
+        <ul>
+          <li><strong class="hl">B｜写（write）</strong>：形状 \( N\times D \)，把当前 token \( x_t \) 映射进状态。回答「这个 token 的哪部分该写进记忆」——对应注意力里「构造 value」。</li>
+          <li><strong class="hl">A｜携带（carry）</strong>：形状 \( N\times N \)，把状态从一步演化到下一步。回答「过去的哪部分留存、哪部分遗忘」。因为被约束成对角阵，\( N \) 个状态维度各自是个独立漏桶——它是<b>唯一跨越时间搬运信息的算子</b>。</li>
+          <li><strong class="hl">C｜读（read）</strong>：形状 \( D\times N \)，把状态投射回一个 token 输出 \( y_t \)。回答「此刻我要把压缩记忆里的哪部分浮上来」——对应注意力里「用权重读出结果」。</li>
+          <li>步长 <strong class="hl">Δ</strong> 把三者串起来，行为像一个门：\( \Delta \) 大 → 聚焦当前 token、顺手忘掉过去；\( \Delta \) 小 → 保住现有上下文、让 token 滑过去。</li>
+        </ul>
+        <div class="co co-math"><span class="co-tag">这些矩阵怎么学</span><p>三者都靠梯度下降学，但分两种情形：\( A \) 学一次就固定下来、对所有 token 相同（常用 HiPPO 初始化，让状态一开始就擅长记住长历史）；在经典 S4 里 \( B,C,\Delta \) 也是固定的。Mamba 的手筋，就是把 \( B_t,C_t,\Delta_t \) <b>变成当前 token 的函数</b>——下一节讲。</p></div>
+
+        <h2>固定 SSM 的短板：选择问题</h2>
+        <p>LTI 性质让模型能预计算卷积核，但它同时是一道硬约束：<strong>模型对每个 token 用同一套过滤器，无法按内容决定「记住什么、丢掉什么」</strong>。Mamba 论文用两个合成任务把这个短板摆得很清楚：</p>
+        <ul>
+          <li><strong>选择性拷贝（Selective Copying）</strong>：该记住的 token 被随机撒在一堆无关填充词中间。固定的卷积核只编码了一种「间隔模式」，面对变化的间距就抓瞎——它需要的是一个<strong>随内容变化、随位置变化的过滤器</strong>。</li>
+          <li><strong>归纳头（Induction Heads）</strong>：见过「Harry Potter」之后，下次再看到「Harry」就要接出「Potter」。这种联想回忆被普遍认为是大模型上下文学习（ICL）背后的机制，同样要求按内容推理，而不是按固定位置。</li>
+        </ul>
+        <p>更具启发的是它的副作用：一个「按内容挑选、不按固定位置」的模型，能<strong>泛化到远比训练长度更长的序列</strong>。在归纳头任务上训练到长度 256 再拉长测试，Mamba 能顶到百万级 token；而固定核与学习式位置编码的模型，往往刚过训练长度的 2 倍就崩了。</p>
+
+        <h2>Mamba：让参数随输入变化</h2>
+        <p>经典 SSM（S4）正是栽在这个「内容无关」上，所以在语言任务上一直落后注意力。Mamba（Gu &amp; Dao，2023）的修法只有一处、却决定性：<strong>让 SSM 的参数 \( B_t,C_t,\Delta_t \) 变成当前 token 的函数</strong>——从「全序列共享」升级为「每个 token 一套」，得到一个<strong>选择性状态空间（selective SSM，论文简写 S6）</strong>。</p>
+        <p>具体地，一个小投影把当前 token \( x_t \) 变成 \( B_t=s_B(x_t),\ C_t=s_C(x_t),\ \Delta_t=\mathrm{softplus}(s_\Delta(x_t)) \)，于是模型能<strong>逐 token 决定</strong>：把这个 token 强烈写进状态、忽略它、或者重置旧记忆。这就是 SSM 版的「注意力决定关注谁」。代价是卷积捷径失效了（核每步都不同），只好退回递推——但用一段<strong>硬件感知的融合并行扫描</strong>在快速 SRAM 里算，只把输出写回慢速 HBM，避免了把巨大的中间状态落盘。</p>
+        <p>把这层「选择性」拧开看看它到底改变什么：当门控能看内容时，信号词被写进状态、填充词几乎不碰状态；门控固定（LTI）时，填充词会把真正的信号稀释掉。切换开关对比最终状态里「来自信号 token」的占比：</p>
+
+        <div class="widget" id="w3">
+          <div class="w-head"><span class="w-label">交互 · 选择性 vs 固定门控</span><span class="w-note">切换 LTI / 选择性 · 看最终状态的构成</span></div>
+          <div class="w-body"></div>
+          <div class="w-foot">怎么读：<b>看「信号占比」这条读数</b>。LTI 给每个 token 同一个门，填充词把信号冲淡；选择性让门随 token 变（内容词≈0.9、填充词≈0.03），噪声几乎滑过状态、信号留了下来。</div>
+        </div>
+
+        <h2>复杂度赛跑：O(L²) 对 O(L)</h2>
+        <p>把序列拉长，两者的账单分道扬镳：注意力的计算量随长度<strong>平方</strong>增长，KV 缓存随长度<strong>线性</strong>增长；SSM 的计算量<strong>线性</strong>增长，而状态大小<strong>恒定</strong>（不随长度涨）。拖动长度滑块，看四条成本线怎么分叉：</p>
+
+        <div class="widget" id="w2">
+          <div class="w-head"><span class="w-label">交互 · 复杂度赛跑</span><span class="w-note">拖动上下文长度 · 纵轴为 log₂ 相对成本</span></div>
+          <div class="w-body"></div>
+          <div class="w-foot">怎么读：<b>斜率就是增长阶</b>——注意力计算斜率 2（平方），其余斜率 1（线性），SSM 的状态显存是一条水平线（恒定）。长度越长，间距越夸张。</div>
+        </div>
+
+        <h2>Mamba-2、线性时间家族与混合架构</h2>
+        <p><strong>Mamba-2（Dao &amp; Gu，2024）</strong>发现了一条回到注意力的路：把状态矩阵 \( A \) 进一步限制成「每个头一个标量乘单位阵」，选择性 SSM 就能写成一种带因果衰减掩码的<strong>线性注意力</strong>——论文称之为<strong>状态空间对偶（state space duality, SSD）</strong>。写成这个形式后，大部分运算是大矩阵乘法，正好用 GPU 的张量核心，比 Mamba-1 的扫描快好几倍，还能负担更大的状态。</p>
+        <p>Mamba 只是一大家「线性时间序列模型」里的一员，它们共享「固定大小、每 token 更新一次的状态」这个骨架，差别主要在<strong>更新规则</strong>：</p>
+        <p>点点卡片认一下这个家族：</p>
+
+        <div class="widget" id="w4">
+          <div class="w-head"><span class="w-label">交互 · 线性时间家族翻卡</span><span class="w-note">点击翻面</span></div>
+          <div class="w-body"></div>
+          <div class="w-foot">怎么读：四张卡是一条从「会衰减的线性注意力」到「用 delta 规则增强回忆」的路线，最后一张是当下最现实的落点——混合。</div>
+        </div>
+
+        <div class="co co-pitfall"><span class="co-tag">别忘了短板</span><p>SSM 用固定状态压缩历史，天生<strong>不擅长精确回忆</strong>某个具体的早期细节（逐字拷贝、精确检索、大海捞针）。注意力可以「精确查表」（KV 缓存就是一份完整记录），压缩状态做不到。有界的内存装不下无界的细节——所以现实中最成功的配方是<strong>混合</strong>：绝大多数层用 SSM 扛便宜的长程上下文，夹几层注意力专门提供精确查找。</p></div>
+
+        <h2>生产实践：今天的 SSM 用在哪儿</h2>
+        <p>混合模式已经进了大规模生产模型。可以记住几个比例当参照：</p>
+        <table class="tbl">
+          <tr><th>模型</th><th>配方</th><th>要点</th></tr>
+          <tr><td>Nemotron-H（NVIDIA）</td><td>大部分层换 Mamba-2</td><td>自注意力只保留约 8% 的层</td></tr>
+          <tr><td>Qwen3-Next</td><td>Gated DeltaNet + 注意力</td><td>按约 3:1 交替</td></tr>
+          <tr><td>MiniMax-01</td><td>线性注意力 + 少量 softmax 注意力</td><td>每 7 层线性注意力夹 1 层标准注意力</td></tr>
+          <tr><td>Jamba / Zamba 等</td><td>Mamba 层 + 稀疏注意力层</td><td>SSM 扛长程，注意力补精确回忆</td></tr>
+        </table>
+        <div class="co co-prod"><span class="co-tag">生产实践</span><p>什么时候优先想 SSM：<b>①超长序列</b>（注意力平方成本扛不动时）；<b>②流式推理</b>（要恒定显存、每 token 恒定延迟）；<b>③嵌入 / 需定长向量表示</b>的场景。但要清醒：<b>LLM 主线仍然是 Transformer</b>——纯 Mamba 的语言模型在需要精确检索的任务上吃亏，所以业界落点是混合，而不是把注意力全换掉。选型时先问「这个任务吃不吃精确回忆」，答案是否，SSM 的线性成本才有吸引力。</p></div>
+
+        <div class="recap">
+          <h3>要点回顾</h3>
+          <ul>
+            <li>SSM 用一个固定大小的状态 \( h_t=\bar A h_{t-1}+\bar B x_t \) 逐 token 更新，输出 \( y_t=C h_t \)；状态大小恒定，不随长度增长。</li>
+            <li>线性递推有等价的两副面孔：训练时可当<b>卷积 / 并行扫描</b>（像 Transformer 一样并行），推理时退回<b>逐 token 递归</b>（O(1) 内存）。</li>
+            <li>三块矩阵：\( B \) 写、\( A \) 携带（唯一跨时间搬信息）、\( C \) 读；步长 \( \Delta \) 当门用。</li>
+            <li>固定（LTI）SSM 的短板是「选择」：无法按内容决定记什么、丢什么，在选择性拷贝 / 归纳头上失灵。</li>
+            <li>Mamba 的全部改动：让 \( B_t,C_t,\Delta_t \) 随输入变化（S6），配硬件感知并行扫描——兼顾质量与线性成本。</li>
+            <li>成本对比：注意力 O(L²) 计算 + O(L) 缓存；SSM O(L) 计算 + O(1) 状态。但 SSM 精确回忆弱。</li>
+            <li>主流落点是<b>混合</b>：多数层 SSM + 少数注意力层，取长补短。</li>
+          </ul>
+        </div>
+
+        <div class="quiz" id="q1">
+          <div class="w-head"><span class="w-label">自测 · 3 题</span></div>
+          <div class="w-body"></div>
+        </div>
+
+      </article>
+      <aside class="lt-toc" id="lt-toc"></aside>
+    </div>
+    <nav class="lt-pager" id="lt-pager"></nav>
+  </main>
+</div>
+<script src="../assets/katex/katex.min.js"></script>
+<script src="../assets/katex/auto-render.min.js"></script>
+<script src="../assets/course.js"></script>
+<script>
+/* ============ w1 状态递推步进器 ============ */
+LT.widget('w1', function (root) {
+  var body = root.querySelector('.w-body');
+  var TOKS = [['The', 0.3], ['movie', 0.6], ['was', 0.2], ['absolutely', 0.9], ['not', -0.8], ['boring', 0.7], ['!', 0.4]];
+  var N = TOKS.length, a = 0.7, k = 0;
+  var sA = LT.range({ label: '衰减系数 a', min: 0.1, max: 0.95, step: 0.05, value: 0.7, fmt: function (v) { return v.toFixed(2); }, oninput: function (v) { a = v; k = 0; draw(); } });
+  body.appendChild(sA.el);
+  var ctl = LT.h('div', { class: 'flexrow', style: { margin: '2px 0 8px' } });
+  var bPrev = LT.btn('◀ 上一个', function () { k = Math.max(0, k - 1); draw(); }, { sm: true });
+  var bNext = LT.btn('下一个 token ▶', function () { k = Math.min(N - 1, k + 1); draw(); }, { kind: 'primary', sm: true });
+  var bReset = LT.btn('↺ 重置', function () { k = 0; draw(); }, { sm: true });
+  ctl.appendChild(bPrev); ctl.appendChild(bNext); ctl.appendChild(bReset);
+  body.appendChild(ctl);
+  var chHost = LT.h('div'); body.appendChild(chHost);
+  var readout = LT.h('div', { class: 'small', style: { margin: '8px 0 4px' } }); body.appendChild(readout);
+  var barsHost = LT.h('div'); body.appendChild(barsHost);
+  var ch = LT.chart(chHost, { h: 180, xr: [-0.5, N - 0.5], yr: [-1, 1], xticks: N - 1, yticks: 4, xlabel: 'token 位置', ylabel: '状态 h' });
+  function states() {
+    var hs = [], h = 0, i;
+    for (i = 0; i < N; i++) { h = a * h + TOKS[i][1]; hs.push(h); }
+    return hs;
+  }
+  function draw() {
+    var hs = states();
+    ch.clear(); ch.axes({ xticks: N - 1, yticks: 4 });
+    var pts = [];
+    for (var i = 0; i <= k; i++) pts.push([i, hs[i]]);
+    ch.line(pts, { color: LT.C.cyan, width: 2.4 });
+    // 未走到的位置浅色
+    var rest = [];
+    for (var j = k; j < N; j++) rest.push([j, hs[j]]);
+    ch.line(rest, { color: LT.C.slate, width: 1.2, dash: [4, 4], alpha: .6 });
+    ch.dot(k, hs[k], { color: LT.C.amber, r: 5, ring: '#fff' });
+    ch.hline(0, { color: LT.cssvar('--border-soft') });
+    readout.innerHTML = '已读到 <b>' + TOKS[k][0] + '</b>（x=' + TOKS[k][1].toFixed(2) + '）｜ 当前状态 h = <b style="color:var(--hue)">' + hs[k].toFixed(3) + '</b>';
+    barsHost.innerHTML = '';
+    barsHost.appendChild(LT.h('div', { class: 'small', style: { margin: '4px 0' } }, '各 token 对当前状态 h 的剩余贡献（xᵢ·a^(k−i)）：'));
+    var hb = LT.h('div', { class: 'hbars' });
+    var maxC = 0, i;
+    for (i = 0; i <= k; i++) maxC = Math.max(maxC, Math.abs(TOKS[i][1] * Math.pow(a, k - i)));
+    for (i = 0; i <= k; i++) {
+      var c = TOKS[i][1] * Math.pow(a, k - i);
+      hb.appendChild(LT.h('div', { class: 'hb' },
+        LT.h('span', null, TOKS[i][0]),
+        LT.h('i', { style: { width: (Math.abs(c) / (maxC || 1) * 100).toFixed(1) + '%', background: c >= 0 ? 'color-mix(in srgb, var(--hue) 60%, transparent)' : 'color-mix(in srgb, #f87171 60%, transparent)' } }),
+        LT.h('b', null, c.toFixed(3))));
+    }
+    barsHost.appendChild(hb);
+  }
+  draw();
+});
+
+/* ============ w2 复杂度赛跑 ============ */
+LT.widget('w2', function (root) {
+  var body = root.querySelector('.w-body');
+  var LI = 0;               // 0=4k,1=8k,...5=128k
+  var lens = [4, 8, 16, 32, 64, 128];
+  var sL = LT.range({ label: '上下文长度', min: 0, max: 5, step: 1, value: 3, fmt: function (v) { return lens[Math.round(v)] + 'k'; }, oninput: function (v) { LI = Math.round(v); draw(); } });
+  body.appendChild(sL.el);
+  var chHost = LT.h('div'); body.appendChild(chHost);
+  var readout = LT.h('div', { class: 'small muted', style: { marginTop: '8px' } }); body.appendChild(readout);
+  var ch = LT.chart(chHost, { h: 220, xr: [0, 5], yr: [0, 10], xticks: 5, yticks: 5, xlabel: '上下文长度（log₂）', ylabel: '相对 4k 的成本（log₂）' });
+  function draw() {
+    ch.clear(); ch.axes({ xticks: 5, yticks: 5, xfmt: function (v) { return lens[Math.round(v)] + 'k'; }, yfmt: function (v) { return LT.fmt(Math.pow(2, v), 0) + '×'; } });
+    var attn = [], ssm = [], kv = [], smem = [], x;
+    for (x = 0; x <= 5; x += 0.1) { attn.push([x, 2 * x]); ssm.push([x, x]); kv.push([x, x]); smem.push([x, 0]); }
+    ch.line(attn, { color: LT.C.violet, width: 2.6 });
+    ch.line(kv, { color: LT.C.amber, width: 2, dash: [5, 3] });
+    ch.line(ssm, { color: LT.C.cyan, width: 2.6 });
+    ch.line(smem, { color: LT.C.green, width: 2.4 });
+    ch.vline(LI, { dash: [3, 3], color: LT.C.slate });
+    ch.dot(LI, 2 * LI, { color: LT.C.violet, r: 4, ring: '#fff' });
+    ch.dot(LI, LI, { color: LT.C.cyan, r: 4, ring: '#fff' });
+    ch.dot(LI, 0, { color: LT.C.green, r: 4, ring: '#fff' });
+    var L = lens[LI];
+    readout.innerHTML = '在 <b>' + L + 'k</b>：注意力计算 ≈ <b style="color:var(--hue)">' + (L / 4) * (L / 4) + '×</b>（平方）｜ KV 缓存 ≈ <b>' + (L / 4) + '×</b>（线性）｜ SSM 计算 ≈ <b>' + (L / 4) + '×</b>（线性）｜ SSM 状态 <b>恒定 1×</b>。';
+  }
+  ch.setRedraw(draw);
+});
+
+/* ============ w3 选择性 vs 固定门控 ============ */
+LT.widget('w3', function (root) {
+  var body = root.querySelector('.w-body');
+  var TOKS = [['Alice', 0.9, 1], ['loves', 0.7, 1], ['pizza', -0.8, 1], ['um', 0.5, 0], ['the', 0.4, 0], ['you', 0.5, 0], ['know', 0.4, 0], ['so', 0.3, 0], ['much', 0.4, 0], ['.', 0.2, 0]];
+  var N = TOKS.length, selective = true;
+  var seg = LT.seg(['LTI（固定门控）', '选择性（输入相关）'], { value: 1, onchange: function (v) { selective = (v === 1); draw(); } });
+  body.appendChild(seg.el);
+  var readout = LT.h('div', { class: 'small', style: { margin: '10px 0 4px' } }); body.appendChild(readout);
+  var barsHost = LT.h('div'); body.appendChild(barsHost);
+  function gate(t) { return selective ? (t[2] ? 0.9 : 0.03) : 0.5; }
+  function draw() {
+    var contribs = [], h = 0, i;
+    for (i = 0; i < N; i++) {
+      var prod = 1;
+      for (var kk = i + 1; kk < N; kk++) prod *= (1 - gate(TOKS[kk]));
+      contribs.push(gate(TOKS[i]) * TOKS[i][1] * prod);
+      h = (1 - gate(TOKS[i])) * h + gate(TOKS[i]) * TOKS[i][1];
+    }
+    var sig = 0, all = 0;
+    for (i = 0; i < N; i++) { all += Math.abs(contribs[i]); if (TOKS[i][2]) sig += Math.abs(contribs[i]); }
+    var share = (sig / (all || 1) * 100);
+    readout.innerHTML = '最终状态 h = <b style="color:var(--hue)">' + h.toFixed(3) + '</b> ｜ <b>来自信号 token 的占比 = ' + share.toFixed(0) + '%</b>' +
+      (share > 60 ? '（信号留住了）' : '（被填充词冲淡了）');
+    barsHost.innerHTML = '';
+    var hb = LT.h('div', { class: 'hbars' });
+    var maxC = 0;
+    for (i = 0; i < N; i++) maxC = Math.max(maxC, Math.abs(contribs[i]));
+    for (i = 0; i < N; i++) {
+      var c = contribs[i], isSig = !!TOKS[i][2];
+      hb.appendChild(LT.h('div', { class: 'hb' },
+        LT.h('span', null, TOKS[i][0] + (isSig ? ' ●' : '')),
+        LT.h('i', { style: { width: (Math.abs(c) / (maxC || 1) * 100).toFixed(1) + '%', background: isSig ? 'color-mix(in srgb, #34d399 60%, transparent)' : 'color-mix(in srgb, #94a3b8 45%, transparent)' } }),
+        LT.h('b', null, c.toFixed(3))));
+    }
+    barsHost.appendChild(hb);
+  }
+  draw();
+});
+
+/* ============ w4 线性时间家族翻卡 ============ */
+LT.flip('w4', [
+  { f: 'RWKV / RetNet', b: '带衰减的线性注意力：既是循环、又能并行训练，可以逐步推理也可以成批算。' },
+  { f: 'GLA（门控线性注意力）', b: '让状态衰减率随输入变化——和 Mamba 一样把「忘多快」交给内容决定。' },
+  { f: 'DeltaNet / Gated DeltaNet', b: '用 delta 规则更新状态：对新 key 直接「改写」它对应的值，而不是只往上累加，喘回忆因此更强。' },
+  { f: '混合模型（Jamba 等）', b: '大多数层用 SSM 扛廉价的长程上下文，夹少数注意力层专门做精确查找——当下最现实的落点。' }
+]);
+
+/* ============ 自测 ============ */
+LT.quiz('q1', { questions: [
+  { q: 'SSM 的递推明明和 RNN 一样是「一步接一步」，为什么它反而能像 Transformer 一样并行训练？', opts: ['因为它用了 GPU 的多核', '因为递推是线性的，可以改写成卷积 / 关联扫描来并行计算', '因为它把序列切成了很多段分别训练'], a: 1,
+    why: '关键不是「有没有循环」，而是「循环是不是线性的」。线性递推可以写成一次全局卷积，或用关联扫描并行合并，串行深度只有 O(log N)。RNN 的不可并行来自递推里的非线性（tanh/sigmoid），拆不开；SSM 去掉了非线性，于是把串行换成了并行。' },
+  { q: 'Mamba 相对经典 SSM（S4）的核心改动是什么？', opts: ['把状态维度从 N 提到 2N', '让 B、C、Δ 随当前 token 变化（选择性），从而能按内容决定记什么、丢什么', '用更深的网络堆叠'], a: 1,
+    why: 'S4 的 (A,B,C) 对所有 token 相同（LTI），无法按内容挑选，在选择性拷贝 / 归纳头这类任务上失灵。Mamba 把 B_t、C_t、Δ_t 变成输入的函数（S6），模型得以逐 token 决定写多强、忽略或重置。代价是卷积捷径失效，改用硬件感知并行扫描。' },
+  { q: '在超长序列上，SSM 相比注意力最本质的优势是什么？', opts: ['每 token 的计算量固定为 O(1)、状态大小恒定，序列总成本 O(L)（注意力是 O(L²)）', '它能精确回忆（拷贝）任意远处的 token', '它的参数量更少'], a: 0,
+    why: 'SSM 用固定大小状态压缩历史，每步只做常数级更新，序列总成本线性、状态显存恒定，这是它相对注意力平方成本 + 线性 KV 缓存的根本优势。代价恰好在回忆上：压缩状态无法精确检索某个早期细节，所以生产里常用「多数 SSM 层 + 少数注意力层」的混合架构。' }
+]});
+</script>
+</body>
+</html>

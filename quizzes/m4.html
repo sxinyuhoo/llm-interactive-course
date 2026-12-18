@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>模块 4 测验：推理与部署 · LLM 全景互动课程</title>
+<script>try{if(localStorage.getItem('lt.theme')==='light')document.documentElement.dataset.theme='light'}catch(e){}</script>
+<link rel="stylesheet" href="../assets/katex/katex.min.css">
+<link rel="stylesheet" href="../assets/course.css">
+</head>
+<body data-quiz="quiz-m4" data-module="4">
+<div class="lt-shell">
+  <aside class="lt-sidebar" id="lt-sidebar"></aside>
+  <div class="lt-sidebar-scrim" id="lt-scrim"></div>
+  <main class="lt-main">
+    <header class="lt-topbar" id="lt-topbar"></header>
+    <div class="lt-body">
+      <article class="lt-article" id="lt-article">
+
+        <div class="hero">
+          <div class="hero-band">
+            <div class="hero-kicker">模块 4 · 推理与部署 · 模块测验</div>
+            <h1>模块 4 测验：推理与部署</h1>
+            <div class="hero-sub">15 道题，覆盖解码、推理训练、投机、蒸馏与量化服务——答错的题，顺着复盘表回去看。</div>
+            <div class="hero-en">Module 4 Quiz · Decoding, Reasoning, Speculation, Distillation, Serving</div>
+          </div>
+          <div class="hero-body">
+            <div class="co co-note"><span class="co-tag">怎么用</span><p>分两段作答，每段答完自动计分，历史最佳存在本机。题目问的是“为什么 / 哪个会怎样”，解析讲原理；错题别只记答案，按末尾的复盘表回到对应主题页。</p></div>
+          </div>
+        </div>
+
+        <h2>上半场 · 解码与推理模型（7 题）</h2>
+        <p>这一段考的是“从分布到文字”和“让模型学会想”两件事：温度与截断、束搜索、约束解码，以及推理模型的训练路线与奖励设计。</p>
+
+        <div class="quiz" id="mq1">
+          <div class="w-head"><span class="w-label">测验 A · 7 题</span></div>
+          <div class="w-body"></div>
+        </div>
+
+        <h2>下半场 · 投机、蒸馏与量化服务（8 题）</h2>
+        <p>这一段考部署侧的几笔账：投机解码为什么分布不变、什么时候才加速；蒸馏的软标签与 KL 方向；量化与显存；以及 prefill/decode 与连续批处理。</p>
+
+        <div class="quiz" id="mq2">
+          <div class="w-head"><span class="w-label">测验 B · 8 题</span></div>
+          <div class="w-body"></div>
+        </div>
+
+        <h2>错题复盘：按知识点回查</h2>
+        <p>对一下自己错在哪一段，点回对应主题页看那一节。错题往往不是“没记住”，而是某个机制没推演过——回到组件里亲手调一遍，比反复看文字有效。</p>
+        <table class="tbl">
+          <tr><th>题号</th><th>知识点</th><th>回查</th></tr>
+          <tr><td>Q1-Q4</td><td>温度、top-p/top-k、束搜索、约束解码</td><td><a href="../topics/m4-01-decoding.html">《解码与采样》</a></td></tr>
+          <tr><td>Q5-Q7</td><td>R1-Zero vs R1、过程/结果奖励、测试时计算</td><td><a href="../topics/m4-02-reasoning.html">《推理模型训练》</a></td></tr>
+          <tr><td>Q8-Q9</td><td>投机解码的分布不变性与加速条件</td><td><a href="../topics/m4-03-speculative.html">《投机解码》</a></td></tr>
+          <tr><td>Q10-Q12</td><td>软标签与暗知识、前向/反向 KL、on-policy 蒸馏</td><td><a href="../topics/m4-04-distillation.html">《知识蒸馏》</a></td></tr>
+          <tr><td>Q13-Q15</td><td>GPTQ/AWQ、显存账、prefill/decode 与连续批处理</td><td><a href="../topics/m4-05-quantization.html">《量化与推理服务》</a></td></tr>
+        </table>
+
+        <div class="co co-idea"><span class="co-tag">下一步</span><p>模块 4 到这里结束。往后走是<a href="../topics/m5-01-evalmethod.html">模块 5《评测方法论》</a>：怎么判断这些加速与压缩到底有没有把模型弄坏——以及为什么“分数高一点”经常不能说明问题。</p></div>
+
+      </article>
+      <aside class="lt-toc" id="lt-toc"></aside>
+    </div>
+    <nav class="lt-pager" id="lt-pager"></nav>
+  </main>
+</div>
+<script src="../assets/katex/katex.min.js"></script>
+<script src="../assets/katex/auto-render.min.js"></script>
+<script src="../assets/course.js"></script>
+<script>
+LT.quiz('mq1', { questions: [
+  { q: '其他参数不变，把温度从 1.0 调到 0.5，分布会发生什么？', opts: ['变尖，高概率 token 更突出，整体更接近贪心', '变平，长尾 token 更容易被抽到', 'token 的排序会被打乱'], a: 0,
+    why: '温度 T<1 相当于把 logits 差距放大，softmax 后分布更尖，高概率项占比更高；T→0 时趋近 one-hot（贪心）。排序不变，变的只是相对差距。' },
+  { q: 'top-p 与 top-k 的核心区别是？', opts: ['top-p 的候选集大小随分布自适应；top-k 固定候选数', 'top-p 只能用于代码，top-k 只能用于聊天', 'top-p 会改变模型权重'], a: 0,
+    why: 'top-p 按累计概率划线，模型确定时候选集自动变小、犹豫时自动变大；top-k 永远保留固定 k 个。两者都不改权重，只改采样时的候选集。' },
+  { q: '开放式对话里，束搜索为什么常常不如“温度 + top-p”采样？', opts: ['束搜索不会算概率', '最大化整句似然偏向安全平庸的表达，缺少多样性，而且每步成本更高', '束搜索只能处理英文'], a: 1,
+    why: '束搜索优化联合概率，容易选出“最不出错”的通用表达，故事和对话会模板化；同时每步要维护多条路径、做多次前向。它更适合翻译这类通常只有一个正确答案的任务。' },
+  { q: '用 JSON Schema 做约束解码，能保证什么？', opts: ['字段内容一定事实正确', '输出在语法/结构上合法，但字段值仍可能错', '模型不会产生任何幻觉'], a: 1,
+    why: '约束解码只屏蔽“当前状态不允许的 token”，保证括号、引号、字段顺序等结构合法；字段里的数字、事实、引用是否正确，schema 管不到，仍需后端校验或人工兜底。' },
+  { q: 'R1-Zero 与 R1 的关键区别是？', opts: ['R1-Zero 用 SFT 冷启动，R1 不用', 'R1-Zero 从基座直接纯 RL、没有冷启动；R1 加了冷启动 SFT、拒绝采样与多阶段训练', 'R1-Zero 只做代码，R1 只做数学'], a: 1,
+    why: 'R1-Zero 证明“只奖励最终答案”也能逼出长 CoT，但可读性差、语言混杂；R1 用冷启动先把格式与语言拉正，再推理 RL、拒绝采样、通用场景 RL，把它做成可用产品。' },
+  { q: '过程奖励（PRM）相对结果奖励的主要代价是？', opts: ['无法处理数学题', '需要逐步标注或大量展开，成本高，且“看起来合理”的步骤容易骗过奖励模型', '只能用于图像分类'], a: 1,
+    why: '过程奖励信号更密，但每一步的标签都很贵，且奖励模型可能学会奖励“像模像样”的推理而不是正确推理。结果奖励便宜、客观但稀疏，信用分配难。' },
+  { q: '给推理模型不断增加思考 token，准确率通常会怎样？', opts: ['一直线性上升', '先快速上升，随后边际收益递减，甚至因过度思考下降', '完全不受影响'], a: 1,
+    why: '测试时计算边际收益递减：容易的题早已做对，难题的瓶颈常在知识或验证器；继续加预算还可能反复检查、把对的改错。所以需要预算分档与提前停止。' }
+]});
+
+LT.quiz('mq2', { questions: [
+  { q: '投机解码为什么能保证输出分布不变？', opts: ['大模型会重新生成整段', '草稿以 min(1,p/q) 被接受，被拒时从 max(0,p−q) 的归一化残差采样，两路相加恰好等于 p', '草稿模型和大模型共享权重'], a: 1,
+    why: '对任意 token x，接受贡献 min(p,q)，拒绝后残差贡献 max(0,p−q)，相加正好是 p。无条件接受草稿则会让输出分布变成 q。' },
+  { q: '投机解码在什么条件下收益最大？', opts: ['高并发、GPU 已计算受限', '低批量（访存受限）、接受率高、草稿模型便宜', '温度 1.5 的开放式诗歌创作'], a: 1,
+    why: '它押注目标模型算力闲置：低批量时 decode 主要在读权重，批量验证的额外计算几乎免费；文本越可预测（代码、摘要）接受率越高。高并发时算力已忙，高温创作接受率低。' },
+  { q: '“暗知识（dark knowledge）”指的是？', opts: ['老师输出分布中非最大类别的相对概率，编码了类别相似性', '模型里没被激活的参数', '训练集中未标注的样本'], a: 0,
+    why: '软分布里“狗 0.11、狐 0.04、车 0.001”这些非零小概率表达了老师对相似度的判断；one-hot 把这些信息全丢了，软标签把它传给学生。' },
+  { q: '前向 KL(teacher‖student) 与反向 KL(student‖teacher) 的行为差异是？', opts: ['前者覆盖老师的峰，后者倾向锁定一个峰', '两者完全等价', '前者只能用于图像，后者只能用于文本'], a: 0,
+    why: '前向 KL 的期望在老师分布上取，老师有概率处学生不能为 0，所以尽量覆盖所有峰；反向 KL 的期望在学生分布上取，学生可以忽略老师的某些峰，但不在自己高概率、老师低概率处乱放概率，因此 mode-seeking。' },
+  { q: 'on-policy 蒸馏为什么通常更强？', opts: ['因为不需要老师模型', '学生在自己生成的状态上接受老师纠正，训练分布更接近推理分布，缓解暴露偏差', '因为它不需要任何数据'], a: 1,
+    why: 'off-policy 只用老师写的前缀训练，推理时学生写错就进入没见过的状态；on-policy 让学生自己走、老师在其状态上给分布，教会“走歪了怎么拉回来”。代价是老师调用成本高。' },
+  { q: 'GPTQ 与 AWQ 的核心差别更接近哪项？', opts: ['GPTQ 用二阶信息逐列补偿量化误差；AWQ 按激活幅度保护约 1% 的显著权重', 'GPTQ 是 QAT，AWQ 是 PTQ', '两者都只能量化激活，不能量化权重'], a: 0,
+    why: '两者都是 PTQ。GPTQ 逐层逐列量化并用近似 Hessian 补偿；AWQ 认为少数受激活幅度影响大的权重最关键，通过缩放保护。选择取决于模型大小、硬件与内核支持。' },
+  { q: '70B 模型从 fp16 量化到 int4，权重显存大约从多少降到多少？', opts: ['140GB → 35GB', '70GB → 17.5GB', '140GB → 70GB'], a: 0,
+    why: '70B×2 字节=140GB；4 bit 是 0.5 字节，70B×0.5=35GB。注意还要加 KV cache、激活与运行时开销，35GB 不等于“整卡只占 35GB”。' },
+  { q: '关于 prefill/decode 与连续批处理，下面哪项正确？', opts: ['prefill 访存受限、decode 计算受限；连续批处理要求所有请求等长', 'prefill 计算受限、决定 TTFT；decode 访存受限；连续批处理按步补位，减少槽位空闲', '两者都只受显存容量限制，批处理方式无关紧要'], a: 1,
+    why: 'prefill 并行处理整段提示词，计算量大，决定 TTFT；decode 每步一个 token，要读全部权重，访存受限。连续批处理在每一步完成后让完成的请求离开、新请求补位，所以吞吐更高；PagedAttention 再从 KV 分块管理上减少碎片。' }
+]});
+</script>
+</body>
+</html>
