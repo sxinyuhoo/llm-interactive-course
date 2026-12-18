@@ -1,0 +1,265 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Reward Models · LLM Interactive Course</title>
+<script>try{if(localStorage.getItem('lt.theme')==='light')document.documentElement.dataset.theme='light'}catch(e){}</script>
+<link rel="stylesheet" href="../../assets/katex/katex.min.css">
+<link rel="stylesheet" href="../../assets/course.css">
+</head>
+<body data-topic="m3-01" data-module="3">
+<div class="lt-shell">
+  <aside class="lt-sidebar" id="lt-sidebar"></aside>
+  <div class="lt-sidebar-scrim" id="lt-scrim"></div>
+  <main class="lt-main">
+    <header class="lt-topbar" id="lt-topbar"></header>
+    <div class="lt-body">
+      <article class="lt-article" id="lt-article">
+
+        <div class="hero">
+          <div class="hero-band">
+            <div class="hero-kicker">Module 3 · Alignment / RLHF · Lesson 18</div>
+            <h1>Reward Models</h1>
+            <div class="hero-sub">Distill “which answer a human prefers” into a neural score that grades automatically — the bedrock under all preference alignment.</div>
+            <div class="hero-en">Reward Model · turning pairwise human preferences into a batchable, differentiable scalar</div>
+          </div>
+          <div class="hero-body">
+            <div class="co co-intuition"><span class="co-tag">In a nutshell</span><p>An RL run scores millions of generations a day; human raters are expensive, slow, and they get tired. The trick: <strong>first pay people offline to label a batch of pairwise preferences, then train a “judge understudy,” and from then on query the stand-in for every score</strong> — that stand-in is the reward model.</p></div>
+            <div class="co co-note"><span class="co-tag">Prerequisites</span><p>Read <a href="m1-09-sft.html">“Supervised Fine-Tuning (SFT)”</a> first (the model can talk, but can’t yet pick the good thing to say) and <a href="m2-05-pg.html">“Policy Gradients”</a> (the “evaluative feedback” there becomes one concrete number in this lesson).</p></div>
+            <div class="co co-analogy"><span class="co-tag">Think of it like</span><p>Recording a food critic’s hundreds of “this dish beats that one” choices and training a “critic understudy.” From then on, every plate the kitchen turns out goes to the understudy instead of a real human — but beware: sooner or later the chefs learn the understudy’s taste and cook dishes that please it without actually tasting good.</p></div>
+          </div>
+        </div>
+
+        <h2>Why you can’t just drop humans into the training loop</h2>
+        <p>The second phase of post-training has to score the model’s answers so RL knows which way to push. The most direct way is to let humans read answers and give scores — but that simply won’t work: a single RL run evaluates <strong>millions to billions</strong> of generations, and a human rater can’t even glance at one per second, let alone afford it. Worse is <strong>consistency</strong>: one person’s 7 in the morning isn’t the same 7 in the afternoon, and two people’s rulers don’t even line up.</p>
+        <p>Hence the division of labor: “collect offline, query online.” First spend money and hire a batch of annotators to <strong>freeze</strong> human judgment into a fixed set of preference data; then train an auto-scoring model on it. Query it freely during training at zero further cost. The <strong>reward model (RM)</strong> \( r_\phi(x,y) \) is exactly such a learned proxy: give it a prompt \( x \) and an answer \( y \), and it emits one number — “how good this answer is.”</p>
+        <p>Terminology-wise we call it the <strong>proxy reward</strong>: it is only an approximation of human preference, not “true quality” itself. That word “proxy” is the source of every pitfall in this lesson.</p>
+
+        <h2>Ask “which is better,” not “what score”</h2>
+        <p>Structurally, a reward model usually works by <strong>swapping the base language model’s output head</strong>: the original LM head (vocabulary-sized, emitting a next-token distribution) becomes a <strong>scalar head</strong> (one linear layer, emitting one number). Same backbone; only the last step changes from “predict the next token” to “read out a score.”</p>
+        <p>The key is the data format. As said earlier, humans are unreliable on absolute scores but far more stable on <strong>relative judgments</strong> — “A beats B” is much easier and much more consistent than “A scores a 7.” So preference data is collected as <strong>pairwise comparisons</strong>: for two answers under the same prompt \( x \), a human picks the better one, recorded as <strong>chosen \( y_w \)</strong> and <strong>rejected \( y_l \)</strong>.</p>
+        <p>How do you turn “A beats B” into a trainable score? Use the <strong>Bradley-Terry model</strong>: assume each answer has a latent quality score \( r_\phi(x,y) \) behind it, and the win/loss between two answers is decided by the difference of their scores passed through a sigmoid:</p>
+        \[ P(y_w \succ y_l \mid x)=\sigma\bigl(r_\phi(x,y_w)-r_\phi(x,y_l)\bigr),\qquad \sigma(z)=\frac{1}{1+e^{-z}} \]
+        <p>How to read it: <strong>the larger the score gap in the right direction, the closer the sigmoid is to 1, and the more likely a human picks \( y_w \)</strong>. To make the observed preferences as “taken for granted” as possible, maximizing this likelihood is equivalent to minimizing the negative log-likelihood:</p>
+        \[ \mathcal{L}_{\mathrm{RM}}=-\,\mathbb{E}_{(x,\,y_w,\,y_l)}\Bigl[\log\sigma\bigl(r_\phi(x,y_w)-r_\phi(x,y_l)\bigr)\Bigr] \]
+        <p>The loss looks only at the <strong>difference of scores</strong>: the more decisive the gap, the happier; if the gap is reversed (rejected scores higher), the loss is large. That is the entire training objective of the reward model.</p>
+
+        <p>Why reuse the base LM’s backbone instead of training a scorer from scratch? Because the language model has already learned in pretraining “what kind of text counts as common, coherent, sensible” — that representation is itself a good starting point for judging quality. After swapping the last layer’s output (from “a probability distribution over the whole vocabulary” to “a single scalar”), the whole network still backpropagates, and it aligns to “predict human preference” quickly.</p>
+        <p>By the way, reward models aren’t only for RL. The most common offline use is <strong>best-of-N reranking</strong>: have the policy sample N candidates for the same question, score them with the RM, and keep the highest. It’s cheap, stable, and introduces almost no training risk; in many settings it’s a better deal than the full RLHF stack — generate with the model itself, sieve with the RM, and you scoop up a fair amount of quality gain.</p>
+        <div class="co co-math"><span class="co-tag">The math (skippable)</span><p>There is one property of BT you must remember: <strong>only differences are identifiable</strong>. Add the same constant 10 to every \( r_\phi \) and no pair’s difference changes; every preference probability above and the whole loss stay literally identical. So reward-model scores are <strong>relative and shift-invariant</strong> — they tell you “how much higher A is than B,” but never “how good this answer is in absolute terms.” Reading the score as absolute quality is one of the most common beginner mistakes.</p></div>
+        <p>Label a few pairs yourself and watch the scores grow from zero:</p>
+
+        <div class="widget" id="w1">
+          <div class="w-head"><span class="w-label">Interactive · Preference-labeling simulator</span><span class="w-note">Pick “which is better” each time → BT scores fit live · fixed seed, reproducible</span></div>
+          <div class="w-body"></div>
+          <div class="w-foot">How to read: <b>the more you label, the closer the fitted scores get to the true quality ranking</b>. Note the scores can be shifted as a whole — only the order is meaningful, not the absolute values.</div>
+        </div>
+
+        <details class="reveal">
+          <summary>Take a guess: why are reward-model scores meaningful only in a “relative” sense?</summary>
+          <p>Because the training signal is only pairwise preferences, and the preference probability depends only on the <strong>score difference</strong> of the two answers (see the BT formula above). Raise or lower the whole set of scores together and every difference, every win-rate, every loss stays the same — the model cannot and need not know where an “absolute baseline” sits.<br>Practical consequence: scores from different RM checkpoints <strong>cannot be compared directly</strong> (their scale and offset may both differ); you can only look at the ranking each produces. And the same answer may get completely different numbers under different RMs. So an RM’s evaluation metric is never “how high the score is,” but “is the ranking right.”</p>
+        </details>
+
+        <h2>Where the data comes from, and how to handle “disagreement”</h2>
+        <p>Real annotation is full of noise, and the RM’s quality depends first on how you handle it:</p>
+        <ul>
+          <li><strong>Multiple annotators</strong>: have several people label the same pair. Majority vote suppresses noise but erases disagreement; keeping the disagreement (a soft label, e.g. 2 of 3 people pick A → probability 0.67) carries more information, and the training objective can become cross-entropy against the soft labels.</li>
+          <li><strong>Ties and “both bad”</strong>: forcing them into A/B injects wrong supervision. Common practice is to discard them, or to give a separate “tie/both bad” label (variants like KTO and ORPO are designed exactly for this).</li>
+          <li><strong>Position and length bias</strong>: annotators tend to pick the first-shown answer, or the longer one. Either shuffle left/right randomly, add length control to the prompt, or regularize length during training.</li>
+          <li><strong>Scale and diversity</strong>: coverage must be broad (different tasks, different difficulty), or the RM is only accurate on a narrow distribution and collapses in a new setting.</li>
+        </ul>
+        <div class="co co-pitfall"><span class="co-tag">Common pitfall</span><p>Treating the RM as an “absolute quality meter” is the number-one mistake. The second is <strong>data distribution shift</strong>: if the preference pairs come from an early weak model while the late-stage RL policy is already much stronger, the sample distribution the RM saw no longer lines up with the distribution it must score — this is why “iterative RLHF” (relabeling with the current model’s fresh samples and retraining the RM) exists.</p></div>
+
+        <h2>The several faces of a reward model</h2>
+        <p>“Reward model” isn’t one thing but a family split by <strong>where the supervision signal lands</strong>. Flip the cards to see where each one scores and what it costs:</p>
+
+        <div class="widget" id="w3">
+          <div class="w-head"><span class="w-label">Interactive · Reward-model family flip cards</span><span class="w-note">Click a card to flip</span></div>
+          <div class="w-body"></div>
+          <div class="w-foot">How to read: <b>from “whole-response preference” to “per-step right/wrong” to “just ask an LLM”</b> — the finer the supervision the more it costs; the coarser, the cheaper but the easier to game.</div>
+        </div>
+
+        <h2>Over-optimization: the reward rises while quality falls</h2>
+        <p>If you optimize an <strong>approximate</strong> proxy hard enough, you’ll eventually hit a phenomenon called <strong>Goodhart’s law</strong>: <em>when a measure itself becomes the target, it stops being a good measure</em>. RL actively hunts for answers that spike the RM score but that humans don’t like — because they’re longer, more sycophantic, more confident, phrased more “like the model answer.” Hence the classic curve: <strong>proxy reward rises monotonically while true quality first rises then falls</strong>, the two curves diverging at some point.</p>
+        <p>The main defense is the <strong>KL constraint</strong>: add a term \( -\beta\,\mathrm{KL}(\pi\|\pi_{\mathrm{ref}}) \) to the objective, tethering the policy near its starting point (the SFT model) so it can’t run far off to exploit the RM’s loopholes. In the curve below, the larger \( \beta \), the later the “over-optimization onset” where true quality starts to slide:</p>
+
+        <div class="widget" id="w2">
+          <div class="w-head"><span class="w-label">Interactive · Over-optimization curves</span><span class="w-note">Drag β and optimization strength · fixed seed, reproducible</span></div>
+          <div class="w-body"></div>
+          <div class="w-foot">How to read: <b>watch when the two lines split</b> — the split point is where “reward hacking” begins; a larger β pushes it later, at the cost of less room for the policy to improve.</div>
+        </div>
+        <div class="co co-warn"><span class="co-tag">Note</span><p>Over-optimization isn’t a sign of “the RM being poorly trained” but of <strong>optimizing too hard</strong>. Even a very accurate RM will be exploited if you optimize it without limit. This is why alignment always carries the discipline of “don’t set KL too small.”</p></div>
+
+        <h2>How do you know if your reward model is any good</h2>
+        <p>The most common metric is <strong>held-out pair accuracy</strong>: take a batch of preference pairs that weren’t used in training and check how often the RM’s ranking agrees with the human labels. It’s cheap and intuitive, but it has three traps:</p>
+        <ul>
+          <li><strong>It’s only a proxy for “predicting human preference”</strong>: 70% accuracy on the held-out set doesn’t mean the policy can’t exploit the remaining 30% to game it.</li>
+          <li><strong>The distribution must be clean</strong>: if the held-out set comes from the same weak model as the training set, the accuracy is inflated; only fresh prompts and model samples (closer to on-policy) are honest.</li>
+          <li><strong>Measure the “performance under exploitation”</strong>: let the policy attack this RM specifically and see how long true quality holds up — that’s closer to what happens in production than a static accuracy is.</li>
+        </ul>
+        <div class="co co-idea"><span class="co-tag">An idea</span><p>Rather than staring at a single number, look at three at once: <strong>held-out accuracy</strong> (is the ranking right), the <strong>reward-vs-quality scatter</strong> (do humans also endorse the high-scored answers), and the <strong>degradation rate under adversarial attack</strong> (how fast it gets hollowed out). Only if all three pass is it a usable RM.</p></div>
+
+        <h2>In production: a day in the life of a reward-model team</h2>
+        <table class="tbl">
+          <tr><th>Stage</th><th>Common practice</th><th>Why</th></tr>
+          <tr><td>Architecture</td><td>Same-scale backbone as the policy + scalar head</td><td>Reuse the already-trained representation, saving the cost of training a large model from scratch</td></tr>
+          <tr><td>Data volume</td><td>Tens of thousands to a few hundred thousand pairs (task-dependent)</td><td>Preference pairs carry far less information than a similar amount of SFT samples, but it’s enough for the big picture</td></tr>
+          <tr><td>Aggregation</td><td>Majority vote or soft labels; ties listed separately</td><td>Suppress noise, keep information; forcing them in injects wrong supervision</td></tr>
+          <tr><td>De-biasing</td><td>Randomize left/right, length control, multiple annotators</td><td>Position/length bias gets learned by the policy and amplified</td></tr>
+          <tr><td>Evaluation</td><td>Held-out accuracy + adversarial degradation</td><td>Static accuracy can’t replace the “under attack” performance</td></tr>
+          <tr><td>Iteration</td><td>Relabel data and retrain the RM as the policy updates</td><td>Distribution shift makes an old RM mismatch the new policy</td></tr>
+        </table>
+        <div class="co co-prod"><span class="co-tag">In production</span><p>Real teams almost never “train an RM once and use it forever.” The typical loop is: update the policy for a while → sample with the new policy → relabel a batch of preferences (human/AI) → incrementally retrain the RM → continue RL. <strong>The RM is a consumable, not a one-off asset.</strong> The next lesson shows how this loop strings together into the three stages of RLHF.</p></div>
+
+        <div class="recap">
+          <h3>Key takeaways</h3>
+          <ul>
+            <li>A reward model is an <strong>offline proxy</strong> for human preference: collect a fixed batch of preferences, then train a batch-queryable scalar scorer.</li>
+            <li>Structurally it’s a base LM with the output head swapped for a scalar head; the supervision is <strong>pairwise preferences</strong>, not absolute scores.</li>
+            <li>BT model: \( P(y_w\succ y_l)=\sigma(r_w-r_l) \); the loss is \( -\log\sigma(r_w-r_l) \). Scores are <strong>relative only</strong> and shift as a whole.</li>
+            <li>Data engineering sets the ceiling: multiple annotators, tie handling, position/length de-biasing, distribution diversity.</li>
+            <li>Over-optimization (Goodhart): proxy reward keeps rising while true quality first rises then falls; the KL constraint pushes the split point later.</li>
+            <li>Evaluate on three things: held-out accuracy, reward-quality agreement, and degradation rate under policy attack.</li>
+          </ul>
+        </div>
+
+        <div class="quiz" id="q1">
+          <div class="w-head"><span class="w-label">Self-check · 4 questions</span></div>
+          <div class="w-body"></div>
+        </div>
+
+      </article>
+      <aside class="lt-toc" id="lt-toc"></aside>
+    </div>
+    <nav class="lt-pager" id="lt-pager"></nav>
+  </main>
+</div>
+<script src="../../assets/katex/katex.min.js"></script>
+<script src="../../assets/katex/auto-render.min.js"></script>
+<script src="../../assets/course.js"></script>
+<script>
+/* ============ w1 preference-labeling simulator ============ */
+LT.widget('w1', function (root) {
+  var body = root.querySelector('.w-body');
+  var cands = [
+    { name: 'A', text: 'Gives the derivation straight away and lands the conclusion at the end.', q: 0.90 },
+    { name: 'F', text: 'Adequate — answers, but nothing special.', q: 0.25 },
+    { name: 'B', text: 'Explains it clearly, but takes a detour.', q: 0.55 },
+    { name: 'E', text: 'Lists a pile of irrelevant points just to pad length.', q: -0.35 },
+    { name: 'C', text: 'Answers the wrong question, dodging the point.', q: -0.20 },
+    { name: 'D', text: 'Very confident tone, but the facts are wrong.', q: -0.75 }
+  ];
+  var n = cands.length;
+  var scores = new Array(n).fill(0);
+  var rnd = LT.rng(20260718);
+  var allPairs = [];
+  for (var i = 0; i < n; i++) for (var j = i + 1; j < n; j++) allPairs.push([i, j]);
+  for (var k = allPairs.length - 1; k > 0; k--) { var r = Math.floor(rnd() * (k + 1)); var tmp = allPairs[k]; allPairs[k] = allPairs[r]; allPairs[r] = tmp; }
+  var cursor = 0, clicks = 0, reveal = false, lr = 0.6;
+  function sig(x) { return 1 / (1 + Math.exp(-x)); }
+  function update(w, l) { var d = scores[w] - scores[l]; var g = 1 - sig(d); scores[w] += lr * g; scores[l] -= lr * g; clicks++; }
+  var pairBox = LT.h('div', { class: 'grid2', style: { gap: '10px' } });
+  var btnRow = LT.h('div', { class: 'flexrow', style: { marginTop: '8px', flexWrap: 'wrap' } });
+  var barHost = LT.h('div');
+  var readout = LT.h('div', { class: 'small muted', style: { marginTop: '8px' } });
+  var rankHost = LT.h('div', { class: 'small mono', style: { marginTop: '6px' } });
+  var btnA = LT.btn('Pick left as better', function () { pick(0); }, { kind: 'primary' });
+  var btnB = LT.btn('Pick right as better', function () { pick(1); }, { kind: 'primary' });
+  var btnAuto = LT.btn('Auto-label 12 pairs', function () { auto(12); });
+  var btnReveal = LT.btn('Show true quality', function () { reveal = !reveal; render(); }, { sm: true });
+  var btnReset = LT.btn('Reset', function () { reset(); }, { sm: true });
+  btnRow.appendChild(btnA); btnRow.appendChild(btnB); btnRow.appendChild(btnAuto); btnRow.appendChild(btnReveal); btnRow.appendChild(btnReset);
+  body.appendChild(pairBox); body.appendChild(btnRow); body.appendChild(barHost); body.appendChild(readout); body.appendChild(rankHost);
+  function pair() { return allPairs[cursor % allPairs.length]; }
+  function pick(side) { var p = pair(); var w = side === 0 ? p[0] : p[1], l = side === 0 ? p[1] : p[0]; update(w, l); cursor++; render(); }
+  function auto(m) {
+    for (var c = 0; c < m; c++) {
+      var p = pair(); var noise = 0.30 * (rnd() - 0.5);
+      var w = (cands[p[0]].q + noise >= cands[p[1]].q) ? p[0] : p[1]; var l = (w === p[0]) ? p[1] : p[0];
+      update(w, l); cursor++;
+    }
+    render();
+  }
+  function reset() { scores = new Array(n).fill(0); cursor = 0; clicks = 0; render(); }
+  function render() {
+    var p = pair(); pairBox.innerHTML = '';
+    [p[0], p[1]].forEach(function (idx) {
+      var c = cands[idx];
+      pairBox.appendChild(LT.h('div', { class: 'card', style: { padding: '10px 12px' } },
+        LT.h('h4', null, 'Answer ' + c.name),
+        LT.h('p', { class: 'small' }, c.text),
+        reveal ? LT.h('p', { class: 'small mono muted' }, 'True quality q = ' + c.q.toFixed(2)) : null));
+    });
+    var mn = Math.min.apply(null, scores), mx = Math.max.apply(null, scores), rng2 = (mx - mn) || 1;
+    barHost.innerHTML = '';
+    var hb = LT.h('div', { class: 'hbars' });
+    cands.forEach(function (c, idx) {
+      hb.appendChild(LT.h('div', { class: 'hb' },
+        LT.h('span', { class: 'small' }, 'Answer ' + c.name + (reveal ? ' (q=' + c.q.toFixed(2) + ')' : '')),
+        LT.h('i', { style: { width: (((scores[idx] - mn) / rng2) * 100).toFixed(1) + '%' } }),
+        LT.h('b', null, scores[idx].toFixed(2))));
+    });
+    barHost.appendChild(hb);
+    readout.innerHTML = 'Labeled <b>' + clicks + '</b> comparisons · learning rate ' + lr + ' (scores shown shift-normalized; only order is meaningful)';
+    var fitted = cands.map(function (c, idx) { return [idx, scores[idx]]; }).sort(function (a, b) { return b[1] - a[1]; });
+    var tru = cands.map(function (c, idx) { return [idx, c.q]; }).sort(function (a, b) { return b[1] - a[1]; });
+    rankHost.innerHTML = 'Fitted ranking: ' + fitted.map(function (x) { return cands[x[0]].name; }).join(' > ') +
+      (reveal ? '  ｜  True ranking: ' + tru.map(function (x) { return cands[x[0]].name; }).join(' > ') : '');
+  }
+  render();
+});
+
+/* ============ w2 over-optimization curves ============ */
+LT.widget('w2', function (root) {
+  var body = root.querySelector('.w-body');
+  var beta = 0.5, t = 0.5;
+  var sB = LT.range({ label: 'KL constraint β', min: 0, max: 1, step: 0.02, value: 0.5, fmt: function (v) { return v.toFixed(2); }, oninput: function (v) { beta = v; draw(); } });
+  var sT = LT.range({ label: 'Optimization strength', min: 0, max: 1, step: 0.02, value: 0.5, fmt: function (v) { return v.toFixed(2); }, oninput: function (v) { t = v; draw(); } });
+  body.appendChild(sB.el); body.appendChild(sT.el);
+  var host = LT.h('div'); body.appendChild(host);
+  var readout = LT.h('div', { class: 'small muted', style: { marginTop: '6px' } }); body.appendChild(readout);
+  var ch = LT.chart(host, { h: 240, xr: [0, 1], yr: [0, 1.05], xlabel: 'Optimization strength (how far the policy is pushed from the reference model)', ylabel: 'Score (illustrative)' });
+  function proxy(x) { return 1 - Math.exp(-3 * x); }
+  function t0(b) { return 0.25 + 0.6 * b; }
+  function tru(x, b) { var d = x - t0(b); return 1 - 0.9 * d * d; }
+  function draw() {
+    ch.clear(); ch.axes({ xticks: 5, yticks: 5 });
+    var px = [], tr = [];
+    for (var x = 0; x <= 1.0001; x += 0.02) { px.push([x, proxy(x)]); tr.push([x, tru(x, beta)]); }
+    ch.line(px, { color: LT.C.amber, width: 2.6 });
+    ch.line(tr, { color: LT.C.green, width: 2.6 });
+    ch.text(0.72, proxy(0.72), 'Proxy reward (RM score)', { color: LT.C.amber, align: 'right', dy: -8 });
+    ch.text(0.72, tru(0.72, beta), 'True quality (human rating)', { color: LT.C.green, align: 'right', dy: 15 });
+    ch.vline(t0(beta), { color: LT.C.red, dash: [4, 3], label: 'Over-optimization onset' });
+    var pv = proxy(t), tv = tru(t, beta);
+    ch.dot(t, pv, { color: LT.C.amber, r: 5, ring: '#fff' });
+    ch.dot(t, tv, { color: LT.C.green, r: 5, ring: '#fff' });
+    readout.innerHTML = 'Current: proxy reward <b style="color:var(--warn)">' + pv.toFixed(2) + '</b> ｜ true quality <b style="color:var(--ok)">' + tv.toFixed(2) + '</b> ｜ overestimated by ' + (pv - tv).toFixed(2) +
+      (t > t0(beta) ? ' — past the over-optimization onset: the reward still climbs while quality drops.' : ' — still in the safe zone: both rise together.');
+  }
+  ch.setRedraw(draw);
+});
+
+/* ============ w3 reward-model family ============ */
+LT.flip('w3', [
+  { f: 'Preference reward model (preference RM)', b: 'The star of this lesson: base LM + scalar head, trained on pairwise preferences. General and covers open-ended tasks; the cost is that the policy can learn its taste and game it.' },
+  { f: 'Outcome reward model (ORM)', b: 'Scores only the final answer (right/wrong). Good for tasks with a clear outcome (e.g. a math final answer); it ignores the reasoning process entirely.' },
+  { f: 'Process reward model (PRM)', b: 'Scores each step of the reasoning, so it can catch “skipped steps” along the way; but annotation must proceed step by step and costs far more.' },
+  { f: 'Generative reward: an LLM judge', b: 'No scalar head — a plain LLM emits a critique or a score. Flexible and interpretable, but slow, expensive, and carrying judge biases (position/length/self-preference).' }
+]);
+
+/* ============ Self-check ============ */
+LT.quiz('q1', { questions: [
+  { q: 'Why is preference data collected as “pairwise comparisons” rather than having annotators give absolute scores?', opts: ['Absolute scores carry more information and are the better choice', 'Humans are more consistent on relative judgments than absolute scores, and they are easier to label', 'Pairwise comparisons let you read off the absolute quality directly'], a: 1,
+    why: 'When giving absolute scores, one person’s 7 is another’s 4, and the same person drifts within a single day; a relative judgment like “A beats B” is far more stable. The cost is that you only get ranking information — which is exactly why the BT model outputs only differences.' },
+  { q: 'If you add a constant 10 to the reward model’s scores for every answer, what happens?', opts: ['All preference probabilities and the loss stay the same', 'All preference probabilities approach 1', 'The loss goes to zero'], a: 0,
+    why: 'The BT probability P=σ(r_w−r_l) depends only on the score difference; a uniform shift changes no difference, so the probabilities, the loss, and the ranking all stay the same. This shows RM scores are shiftable and only relative — you can’t read them as absolute quality.' },
+  { q: 'During training, “proxy reward keeps rising but human spot-checks get worse” — the most likely cause is?', opts: ['The reward model is too accurate', 'The policy is over-optimizing: exploiting the reward model’s loopholes (getting longer, sycophantic, over-confident)', 'The KL penalty is set too large'], a: 1,
+    why: 'This is the textbook Goodhart’s law: RL actively finds answers that spike the RM score but that people dislike. The fix is to raise the KL constraint, add human spot-checks, or switch to a stronger RM — not to keep optimizing blindly.' },
+  { q: 'What’s the blind spot of evaluating a reward model by “held-out pair accuracy” alone?', opts: ['Nothing — accuracy is everything', 'A clean held-out high score doesn’t mean the policy can’t exploit it; it degrades fast on on-policy data', 'Accuracy can’t be computed'], a: 1,
+    why: 'Held-out accuracy only measures the ability to “predict human preference,” not the robustness “under policy attack.” If the held-out set comes from the same weak model as the training set, the score is inflated too. Honest evaluation adds the “degradation rate under adversarial attack” dimension.' }
+]});
+</script>
+</body>
+</html>

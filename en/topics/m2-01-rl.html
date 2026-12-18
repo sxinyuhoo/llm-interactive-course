@@ -1,0 +1,334 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Reinforcement Learning Overview · LLM Interactive Course</title>
+<script>try{if(localStorage.getItem('lt.theme')==='light')document.documentElement.dataset.theme='light'}catch(e){}</script>
+<link rel="stylesheet" href="../../assets/katex/katex.min.css">
+<link rel="stylesheet" href="../../assets/course.css">
+</head>
+<body data-topic="m2-01" data-module="2">
+<div class="lt-shell">
+  <aside class="lt-sidebar" id="lt-sidebar"></aside>
+  <div class="lt-sidebar-scrim" id="lt-scrim"></div>
+  <main class="lt-main">
+    <header class="lt-topbar" id="lt-topbar"></header>
+    <div class="lt-body">
+      <article class="lt-article" id="lt-article">
+
+        <div class="hero">
+          <div class="hero-band">
+            <div class="hero-kicker">Module 2 · RL Foundations · Lesson 13</div>
+            <h1>Reinforcement Learning Overview</h1>
+            <div class="hero-sub">No ground-truth answers, only a score handed out after the fact — how a model turns “how good was that?” into “what to do”.</div>
+            <div class="hero-en">Reinforcement Learning · evaluative feedback, the interaction loop, and credit assignment</div>
+          </div>
+          <div class="hero-body">
+            <div class="co co-intuition"><span class="co-tag">In a nutshell</span><p>Supervised learning tells you “A goes here”; reinforcement learning only says “that scored 0.7”. The former gives a direction, the latter only an assessment — <strong>inferring the direction from the assessment is the whole difficulty of RL</strong>.</p></div>
+            <div class="co co-note"><span class="co-tag">Prerequisites</span><p>In Module 1’s <a href="m1-08-posttraining.html">“Post-training Overview”</a> RLHF was only a name. This module takes the RL skeleton apart; this lesson draws the map first, and the next four tighten one bolt at a time.</p></div>
+            <div class="co co-analogy"><span class="co-tag">Think of it like</span><p>Teaching a child to play chess: nobody holds up a sign every move saying “play here”, they only say “you won” or “you lost” once the game is over. The child has to work it out: was that opening sacrifice the key? was that midgame trade worth it? — that is inferring credit from the outcome.</p></div>
+          </div>
+        </div>
+
+        <h2>1. Supervised learning gives answers, RL gives only a score</h2>
+        <p>Every supervised-learning sample is a pair of “input, ground-truth answer”. The model outputs a probability distribution and the loss function points the way directly: if the answer is “cat”, the probability of “cat” should go up and the probability of “dog” should go down. This feedback is <strong>instructive</strong>: it does not just judge right or wrong, it tells you which way to change.</p>
+        <p>Reinforcement learning (RL) gives only a single scalar: how well you did this time. It does not say which step was wrong, nor what the right answer looks like, only one score for a whole behaviour. This feedback is <strong>evaluative</strong>. The model has to infer from “we won this game” which actions are worth repeating.</p>
+        <p>That one difference creates three concrete headaches:</p>
+        <ul>
+          <li><strong>Sparse</strong>: a 500-word answer earns a single score of 0.8 only at the end, and the hundreds of tokens in between carry no individual label.</li>
+          <li><strong>Delayed</strong>: in chess the only signal is the final result; the reward may sit dozens of steps away from the action that caused it.</li>
+          <li><strong>Noisy</strong>: repeating the same action can give different scores — the environment is stochastic and so is the judge. So the goal can only be <strong>maximum expected return</strong>, not a best score every time.</li>
+        </ul>
+        <div class="co co-math"><span class="co-tag">One line of math</span><p>RL has to solve \\( \max_{\pi}\ \mathbb{E}_{\tau\sim\pi}\!\left[\sum_{t=0}^{T-1}\gamma^{t} r_t\right] \\): not to make any single trajectory score highest, but to make the trajectories sampled from policy \\( \pi \\) score highest on average.</p></div>
+        <p>The experiment below lays out that difference in information content. Four candidate answers A–D each have a true mean reward; RL can only sample a handful, and each sample tells you only “who was picked this time and what it scored”. Drag the sample count and see how many ratings it takes before the best is clear:</p>
+
+        <div class="widget" id="w1">
+          <div class="w-head"><span class="w-label">Interactive · Information content of rating samples</span><span class="w-note">Drag N · results from a fixed seed</span></div>
+          <div class="w-body"></div>
+          <div class="w-foot">How to read: <b>an action that was never sampled is simply blank in the estimate; sample it few times and the error bar is long</b>. RL’s sample-efficiency problem starts right here.</div>
+        </div>
+
+        <h2>2. The interaction loop: five words that explain RL</h2>
+        <p>Turning “do the task — then score it” into a continuous loop is the standard RL setup:</p>
+        <p class="mono small" style="line-height:2.2">
+          <span class="pill">Observe state s<sub>t</sub></span> → policy picks action <span class="pill">a<sub>t</sub></span> → environment gives <span class="pill">reward r<sub>t</sub></span> and <span class="pill">new state s<sub>t+1</sub></span> → repeat
+        </p>
+        <p>Five core words, each of which must map to a concrete object:</p>
+        <ul>
+          <li><strong>State (state) \\( s \\)</strong>: everything the agent can see right now, the basis for its decision.</li>
+          <li><strong>Action (action) \\( a \\)</strong>: the choice it can make right now.</li>
+          <li><strong>Policy (policy) \\( \pi(a\mid s) \\)</strong>: the rule from state to action; it can be a table or a neural network. A stochastic policy gives a probability distribution over actions.</li>
+          <li><strong>Reward (reward) \\( r \\)</strong>: the environment’s immediate assessment of this step, a scalar.</li>
+          <li><strong>Trajectory (trajectory) \\( \tau \\)</strong>: the whole sequence \\( (s_0,a_0,r_0,s_1,a_1,r_1,\dots) \\) from start to finish. The <strong>return (return) \\( G \\)</strong> is the (discounted) sum of rewards along that trajectory.</li>
+        </ul>
+        <p>Note that “reward” and “return” are not the same thing: reward is the score for the step in front of you, return is the total account that folds the future in. An action may score 0 now yet set up the next ten steps — RL always optimizes the return.</p>
+        <p>This five-cell corridor is a minimal interaction loop. You are the policy: every press of a direction key makes the environment move and charge a time cost; reaching the end gives +3. Walk two rounds by hand and notice how “action → new state → reward” interlock:</p>
+
+        <div class="widget" id="w2">
+          <div class="w-head"><span class="w-label">Interactive · Five-cell corridor</span><span class="w-note">Press a direction button to act · up to 8 steps</span></div>
+          <div class="w-body"></div>
+          <div class="w-foot">How to read: <b>the same state, with different actions, takes you to different next states</b>; and a policy is just a table of “which action to pick in each state”. The goal gives +3 and each step costs −0.2, so a detour also costs you.</div>
+        </div>
+
+        <h2>3. Credit assignment: you won in one step — which step earned it?</h2>
+        <p>Say a 6-step trajectory earns no reward for the first 5 steps and +1 on the last. Which step should get the credit for that +1?</p>
+        <p>This is the <strong>credit assignment</strong> problem. The most naive split gives six equal shares of 1/6 each; you could also argue that later actions sit closer to the outcome and discount from back to front; or you could take the extreme view that “only the very last move decided it”. None of the three is “wrong”, because the information alone cannot pin down the credit uniquely — <strong>the algorithm must choose an assignment assumption</strong>.</p>
+        <div class="co co-pitfall"><span class="co-tag">Common pitfall</span><p>Treating the terminal reward as if it were every token’s reward assumes “every word contributes equally”. In a long answer the thing that really decides quality may be a single key derivation in the middle, and spreading the credit evenly reinforces a crowd of irrelevant tokens with very noisy gradients. This is precisely why process reward models (PRMs) and advantage functions exist.</p></div>
+        <p>Drag the discount factor, switch the assignment scheme, and watch how the same +1 lands on the six steps:</p>
+
+        <div class="widget" id="w3">
+          <div class="w-head"><span class="w-label">Interactive · How the credit is split</span><span class="w-note">Switch the rule · drag γ</span></div>
+          <div class="w-body"></div>
+          <div class="w-foot">How to read: <b>the closer γ is to 1, the more evenly the credit spreads; the smaller γ, the more only the recent outcome counts</b>. “Effective steps” on the right = 1/Σw², the number of steps the reward is effectively split across.</div>
+        </div>
+        <p>Real algorithms do not hand-split this ledger; they estimate with a value function “how much more can still be earned from a given state”, then subtract the expectation from the actual outcome to get the <strong>advantage</strong>: better than expected, push that trajectory up as a whole; worse, push it down. Lesson 17 shows that this “subtract the expectation” move solves two things at once — allocating credit and lowering gradient variance.</p>
+
+        <h2>4. Where the data comes from: on-policy, off-policy, and offline</h2>
+        <p>RL data does not exist in nature; it is “run out”. By the relation between the data and the current policy, there are three regimes:</p>
+        <table class="tbl">
+          <tr><th>Regime</th><th>Who produces the data</th><th>Upside</th><th>Cost</th></tr>
+          <tr><td><strong>On-policy</strong></td><td>the policy \\( \pi \\) currently being learned</td><td>the data distribution matches the optimization target; clean theory</td><td>once you update, the old data is “stale”; sampling is very expensive</td></tr>
+          <tr><td><strong>Off-policy</strong></td><td>another behaviour policy \\( \mu \\) (an older version, an expert, an exploratory policy)</td><td>data can be reused; you can learn from paths others took</td><td>the distributions disagree, so importance sampling is needed; easily unstable</td></tr>
+          <tr><td><strong>Offline</strong></td><td>a fixed dataset, with no further interaction during training</td><td>safe; reuses existing logs</td><td>it learns only behaviour the data covered; step outside and the estimates go crazy</td></tr>
+        </table>
+        <p>A gut-level example: on-policy is “learn while playing”, and every game must be finished by you; off-policy is “study someone else’s game records”, where one game can be replayed many times, but beware the moves in the record may not suit your current level; offline is “here is a box of old records and you may not sit at the board”, so you cannot verify whether a new move actually works.</p>
+        <details class="reveal">
+          <summary>Take a guess: with the same batch of old data replayed for update after update, is it always more worthwhile the longer you use it?</summary>
+          <p>On the first update the data is still close to the current policy, so it is worth it; after many rounds the policy has moved away and the old data describes a different policy. To estimate the new policy from it you must multiply by the importance weight \\( \pi_{\text{new}}/\pi_{\text{old}} \\); this ratio blows up on a few actions and the variance climbs fast. So the payoff from reuse is diminishing: PPO allows a batch only a few epochs of updates and uses clipping to limit the drift. That is why on-policy methods, though “data-hungry”, are still used so widely.</p>
+        </details>
+        <p>By “what is learned” and “whether there is an environment model”, RL algorithms have a family tree too. Flip the six cards below and fix the names and positions for now; you will meet each of them in turn:</p>
+
+        <div class="widget" id="w4">
+          <div class="w-head"><span class="w-label">Interactive · Algorithm family-tree flip cards</span><span class="w-note">Click a card to flip it</span></div>
+          <div class="w-body"></div>
+          <div class="w-foot">How to read: <b>first separate the three main lines — value-based / policy-based / Actor-Critic</b> — then see which of them lean on-policy and which off-policy. In this module Lessons 16 and 17 correspond to the first two lines respectively.</div>
+        </div>
+
+        <h2>5. Putting the language model back into this picture</h2>
+        <p>Now substitute the LLM in. The most common correspondence is token-by-token:</p>
+        <table class="tbl">
+          <tr><th>RL concept</th><th>Counterpart in a language model</th><th>Note</th></tr>
+          <tr><td>Policy \\( \pi \\)</td><td>the language model itself (the next-token distribution with temperature sampling)</td><td>its parameters are the policy parameters</td></tr>
+          <tr><td>State \\( s_t \\)</td><td>the prompt plus the already-generated token prefix</td><td>the context window is the whole state</td></tr>
+          <tr><td>Action \\( a_t \\)</td><td>the next token</td><td>the vocabulary size is the action-space size</td></tr>
+          <tr><td>Trajectory \\( \tau \\)</td><td>a whole answer (the part beyond the prompt)</td><td>one generation = one trajectory</td></tr>
+          <tr><td>Reward \\( r \\)</td><td>the reward model’s score when the answer ends (usually minus a KL penalty)</td><td>the immediate reward of intermediate tokens is mostly 0</td></tr>
+          <tr><td>Environment</td><td>the deterministic concatenation of “append the new token to the prefix”, plus the scorer</td><td>there is no external physical world</td></tr>
+        </table>
+        <p>There is an important choice of perspective here. Treat the <strong>whole answer</strong> as a single action and the problem collapses to a “one-step bandit”: pick one answer, take one score, no intermediate state. Treat <strong>each token</strong> as an action and it is a full MDP: the state keeps changing as generation proceeds and the reward appears only at the end. The former is simple to implement (methods like GRPO often compute the advantage at the sequence level); the latter allows finer credit assignment, but has to handle reward delayed to the very end.</p>
+        <div class="co co-note"><span class="co-tag">A key fact</span><p>Tokens are discrete symbols <strong>sampled</strong> from a probability distribution, and sampling is not differentiable. So you cannot, as in supervised learning, “differentiate the reward directly and back-propagate the gradient into the network” — you must use policy-gradient-style methods that “estimate the gradient from sampled outcomes”. This is the subject of Lesson 17 and the fundamental reason RLHF has to use RL algorithms.</p></div>
+        <p>Also mind where the KL penalty sits: it is not given by the environment but a fee the trainer adds by hand to “stay not too far from the reference model”, usually counted into the reward per token. So the RL objective for an LLM feels two forces at once: the reward model pulls you toward “what people prefer”, and KL pulls you back toward “the original language ability”.</p>
+
+        <h2>6. In production: a day in an RLHF team</h2>
+        <p>In real large-model RL training the algorithm is only a small part; most of the engineering revolves around how to produce data efficiently and how to update stably:</p>
+        <ul>
+          <li><strong>Rollout service</strong> generates answers in batches with the current policy. It is usually the slowest link in the whole pipeline — computing the gradient for one training step takes only tens of milliseconds, but generating a batch of a few thousand answers takes far longer. So the common practice is to run generation and training asynchronously, tolerate a slightly “stale” policy, then hold the bias down with importance sampling or clipping.</li>
+          <li><strong>Reward service</strong> scores the answers. A reward model, a rule checker and an answer comparator may all exist at once; the score scales must be aligned, or the policy will pick on the weakest scorer’s loopholes.</li>
+          <li><strong>Trainer</strong> takes (prompt, answer, old log-probabilities, reward) and computes advantages and updates. What it fears is not slowness but numerical blow-ups: one over-long answer, one reward spike, can blow up a whole batch of gradients.</li>
+          <li><strong>Evaluation and spot checks</strong> sit independent of the reward model. Reward going up while human spot checks get worse is RL’s most classic failure: the policy has learned to please the scorer instead of solving the problem.</li>
+        </ul>
+        <div class="co co-prod"><span class="co-tag">In production</span><p>To judge whether an RL system is healthy you cannot look only at the “average reward”. At a minimum watch them together: the reward distribution (any abnormal spikes?), the answer length (any gaming by getting longer?), the KL distance (has it drifted from the reference model?), and the pass rate on a fixed evaluation set. Any one of the four rising alone is not enough to say the model got better.</p></div>
+        <p>This also explains why industry both uses RL and works hard to reduce its dependence on online sampling: DPO uses preference data to optimize in a supervise-style way, skipping rollouts and the online scoring of a reward model; but when you need to explore solutions the model has never seen (math, code reasoning), a real RL loop is still unavoidable.</p>
+
+        <div class="recap">
+          <h3>Key takeaways</h3>
+          <ul>
+            <li>Supervised learning gives <strong>instructive</strong> feedback (the right answer); RL gives <strong>evaluative</strong> feedback (a scalar score); the latter must reverse-engineer how good each action was.</li>
+            <li>RL’s three inherent difficulties: sparse, delayed, and noisy rewards; hence it optimizes the expected return, not a single score.</li>
+            <li>The interaction loop has five elements: state, action, policy, reward, trajectory; reward is immediate, return is the total that counts the future.</li>
+            <li>Credit assignment has no unique answer: an even split, a discount, and the advantage function are all different assignment assumptions; advantage = actual outcome − expectation.</li>
+            <li>Data regimes split into on-policy (fresh but costly), off-policy (reusable but needs distribution correction), and offline (safe but limited by data coverage).</li>
+            <li>LLM mapping: token is the action, prompt + prefix is the state, a whole answer is the trajectory, and the end-of-answer score is the reward; discrete sampling is not differentiable, so policy-gradient-style methods are mandatory.</li>
+          </ul>
+        </div>
+
+        <div class="quiz" id="q1">
+          <div class="w-head"><span class="w-label">Self-check · 3 questions</span></div>
+          <div class="w-body"></div>
+        </div>
+
+      </article>
+      <aside class="lt-toc" id="lt-toc"></aside>
+    </div>
+    <nav class="lt-pager" id="lt-pager"></nav>
+  </main>
+</div>
+<script src="../../assets/katex/katex.min.js"></script>
+<script src="../../assets/katex/auto-render.min.js"></script>
+<script src="../../assets/course.js"></script>
+<script>
+/* ============ w1 Information content of rating samples ============ */
+LT.widget('w1', function (root) {
+  var body = root.querySelector('.w-body');
+  var Q = [0.25, 0.75, 0.55, 0.40], NAMES = ['A', 'B', 'C', 'D'];
+  var rnd = LT.rng(20260713), draws = [];
+  for (var i = 0; i < 240; i++) {
+    var a = Math.floor(rnd() * 4);
+    draws.push([a, rnd() < Q[a] ? 1 : 0]);
+  }
+  var N = 48;
+  var sN = LT.range({
+    label: 'Number of samples N', min: 12, max: 240, step: 12, value: N,
+    fmt: function (v) { return LT.fmt(v, 0); },
+    oninput: function (v) { N = v; draw(); }
+  });
+  body.appendChild(sN.el);
+  var host = LT.h('div'); body.appendChild(host);
+  var readout = LT.h('div', { class: 'small muted', style: { marginTop: '8px', lineHeight: '1.75' } });
+  body.appendChild(readout);
+  LT.legend(body, [
+    { color: LT.C.slate, label: 'True mean reward (the task setter knows it, the learner does not)' },
+    { color: LT.C.amber, label: 'Estimate from the N samples (error bars ±1 standard error)' }
+  ]);
+  var ch = LT.chart(host, { h: 230, xr: [0, 4], yr: [0, 1.05], xlabel: 'Candidate answers A / B / C / D', ylabel: 'Mean reward' });
+  function draw() {
+    var cnt = [0, 0, 0, 0], sum = [0, 0, 0, 0];
+    for (var k = 0; k < N; k++) { cnt[draws[k][0]]++; sum[draws[k][0]] += draws[k][1]; }
+    ch.clear();
+    ch.axes({ xticks: 4, yticks: 4, xfmt: function () { return ''; }, yfmt: function (v) { return v.toFixed(1); } });
+    var bars = [], est = [null, null, null, null], maxSE = 0, covered = 0;
+    for (var j = 0; j < 4; j++) {
+      bars.push({ x0: j + 0.16, x1: j + 0.84, v: Q[j], color: LT.C.slate, alpha: 0.16 });
+      if (cnt[j] > 0) {
+        covered++;
+        est[j] = sum[j] / cnt[j];
+        var se0 = Math.sqrt(est[j] * (1 - est[j]) / cnt[j]);
+        if (se0 > maxSE) maxSE = se0;
+      }
+    }
+    ch.bars(bars);
+    for (var j1 = 0; j1 < 4; j1++) {
+      ch.line([[j1 + 0.24, Q[j1]], [j1 + 0.76, Q[j1]]], { color: LT.C.slate, width: 2 });
+      ch.text(j1 + 0.5, 0.03, NAMES[j1], { color: LT.C.slate, align: 'center', size: 12 });
+      if (est[j1] == null) continue;
+      var se1 = Math.sqrt(est[j1] * (1 - est[j1]) / cnt[j1]);
+      ch.line([[j1 + 0.5, LT.clamp(est[j1] - se1, 0, 1)], [j1 + 0.5, LT.clamp(est[j1] + se1, 0, 1)]], { color: LT.C.cyan, width: 2 });
+      ch.dot(j1 + 0.5, est[j1], { color: LT.C.amber, r: 5, ring: LT.cssvar('--panel') });
+    }
+    var bestEst = null, bestI = -1;
+    for (var j2 = 0; j2 < 4; j2++) {
+      if (est[j2] != null && (bestEst == null || est[j2] > bestEst)) { bestEst = est[j2]; bestI = j2; }
+    }
+    readout.innerHTML = 'N = ' + N + ' samples, covering <b>' + covered + '/4</b> actions; each action gets on average only <b>' + (N / 4).toFixed(0) + '</b> ratings.' +
+        'The action currently estimated best is <b>' + (bestI >= 0 ? NAMES[bestI] : '—') + '</b> (the true best is <b>' + NAMES[1] + '</b>), with a maximum standard error of about <b>±' + maxSE.toFixed(2) + '</b>.' +
+        '<br>In supervised learning a single sample points out which of A–D is right all at once; in RL a single sample contributes only one action’s single score — for an action never sampled, you know nothing about it.';
+  }
+  ch.setRedraw(draw);
+});
+
+/* ============ w2 Five-cell corridor ============ */
+LT.widget('w2', function (root) {
+  var body = root.querySelector('.w-body');
+  var pos = 0, G = 0, steps = 0, done = false, hist = [];
+  var strip = LT.h('div', { style: { display: 'grid', gridTemplateColumns: 'repeat(5, 1fr)', gap: '8px', margin: '2px 0 12px' } });
+  var cells = [];
+  for (var i = 0; i < 5; i++) {
+    var c = LT.h('div', { style: { border: '1px solid var(--border)', borderRadius: '10px', padding: '10px 4px', textAlign: 'center', fontFamily: 'var(--mono)', fontSize: '12px', color: 'var(--text-3)', background: 'var(--panel-2)' } });
+    cells.push(c); strip.appendChild(c);
+  }
+  body.appendChild(strip);
+  var btns = LT.h('div', { class: 'flexrow', style: { marginBottom: '8px' } });
+  var bL = LT.btn('← Left', function () { move(-1); });
+  var bR = LT.btn('Right →', function () { move(1); }, { kind: 'primary' });
+  var bReset = LT.btn('↺ Reset', function () { pos = 0; G = 0; steps = 0; done = false; hist = []; render(); }, { sm: true });
+  btns.appendChild(bL); btns.appendChild(bR); btns.appendChild(bReset);
+  body.appendChild(btns);
+  var last = LT.h('div', { class: 'small mono', style: { minHeight: '22px', color: 'var(--text-2)' } });
+  body.appendChild(last);
+  var box = LT.h('div', { class: 'small muted', style: { marginTop: '6px', lineHeight: '1.8', minHeight: '70px' } });
+  body.appendChild(box);
+  function render() {
+    for (var k = 0; k < 5; k++) {
+      var label = k === 4 ? 'Goal +3' : 's' + k;
+      cells[k].innerHTML = '<div>' + label + '</div><div style="font-size:20px;line-height:1.3;color:' + (k === pos ? 'var(--hue)' : 'transparent') + '">●</div>';
+      cells[k].style.borderColor = k === pos ? 'var(--hue)' : 'var(--border)';
+      cells[k].style.background = k === pos ? 'color-mix(in srgb, var(--hue) 14%, var(--panel-2))' : 'var(--panel-2)';
+    }
+    bL.disabled = done; bR.disabled = done;
+    box.innerHTML = hist.length ? hist.slice(0, 7).join('<br>') : 'No action yet. Currently at s0, cumulative return G = 0.';
+    if (!hist.length) last.textContent = 'State s0 · waiting for you to pick an action';
+  }
+  function move(d) {
+    if (done) return;
+    var prev = pos, next = LT.clamp(pos + d, 0, 4);
+    pos = next; steps++;
+    var r = pos === 4 ? 3 : -0.2;
+    G += r;
+    var note = (next === prev) ? ' (hit the boundary, still in the same cell)' : '';
+    hist.unshift('Step ' + steps + ': s' + prev + ' pick “' + (d < 0 ? 'Left' : 'Right') + '” → s' + pos + note + ', r = ' + (r > 0 ? '+' : '') + r.toFixed(1) + ', G = ' + G.toFixed(1));
+    var ended = (pos === 4 || steps >= 8);
+    last.textContent = 'Now at s' + pos + ' · cumulative return G = ' + G.toFixed(1) + (ended ? ' · episode over' : ' · pick another action');
+    if (ended) {
+      done = true;
+      hist.unshift('Episode over: ' + steps + ' steps in total, total return G = ' + G.toFixed(1));
+    }
+    render();
+  }
+  render();
+});
+
+/* ============ w3 How the credit is split ============ */
+LT.widget('w3', function (root) {
+  var body = root.querySelector('.w-body');
+  var gamma = 0.8, mode = 0, T = 6;
+  var seg = LT.seg(['Even split', 'Discounted backprop', 'Only the last step'], {
+    onchange: function (v, i) { mode = i; sG.el.style.opacity = i === 1 ? '1' : '.4'; draw(); }
+  });
+  body.appendChild(seg.el);
+  var sG = LT.range({
+    label: 'Discount γ (active only in discount mode)', min: 0.3, max: 1, step: 0.05, value: 0.8,
+    fmt: function (v) { return v.toFixed(2); },
+    oninput: function (v) { gamma = v; draw(); }
+  });
+  body.appendChild(sG.el);
+  var host = LT.h('div'); body.appendChild(host);
+  var readout = LT.h('div', { class: 'small muted', style: { marginTop: '8px', lineHeight: '1.75' } });
+  body.appendChild(readout);
+  var ch = LT.chart(host, { h: 210, xr: [0, T], yr: [0, 0.55], xlabel: 'Step t in the trajectory (0 earliest → 5 last)', ylabel: 'Share of the credit' });
+  function draw() {
+    var w = [], i, p = [], s = 0;
+    if (mode === 0) { for (i = 0; i < T; i++) w.push(1 / T); }
+    else if (mode === 1) {
+      for (i = 0; i < T; i++) { p[i] = Math.pow(gamma, T - 1 - i); s += p[i]; }
+      for (i = 0; i < T; i++) w.push(p[i] / s);
+    } else { for (i = 0; i < T; i++) w.push(i === T - 1 ? 1 : 0); }
+    ch.clear();
+    ch.axes({ xticks: 6, yticks: 4, xfmt: function () { return ''; } });
+    ch.bars(w.map(function (x, j) {
+      return { x0: j + 0.14, x1: j + 0.86, v: x, color: (mode === 2 && j === T - 1) ? LT.C.amber : LT.C.green };
+    }));
+    for (var k = 0; k < T; k++) ch.text(k + 0.5, 0.015, String(k), { color: LT.C.slate, align: 'center', size: 12 });
+    var sq = 0; for (var q = 0; q < T; q++) sq += w[q] * w[q];
+    var neff = 1 / sq;
+    var pct = w.map(function (x) { return Math.round(x * 100) + '%'; });
+    readout.innerHTML = 'Current split: step 0 <b>' + pct[0] + '</b>, step 5 <b>' + pct[5] + '</b>; effective steps <b>' + neff.toFixed(1) + '</b>.' +
+        '<br>The three rules are three beliefs: <b>an even split</b> holds every step equally important; <b>discounting</b> holds that the nearer ones more likely decide the outcome; <b>only the last step</b> squeezes the whole trajectory’s credit onto the final action. Real algorithms use the advantage function to let the data decide how much each step gets.';
+  }
+  ch.setRedraw(draw);
+});
+
+/* ============ w4 Algorithm family-tree flip cards ============ */
+LT.flip('w4', [
+  { f: 'Value-based', b: 'First learn “how much each state/action is worth”, then pick actions by value. Representatives: Q-learning, DQN. The star of Lesson 16.' },
+  { f: 'Policy-based', b: 'Skip the value table and tune the policy parameters directly so that high-return actions become more probable. Representatives: REINFORCE, PPO. The star of Lesson 17.' },
+  { f: 'Actor-Critic', b: 'The policy (Actor) picks actions; the value network (Critic) serves as the “expected baseline”. Representatives: A2C, SAC, PPO.' },
+  { f: 'Model-based', b: 'Learn how the environment transitions, then plan inside an “in-head simulation”. Representatives: MuZero, Dreamer. Sample-efficient, but model errors can lie.' },
+  { f: 'On-policy', b: 'Uses only data from the current policy. Representatives: REINFORCE, PPO, GRPO. Clean but expensive to sample.' },
+  { f: 'Off-policy', b: 'Can use data from other policies (an older version, an expert, a replay buffer). Representatives: Q-learning, DQN, SAC. Saves samples but needs distribution-bias correction.' }
+]);
+
+/* ============ Self-check ============ */
+LT.quiz('q1', {
+  questions: [
+    { q: 'What is the most fundamental difference in feedback between supervised learning and reinforcement learning?', opts: ['RL always has fewer samples', 'Supervised learning gives instructive feedback on “what to output”, RL gives only evaluative feedback on “how good this was”', 'RL needs no loss function, supervised learning does'], a: 1,
+        why: 'Instructive feedback hands over the target output directly, so the loss can point the way dimension by dimension; evaluative feedback is a single scalar, and the model must infer for itself which actions earned the score. Sample count and whether there is a loss function are not the essential differences.' },
+    { q: 'Building LLM RL training as a token-by-token MDP, which correspondence below is correct?', opts: ['state = next token, action = prompt', 'state = prompt + generated prefix, action = next token, trajectory = the whole answer', 'state = reward-model score, action = the whole answer'], a: 1,
+        why: 'The state must contain all the information needed for the current decision, i.e. the prompt plus the generated prefix; the policy samples the next token from the vocabulary distribution in each state, and one whole generated answer is one trajectory, with the reward usually appearing only at the end.' },
+    { q: 'What is the main theoretical risk of updating many rounds on the same batch of rollouts?', opts: ['You run out of GPU memory', 'The data came from the old policy, so the updated policy has drifted from the data distribution and the gradient estimate is biased', 'The reward model forgets how to score'], a: 1,
+        why: 'This batch was sampled under the old policy π_old. After the update π_new has changed, and estimating the new policy’s expected return from the old data needs importance-sampling correction; the variance of the correction weight grows fast with drift, so in practice you cap the number of epochs or clip.' }
+  ]
+});
+</script>
+</body>
+</html>

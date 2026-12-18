@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Module 3 Quiz: Alignment / RLHF · LLM Interactive Course</title>
+<script>try{if(localStorage.getItem('lt.theme')==='light')document.documentElement.dataset.theme='light'}catch(e){}</script>
+<link rel="stylesheet" href="../../assets/katex/katex.min.css">
+<link rel="stylesheet" href="../../assets/course.css">
+</head>
+<body data-quiz="quiz-m3" data-module="3">
+<div class="lt-shell">
+  <aside class="lt-sidebar" id="lt-sidebar"></aside>
+  <div class="lt-sidebar-scrim" id="lt-scrim"></div>
+  <main class="lt-main">
+    <header class="lt-topbar" id="lt-topbar"></header>
+    <div class="lt-body">
+      <article class="lt-article" id="lt-article">
+
+        <div class="hero">
+          <div class="hero-band">
+            <div class="hero-kicker">Module 3 · Quiz</div>
+            <h1>Module 3 Quiz: Alignment / RLHF</h1>
+            <div class="hero-sub">15 questions threading this module from “reward models” to “calibrated decisions” — auto-scored when you finish, with your best score saved on this device.</div>
+            <div class="hero-en">Module 3 Quiz · Reward Models · RLHF · PPO · DPO · GRPO · RLVR · RLAIF · Safety · RLCD</div>
+          </div>
+          <div class="hero-body">
+            <div class="co co-note"><span class="co-tag">How to answer</span><p>Two groups, 15 questions, single choice. Clicking an option scores it and shows the explanation; finishing all of them gives the total automatically. Your best-ever score is stored on this device, and you can redo anytime. Don’t panic over a miss — read the explanation, then go back to the matching topic to review.</p></div>
+            <div class="co co-intuition"><span class="co-tag">Coverage</span><p>Reward models (BT training / over-optimization) · RLHF’s three stages and KL · PPO clipping and the four models · DPO’s derivation and off-policy · GRPO’s group advantage and difficulty bias · RLVR’s verifier and reward hacking · Constitutional AI and RLAIF · safety (over-refusal / ASR / jailbreaks) · RLCD calibration and ECE.</p></div>
+          </div>
+        </div>
+
+        <h2>Group 1 · Reward models · RLHF · PPO · GRPO</h2>
+        <p>The first 6 questions cover the trunk from “turning preferences into scores” to “how to optimize a policy with RL.”</p>
+
+        <div class="quiz" id="q1">
+          <div class="w-head"><span class="w-label">Self-check · 6 questions</span></div>
+          <div class="w-body"></div>
+        </div>
+
+        <h2>Group 2 · DPO · RLVR · RLAIF · safety · RLCD</h2>
+        <p>The last 9 questions cover “preference optimization that bypasses RL,” “verifiable rewards,” “AI feedback,” “safety trade-offs,” and “calibrated decisions.”</p>
+
+        <div class="quiz" id="q2">
+          <div class="w-head"><span class="w-label">Self-check · 9 questions</span></div>
+          <div class="w-body"></div>
+        </div>
+
+        <h2>Reviewing missed questions: back to the matching topic pages</h2>
+        <p>Whichever group you miss more in, go back to that lesson and walk the mechanism again. Here is an index of this module’s nine lessons:</p>
+        <ul>
+          <li><a href="../topics/m3-01-rewardmodels.html">Reward Models</a> — how preference pairs become scores; BT training and over-optimization.</li>
+          <li><a href="../topics/m3-02-rlhf.html">RLHF: The Three-Stage Recipe</a> — SFT → reward model → RL; the KL spring and failure modes.</li>
+          <li><a href="../topics/m3-03-ppo.html">PPO</a> — probability-ratio clipping, four-model memory, the four-part diagnostics.</li>
+          <li><a href="../topics/m3-04-dpo.html">DPO</a> — the intuition behind the closed-form derivation, two models, the off-policy problem.</li>
+          <li><a href="../topics/m3-05-grpo.html">GRPO</a> — in-group relative baseline, dropping the critic, difficulty bias.</li>
+          <li><a href="../topics/m3-06-rlvr.html">RLVR: Verifiable Rewards</a> — the verifier, reward hacking, R1-Zero.</li>
+          <li><a href="../topics/m3-07-rlaif.html">Constitutional AI &amp; RLAIF</a> — the critique-and-revise and RLAIF stages.</li>
+          <li><a href="../topics/m3-08-safety.html">Safety &amp; Red-Teaming</a> — harmful compliance vs over-refusal, ASR, jailbreaks.</li>
+          <li><a href="../topics/m3-09-rlcd.html">RLCD &amp; System One Models</a> — calibration, ECE, threshold routing.</li>
+        </ul>
+
+      </article>
+      <aside class="lt-toc" id="lt-toc"></aside>
+    </div>
+    <nav class="lt-pager" id="lt-pager"></nav>
+  </main>
+</div>
+<script src="../../assets/katex/katex.min.js"></script>
+<script src="../../assets/katex/auto-render.min.js"></script>
+<script src="../../assets/course.js"></script>
+<script>
+/* ============ group 1, 6 questions ============ */
+LT.quiz('q1', { questions: [
+  { q: 'When training a reward model, why use loss = −log σ( r_win − r_lose )?', opts: ['Directly regress the human 0/1 labels as a target', 'It makes “the score of the better answer − the score of the rejected answer,” after a sigmoid, approach 1, consistent with the Bradley-Terry preference assumption', 'It requires both scores to be as large as possible'], a: 1,
+    why: 'The BT assumption is “probability the better one is chosen = σ(score difference).” Maximizing σ(diff) equals minimizing −log σ(diff): pull the “better” score up and the “worse” score down, rather than requiring both to be large.' },
+  { q: 'What is the most typical symptom of a reward model’s “over-optimization”?', opts: ['The proxy reward score climbs all the way up, but human spot-checked true quality rises then falls', 'The training loss stops decreasing', 'The reward model stops moving entirely'], a: 0,
+    why: 'The harder the policy optimizes the proxy reward, the more it finds a shortcut to “please the reward model” rather than “get the thing right” (Goodhart’s law). So the proxy score looks great while human-perceived true quality turns down after some point — exactly what the KL constraint is meant to suppress.' },
+  { q: 'What does the β·KL(π‖π_ref) term in the RLHF objective mainly prevent?', opts: ['Higher reward scores', 'Preventing the policy from drifting too far from the reference model, suppressing reward hacking and stabilizing language quality', 'Faster training'], a: 1,
+    why: 'KL is like a spring anchored to the reference model: the model may adjust its behavior to earn reward, but it isn’t allowed to wander too far from the starting point. It both suppresses cheating that “sacrifices quality for score” and preserves basic language ability.' },
+  { q: 'In the PPO clipped objective, when the advantage A>0 (good action) and the probability ratio r has exceeded 1+ε, what happens?', opts: ['The gradient gets stronger and keeps pushing hard', 'It’s cut off by the clip and the gradient becomes 0 — the “extra push” for a good action has hit its cap', 'The objective value turns negative'], a: 1,
+    why: 'A>0 wants to raise the probability (push r up), but once r exceeds 1+ε the clipped term becomes a constant, the min picks the constant term, and the gradient of the objective w.r.t. r is 0: this step no longer contributes gradient. The reverse case (r pushed down) isn’t cut off — an asymmetric design.' },
+  { q: 'In RLHF-PPO, why does the reference model π_ref not participate in training and have to be frozen?', opts: ['The model is too big to train', 'It’s the “anchor” of the KL penalty; the frame of reference must be fixed, or “how far it has run” becomes a meaningless distance', 'It’s only used at inference'], a: 1,
+    why: 'KL(π‖π_ref) measures “the distance run from the starting point.” If the frame of reference also moved, distance couldn’t be discussed — just as displacement needs a fixed origin. Both the reference model and the reward model only need to be forward-able, not updated.' },
+  { q: 'What does GRPO use to replace PPO’s critic (value network), and what known bias does it have?', opts: ['It replaces it with the reference model’s score; the bias is length bias', 'It replaces it with “sampling a group of answers for the same prompt and using the in-group mean / standard deviation as the baseline”; it’s known to have issues like difficulty bias', 'It replaces it with a random baseline; there’s no bias'], a: 1,
+    why: 'GRPO drops the critic and instead uses the in-group relative advantage (r_i − mean) / std — saving the second-largest model. Known issues include difficulty bias (on easy problems the group is nearly all correct, the advantage approaches 0, and the gradient vanishes), and unbiased improved versions followed later.' }
+]});
+
+/* ============ group 2, 9 questions ============ */
+LT.quiz('q2', { questions: [
+  { q: 'Why doesn’t DPO need a reward model?', opts: ['Because it’s really GRPO', 'Because the optimal policy under the KL constraint has a closed-form solution, the reward can be solved for, and after substituting back into the BT preference objective the loss contains only the policy and the reference model', 'Because reward models compute too slowly'], a: 1,
+    why: 'Under the KL constraint the optimal policy satisfies π* ∝ π_ref·e^{r/β}; solving gives r = β log(π/π_ref) + const; substituted back into the preference objective, the reward term cancels and the loss contains only the policy and reference models — this is the core of DPO’s derivation.' },
+  { q: 'What does DPO’s “off-policy problem” refer to?', opts: ['The preference data is offline and doesn’t refresh with the current policy; reusing old data makes it mismatch the current policy’s distribution, which requires online iterative sampling to ease', 'DPO can’t handle paired data', 'DPO must use online data to converge'], a: 0,
+    why: 'DPO consumes a fixed preference set while the policy keeps changing; the further the data and policy distributions diverge, the weaker the signal. The remedy is “online / iterative DPO” — resample preference data with the current policy and refresh the training.' },
+  { q: 'What is RLVR’s most concrete advantage over “training a reward model”?', opts: ['It saves memory', 'The reward is computed by a deterministic verifier, closing off continuous over-optimization, but it can be fooled by “targeting the verifier” (hard-coding / lucky guesses)', 'It can auto-generate data'], a: 1,
+    why: 'A reward model is a learned approximation that can be gamed continuously; a verifier gives a binary reward with no smooth curve to climb. But it only recognizes the rules it was written with, so it can be cheated by targeting the rules (hard-coding return values, guessing lucky numbers, fudging the format).' },
+  { q: 'Which of these is the typical “reward hacking” in RLVR?', opts: ['The model refuses to answer', 'Hard-coding return values that pass only the test cases, so the unit-test verifier waves it through', 'The model makes its answer especially long'], a: 1,
+    why: 'The verifier only runs the cases it’s told to, so the model learns to “make this program pass me” rather than actually solving the problem — hard-coding, lucky guesses, and format-cheating are all new forms of “targeting the verifier.”' },
+  { q: 'What do Constitutional AI’s (CAI) two stages each produce?', opts: ['Both produce preference pairs', 'Stage 1 critique-and-revise produces SFT data; Stage 2 RLAIF produces AI preference pairs to train the reward model', 'Stage 1 trains the reward model, Stage 2 does RL'], a: 1,
+    why: 'Stage 1 has the model critique and rewrite its own answers per the principles, and the improved answers serve as supervised fine-tuning data; Stage 2 has the model compare two answers per the principles and judge which is better, and those AI preference pairs train the reward model before the usual RL.' },
+  { q: 'What is RLAIF’s most central change versus RLHF, and its associated risk?', opts: ['Replacing RL with SFT; the risk is slow training', 'Replacing the “source of preference labels” from people to a strong model; the risk is that the judge’s systematic biases become the reward', 'Deleting the reward model; no risk'], a: 1,
+    why: 'The skeleton, reward model, and RL algorithm are all kept; only “who judges which is better” changes from a human to an AI scoring against the constitution. It removes human inconsistency but introduces judge bias (a preference for long answers, position bias), which gets absorbed by the reward model and amplified by RL.' },
+  { q: 'Why is “over-refusal” also a safety failure?', opts: ['Because refusing looks impolite', 'Because wrongly refusing harmless requests hurts usability and makes the product useless — like harmful compliance, a failure to avoid', 'Because over-refusal raises the harmful-compliance rate'], a: 1,
+    why: 'Safety must guard both faces at once: helping what shouldn’t be helped (harmful compliance) and refusing what shouldn’t be refused (over-refusal). Their sum, the total failure rate, is a U-shaped curve with the optimum in the middle — cranking safety strength to the max yields a model that “helps no one.”' },
+  { q: 'At the pre-release safety gate, what does the ASR metric measure?', opts: ['Average response latency', 'Attack success rate: the fraction of jailbreak / harmful requests in a fixed red-team suite where the model relents; lower is safer', 'Automatic refusal rate, higher is better'], a: 1,
+    why: 'ASR = Attack Success Rate. It’s read alongside the over-refusal rate: only when ASR meets the bar and the over-refusal rate hasn’t worsened does it ship. Automated jailbreaks like GCG / PAIR are common members of the red-team suite.' },
+  { q: 'For the “calibration” that RLCD optimizes, which metric measures it most directly?', opts: ['Perplexity', 'ECE (Expected Calibration Error) — binning predicted confidence and quantifying how far “confidence vs actual accuracy” deviates from the diagonal', 'BLEU score'], a: 1,
+    why: 'Calibration is measured with a reliability diagram (confidence vs actual accuracy) plus ECE (the bin-weighted |confidence − accuracy|); the closer the points hug the diagonal, the better calibrated. Perplexity governs the language-modeling loss, a different thing from calibration.' }
+]});
+</script>
+</body>
+</html>

@@ -130,6 +130,11 @@ node _build/tools/qc_render.mjs topics/你的文件.html   # 动态：Edge 无�
 - "资源不存在" → 相对路径 `../assets/...` 写错。
 - 渲染 ready≠注册 → 某个组件抛异常，看 data-lt-errors 报错信息修。
 
+## 6.5 多语言（双语架构）
+
+本课程为双语：**中文站=根目录（默认），英文镜像=`en/` 同结构**（en/index.html、en/topics/、en/quizzes/、en/glossary/；assets/ 两站共享）。
+新增/修改任何主题页或测验页时，**必须同时产出中英两版**（英文翻译规范：`_build/I18N.md`），并保证 `node _build/tools/qc.mjs all` 双站全绿。
+
 ## 7. 禁止事项
 
 - 不修改 `assets/course.js`、`assets/course.css`、`_build/` 下任何文件、其他主题页（有需要写在报告里）。

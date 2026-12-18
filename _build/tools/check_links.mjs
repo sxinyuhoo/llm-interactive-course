@@ -23,14 +23,17 @@ const map = []; // {id, file}
 console.log('课程地图条目:', map.length, '（应 = 40 + 7 = 47）');
 
 let bad = 0;
-/* 1) 地图 → 文件存在性 + data 属性一致 */
+/* 1) 地图 → 文件存在性 + data 属性一致（中英双站镜像） */
 for (const it of map) {
-  const p = path.join(ROOT, it.file);
-  if (!fs.existsSync(p)) { console.log('✗ 地图文件缺失:', it.file); bad++; continue; }
-  const src = fs.readFileSync(p, 'utf8');
-  const attr = it.id.startsWith('quiz-') ? 'data-quiz' : 'data-topic';
-  const m = src.match(new RegExp(attr + '="([^"]+)"'));
-  if (!m || m[1] !== it.id) { console.log('✗ ' + it.file + ' 的 ' + attr + ' = ' + (m ? m[1] : '缺失') + '，期望 ' + it.id); bad++; }
+  for (const [dir, tag] of [['', '中文'], ['en/', '英文']]) {
+    const f = dir + it.file;
+    const p = path.join(ROOT, f);
+    if (!fs.existsSync(p)) { console.log('✗ ' + tag + '站文件缺失:', f); bad++; continue; }
+    const src = fs.readFileSync(p, 'utf8');
+    const attr = it.id.startsWith('quiz-') ? 'data-quiz' : 'data-topic';
+    const m = src.match(new RegExp(attr + '="([^"]+)"'));
+    if (!m || m[1] !== it.id) { console.log('✗ ' + f + ' 的 ' + attr + ' = ' + (m ? m[1] : '缺失') + '，期望 ' + it.id); bad++; }
+  }
 }
 
 /* 2) 所有页面 → 跨页链接解析 */
@@ -61,9 +64,10 @@ for (const p of pages) {
 
 /* 3) 地图未引用的 html（提示） */
 const mapped = new Set(map.map(x => x.file));
+map.forEach(x => mapped.add('en/' + x.file));
 for (const rel of used) {
   if (rel.startsWith('_build/')) continue;
-  if (rel === 'index.html' || rel === 'glossary/index.html') continue;
+  if (rel === 'index.html' || rel === 'glossary/index.html' || rel === 'en/index.html' || rel === 'en/glossary/index.html') continue;
   if (!mapped.has(rel)) console.log('⚠ 未被课程地图引用的页面:', rel);
 }
 

@@ -1,0 +1,310 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Knowledge Distillation · LLM Interactive Course</title>
+<script>try{if(localStorage.getItem('lt.theme')==='light')document.documentElement.dataset.theme='light'}catch(e){}</script>
+<link rel="stylesheet" href="../../assets/katex/katex.min.css">
+<link rel="stylesheet" href="../../assets/course.css">
+</head>
+<body data-topic="m4-04" data-module="4">
+<div class="lt-shell">
+  <aside class="lt-sidebar" id="lt-sidebar"></aside>
+  <div class="lt-sidebar-scrim" id="lt-scrim"></div>
+  <main class="lt-main">
+    <header class="lt-topbar" id="lt-topbar"></header>
+    <div class="lt-body">
+      <article class="lt-article" id="lt-article">
+
+        <div class="hero">
+          <div class="hero-band">
+            <div class="hero-kicker">Module 4 · Reasoning &amp; Inference · Lesson 30</div>
+            <h1>Knowledge Distillation</h1>
+            <div class="hero-sub">The teacher gives not a right/wrong label but “how likely each option is” — that dark knowledge is what’s to be learned.</div>
+            <div class="hero-en">Knowledge Distillation · Soft labels, KL direction &amp; on-policy distillation</div>
+          </div>
+          <div class="hero-body">
+            <div class="co co-intuition"><span class="co-tag">In a nutshell</span><p>A hard label says only “this is a cat”; the teacher’s soft distribution also says “a bit like a dog, a little like a fox, nothing at all like a car”. <strong>This relative relationship — “what it resembles and by how much” — is the dark knowledge</strong>. Having the student imitate the whole distribution teaches far more than memorizing a single answer.</p></div>
+            <div class="co co-note"><span class="co-tag">Prerequisites</span><p><a href="m1-09-sft.html">Supervised Fine-tuning (SFT)</a> (teaching behavior with demonstration data) + <a href="m3-06-rlvr.html">RLVR</a> (verifiable rewards). Distillation can happen during the SFT stage, or be used to transfer reasoning ability.</p></div>
+            <div class="co co-analogy"><span class="co-tag">Think of it like</span><p>Like an old chef training an apprentice: tell the apprentice only “this dish is braised pork” and he learns a name; let him taste it and tell him “seven parts like braised pork, two parts like Dongpo pork, one part like sweet-and-sour ribs”, and he grasps the family tree of seasonings. The soft label is that taste test.</p></div>
+          </div>
+        </div>
+
+        <h2>Soft labels: a probability table hides the relationships between classes</h2>
+        <p>Ordinary classification training uses one-hot labels: cat=1 and everything else 0. The teacher’s output, however, is a whole distribution: cat 0.83, dog 0.11, fox 0.04, car 0.001… These small non-zero probabilities aren’t noise but <strong>the teacher’s judgment of “similarity”</strong>. A student learning only one-hot squashes “dog” and “car” equally; learning the soft distribution, it knows “dog” should be closer to “cat” than “car” is.</p>
+        <p>In 2015 Hinton et al. wrote this down as the standard recipe: soften the teacher’s logits with a temperature-\(T\) softmax so the student fits both the soft targets and the true labels:</p>
+        \[ \mathcal{L}=\alpha\cdot \mathrm{CE}\bigl(y,\,p_s\bigr)+(1-\alpha)\cdot T^2\cdot \mathrm{KL}\bigl(p_t^{T}\,\|\,p_s^{T}\bigr) \]
+        <p>Here \(p_t^T=\mathrm{softmax}(z_t/T)\) is the teacher’s soft target and \(p_s^T\) is the student’s prediction at the same temperature. The \(T^2\) factor keeps the gradient magnitude roughly constant when you change the temperature; \(\alpha\) balances “learning the true labels” against “learning the teacher”.</p>
+
+        <div class="widget" id="w1">
+          <div class="w-head"><span class="w-label">Interactive · Soft-label lab</span><span class="w-note">Drag temperature T · train two students and compare</span></div>
+          <div class="w-body"></div>
+          <div class="w-foot">How to read: <b>the hard-label student ends up as a single spike (cat≈100%)</b>; the soft-label student learns a sloped curve — dog and fox keep sensible probabilities. The higher the temperature, the flatter the teacher’s target and the more spread out the “similarity” the student learns.</div>
+        </div>
+
+        <details class="reveal">
+          <summary>Take a guess: the higher the temperature T, does the student learn more “knowledge”?</summary>
+          <p>No. Temperature only <strong>flattens</strong> the teacher’s distribution, exposing the small probabilities the large logit was hiding. With T too low the soft target is about the same as one-hot and the dark knowledge never surfaces; with T too high the distribution approaches uniform and even the main signal “cat matters most” is diluted. The usual T is between 2 and 4 (vision tasks often 2–5, language models depending on logit scale), tuned on a validation set.</p>
+        </details>
+
+        <h2>Temperature: squeezing the dark knowledge out of the tail of the distribution</h2>
+        <p>Why do we need temperature? Because the teacher is often “overconfident”: when the top logit is far above the runner-up, softmax leaves the second place at a few parts in a thousand, the soft target is nearly indistinguishable from one-hot, and the student learns no similarity. Dividing by \(T\) shrinks the logit gaps, lifts the tail, and <strong>makes the relative relationships between classes visible</strong>.</p>
+        <p>A higher temperature isn’t always better either. As \(T\to\infty\) all classes trend toward uniform and the student only learns “everything is the same”, losing all rank information. So temperature is like the concentration of a developer fluid: too low and you can’t see the shadows, too high and the whole photo grays out. In practice the soft-target loss and the hard-label loss are mixed: the hard label keeps the student “from going off the rails”, the soft target teaches it “the relationships”.</p>
+        <div class="co co-math"><span class="co-tag">A note on scale</span><p>Different models have very different logit scales: the same “T=3” might be just right on one model and already flatten the distribution to uniform on another. When doing distillation, plot the teacher’s distribution at a few T values before fixing the temperature — don’t just copy the number from a paper.</p></div>
+
+        <h2>Three ways to distill a language model</h2>
+        <p>In the LLM era the word “distillation” covers three quite different pipelines:</p>
+        <ul>
+          <li><strong>Vocabulary-level logits distillation:</strong> align the teacher’s and student’s next-token distributions at every position and minimize KL. The richest signal, but it requires a shared tokenizer and access to the teacher’s logits, and is expensive in both storage and compute.</li>
+          <li><strong>Sequence-level distillation:</strong> have the teacher generate responses and the student do SFT on that text. Text is all you need, not the teacher’s internal probabilities; the simplest to engineer and the most scalable. DeepSeek-R1’s distillation to small models and the Gemma family’s distillation from larger teachers both follow this route (the exact recipes weight and filter things differently).</li>
+          <li><strong>Chain-of-thought distillation:</strong> the teacher gives not just the answer but the full reasoning process, and the student learns “how to think”. This is the main way to transfer a large model’s reasoning ability to a small one; the risk is that the teacher’s mistaken steps get learned too.</li>
+        </ul>
+        <p>The three routes can stack: start with sequence-level data as the base, refine with logits distillation, and finally top up reasoning with CoT data. Which to choose depends on what you have on hand (teacher logits? a generation budget?), how small the student is, and whether the goal is “to resemble the teacher” or “to solve problems”.</p>
+
+        <div class="widget" id="w3">
+          <div class="w-head"><span class="w-label">Interactive · Distillation-pipeline comparison</span><span class="w-note">Click “Next” to step through each</span></div>
+          <div class="w-body"></div>
+          <div class="w-foot">How to read: <b>the four routes differ in “information / cost / risk”</b>. None is absolutely best — only whether it matches your data, compute, and goal.</div>
+        </div>
+
+        <h2>The direction of KL: forward covers, reverse locks on</h2>
+        <p>KL divergence is asymmetric: \(\mathrm{KL}(p\|q)\neq \mathrm{KL}(q\|p)\). In distillation this asymmetry isn’t a mathematical nicety but <strong>two completely different learning personalities</strong>.</p>
+        <ul>
+          <li><strong>Forward KL: \(\mathrm{KL}(p_t\|p_s)=\sum_x p_t\log\frac{p_t}{p_s}\)</strong>, with the expectation taken over the teacher’s distribution. As long as the teacher assigns probability somewhere (\(p_t&gt;0\)), the student can’t set it to 0, or \(\log\) blows up. The result: the student <strong>covers all the teacher’s peaks as best it can</strong> (mode-covering), spreading its probability wider rather than missing any place the teacher thinks possible.</li>
+          <li><strong>Reverse KL: \(\mathrm{KL}(p_s\|p_t)=\sum_x p_s\log\frac{p_s}{p_t}\)</strong>, with the expectation taken over the student’s distribution. The student is responsible only for where it assigns probability: it can <strong>ignore some of the teacher’s peaks</strong>, but it must never scatter probability where it has mass and the teacher is near zero. The result: the student tends to <strong>lock onto one peak</strong> (mode-seeking), giving up the parts it can’t cover.</li>
+        </ul>
+        <p>Standard Hinton distillation uses forward KL (the teacher as the target). But in generative language models the teacher’s distribution has a very long tail and the student’s capacity is limited, so forward KL forces the student to cover low-probability regions it can never learn, blurring the main peak instead. Some LLM distillation efforts (like MiniLLM) therefore switch to reverse KL, focusing the student on the teacher’s high-probability modes. The cost is that the student may learn only part of the teacher’s ability — exactly the trade-off between “covering” and “locking on”.</p>
+
+        <div class="widget" id="w2">
+          <div class="w-head"><span class="w-label">Interactive · Forward KL vs reverse KL</span><span class="w-note">Toggle direction · click “Train 100 steps”</span></div>
+          <div class="w-body"></div>
+          <div class="w-foot">How to read: <b>the teacher has two peaks and the student can only fit one Gaussian</b>. Forward KL pulls the student wider and covers both peaks (putting probability in the middle too); reverse KL shrinks onto one peak and gives up the other. An illustrative experiment where the student is deliberately restricted to a single peak so the direction difference is visible.</div>
+        </div>
+
+        <h2>On-policy distillation: let the student make mistakes and correct them</h2>
+        <p>Sequence-level distillation has a hidden problem: at training time the student sees <strong>prefixes the teacher wrote</strong> (teacher forcing), but at inference time it sees <strong>prefixes it wrote itself</strong>. Once the student takes one wrong step, the following context enters a state never seen during training, and the error snowballs. This is <strong>exposure bias</strong>.</p>
+        <p><strong>On-policy distillation</strong> does it differently: let the student generate its own trajectories, then have the teacher assign a distribution at every position along these “states the student walked into itself”, and the student corrects on the spot. This aligns the training distribution with the inference distribution, so the student learns not only “how to continue from a correct prefix” but also “how to recover once it’s gone off”. Work like GKD studied this route systematically and found that on-policy data combined with forward KL or a generalized JSD clearly beats pure off-policy.</p>
+        <p>The cost is high: every segment the student generates needs a full forward pass by the teacher; and the teacher may itself be unsure on the odd prefixes the student writes, so its signal isn’t necessarily reliable. So in practice you trade off “the on-policy ratio, sequence length, and number of teacher calls”, and the common approach is to mix teacher-generated and student-generated data.</p>
+        <p>Seen another way, on-policy distillation actually stands at the boundary between supervised and reinforcement learning: unlike RL it doesn’t use only a scalar reward but gets the teacher’s full per-position distribution; and unlike ordinary SFT it doesn’t imitate a fixed trajectory but lets the student explore states itself. Precisely for this reason it’s often used to “consolidate ability after RL” — first teach the student the good behaviors exploration found using on-policy data, then decide whether to keep running RL.</p>
+
+        <div class="widget" id="w4">
+          <div class="w-head"><span class="w-label">Interactive · The compounding of exposure bias</span><span class="w-note">Drag the per-step accuracy · see how much is left after 20 steps</span></div>
+          <div class="w-body"></div>
+          <div class="w-foot">How to read: <b>95% per step looks high, but the chance of being right for 20 straight steps is only a bit over 30%</b>. Off-policy training has seen only the “all-correct prefix” line, while at inference it faces these increasingly drifting states; on-policy distillation is about pulling training onto the drifted states too.</div>
+        </div>
+
+        <h2>In production: when distillation helps and when it hits its ceiling</h2>
+        <p>Distillation’s most direct use is <strong>cost reduction</strong>: compress a large model’s ability into a small one for lower latency, less VRAM, and cheaper per-call cost. It’s also a means of “capability transfer”: teach a small model the reasoning model’s long CoT so it acquires a similar problem-decomposition habit without RL.</p>
+        <p>Keep it distinct from the other two compression techniques: <strong>quantization</strong> keeps the same parameters but stores them in fewer bits; <strong>pruning</strong> deletes some weights or structure; <strong>distillation</strong> swaps in a smaller student model retrained on the teacher’s outputs. The three can stack: distill a small model first, then quantize it to 4 bits, and deployment cost drops further still.</p>
+        <p>But it has clear ceilings. The first is the <strong>capacity gap</strong>: too small a student can’t hold the teacher’s distribution no matter how rich it is; the second is <strong>teacher noise</strong>: the teacher’s mistaken steps and overconfident soft targets get learned too; the third is <strong>distribution coverage</strong>: in domains the training data never covered, the student doesn’t automatically know just by being “like the teacher”. Finally there’s cost: on-policy distillation calls the teacher repeatedly, and the token bill may be higher than you expect.</p>
+
+        <div class="co co-prod"><span class="co-tag">In production</span><p>When doing LLM distillation, ask three questions first: <b>who’s the teacher, how big is the student, what’s the goal</b>. If you want “to resemble the teacher”, use logits distillation + forward KL; if you want “to solve problems”, use CoT data + outcome filtering; if you want “cheap and usable”, start with sequence-level SFT. Before shipping, don’t look only at “agreement with the teacher” — look at downstream tasks, long-tail inputs, and safety: the student may perfectly imitate the teacher’s flaws.</p></div>
+        <div class="co co-pitfall"><span class="co-tag">Common pitfall</span><p>Doing “distillation” with one-hot data is just ordinary SFT — don’t conflate the two; copying a paper’s temperature without checking your own model’s logit scale; setting the on-policy ratio too high so the teacher gives noisy signal on prefixes the student dragged it into, which teaches the student worse. There’s also a legal pitfall: the teacher’s outputs may be restricted by terms of use, so confirm the license before commercial use.</p></div>
+
+        <div class="recap">
+          <h3>Key takeaways</h3>
+          <ul>
+            <li>Soft labels carry the dark knowledge of “class similarity”, far more than one-hot; distillation is about making the student fit the whole distribution.</li>
+            <li>Temperature flattens the teacher’s distribution and exposes the tail; too low learns no relationships, too high loses the ranking, and T≈2–4 is common.</li>
+            <li>Three routes to distill an LLM: vocabulary-level logits, sequence-level SFT, chain-of-thought distillation; they can be stacked.</li>
+            <li>Forward KL(teacher‖student) is mode-covering, forcing the student to cover all peaks; reverse KL is mode-seeking, allowing it to give up peaks it can’t cover.</li>
+            <li>On-policy distillation lets the student take the teacher’s corrections on its own states, easing exposure bias, but the teacher-call cost is high.</li>
+            <li>Distillation’s ceiling is bounded by student capacity, teacher noise, and data coverage; don’t mistake “like the teacher” for “better than the teacher”.</li>
+          </ul>
+        </div>
+
+        <div class="quiz" id="q1">
+          <div class="w-head"><span class="w-label">Self-check · 4 questions</span></div>
+          <div class="w-body"></div>
+        </div>
+
+      </article>
+      <aside class="lt-toc" id="lt-toc"></aside>
+    </div>
+    <nav class="lt-pager" id="lt-pager"></nav>
+  </main>
+</div>
+<script src="../../assets/katex/katex.min.js"></script>
+<script src="../../assets/katex/auto-render.min.js"></script>
+<script src="../../assets/course.js"></script>
+<script>
+/* ============ w1 Soft-label lab ============ */
+LT.widget('w1', function (root) {
+  var body = root.querySelector('.w-body');
+  var TOK = ['cat', 'dog', 'fox', 'car', 'tree', 'fish', 'bird', 'cup'];
+  var TEACHER = [4.0, 2.0, 1.0, -1.0, -1.5, -2.0, -2.5, -3.0];
+  var INIT = [0.8, 0.6, 0.4, -0.3, -0.6, -0.8, -1.0, -1.2];
+  var T = 3;
+  var zHard = INIT.slice(), zSoft = INIT.slice(), trained = 0;
+  var sT = LT.range({ label: 'Temperature T', min: 1, max: 6, step: 0.5, value: T, fmt: function (v) { return v.toFixed(1); }, oninput: function (v) { T = v; reset(); } });
+  body.appendChild(sT.el);
+  var btnRow = LT.h('div', { class: 'flexrow', style: { marginTop: '8px' } });
+  btnRow.appendChild(LT.btn('Train 400 steps', function () { train(400); }, { kind: 'primary' }));
+  btnRow.appendChild(LT.btn('Reset', function () { reset(); }));
+  body.appendChild(btnRow);
+  var host = LT.h('div', { style: { display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0,1fr))', gap: '12px', marginTop: '10px' } });
+  body.appendChild(host);
+  var readout = LT.h('div', { class: 'small', style: { marginTop: '8px', lineHeight: '1.7' } });
+  body.appendChild(readout);
+
+  function train(iters) {
+    for (var it = 0; it < iters; it++) {
+      var pH = LT.softmax(zHard, 1);
+      for (var i = 0; i < 8; i++) zHard[i] -= 1.2 * (pH[i] - (i === 0 ? 1 : 0));
+      var pT = LT.softmax(TEACHER, T), pS = LT.softmax(zSoft, 1);
+      for (var j = 0; j < 8; j++) zSoft[j] -= 1.2 * (pS[j] - pT[j]);
+    }
+    trained += iters;
+    draw();
+  }
+  function reset() { zHard = INIT.slice(); zSoft = INIT.slice(); trained = 0; draw(); }
+  function panel(title, color, probs) {
+    var col = LT.h('div');
+    col.appendChild(LT.h('div', { class: 'small', style: { fontWeight: '600', marginBottom: '6px' } }, title));
+    var hb = LT.h('div', { class: 'hbars' });
+    var mx = Math.max.apply(null, probs);
+    for (var i = 0; i < 8; i++) {
+      hb.appendChild(LT.h('div', { class: 'hb' },
+        LT.h('span', { class: 'small' }, TOK[i]),
+        LT.h('i', { style: { width: (probs[i] / mx * 100).toFixed(1) + '%', background: color } }),
+        LT.h('b', { class: 'small' }, (probs[i] * 100).toFixed(0) + '%')));
+    }
+    col.appendChild(hb);
+    return col;
+  }
+  function draw() {
+    var pT = LT.softmax(TEACHER, T), pHard = LT.softmax(zHard, 1), pSoft = LT.softmax(zSoft, 1);
+    host.innerHTML = '';
+    host.appendChild(panel('Teacher soft target (T=' + T.toFixed(1) + ')', LT.C.amber, pT));
+    host.appendChild(panel('Hard-label student (one-hot)', LT.C.slate, pHard));
+    host.appendChild(panel('Soft-label student', LT.C.green, pSoft));
+    var klH = 0, klS = 0;
+    for (var i = 0; i < 8; i++) {
+      klH += pT[i] * Math.log(pT[i] / Math.max(1e-9, pHard[i]));
+      klS += pT[i] * Math.log(pT[i] / Math.max(1e-9, pSoft[i]));
+    }
+    readout.innerHTML = 'Trained <b>' + trained + '</b> steps | KL to the teacher soft target: hard-label student <b>' + klH.toFixed(2) + '</b>, soft-label student <b style="color:var(--hue)">' + klS.toFixed(2) + '</b>' +
+      '<br>The hard label learns only “cat=1”, squashing dog/fox to 0 indiscriminately; the soft label learns <b>a sloped similarity</b>. The higher the temperature, the flatter the teacher target and the flatter the distribution the student learns — this is the developing process of “dark knowledge”.';
+  }
+  draw();
+});
+
+/* ============ w2 Forward KL vs reverse KL ============ */
+LT.widget('w2', function (root) {
+  var body = root.querySelector('.w-body');
+  var N = 200, X = [], dx = 8 / (N - 1);
+  for (var i = 0; i < N; i++) X.push(-4 + i * dx);
+  function gauss(x, m, s) { return Math.exp(-0.5 * Math.pow((x - m) / s, 2)) / (s * Math.sqrt(2 * Math.PI)); }
+  var p0 = [], ps = 0;
+  X.forEach(function (x) { var v = 0.6 * gauss(x, -2.2, 0.45) + 0.4 * gauss(x, 2.2, 0.45); p0.push(v); ps += v; });
+  var P = p0.map(function (v) { return v / ps; });
+  var mu = -1.5, sigma = 1.2, steps = 0, dir = 0;
+  var seg = LT.seg(['Forward KL (covering)', 'Reverse KL (locking on)'], { onchange: function (v) { dir = v; reset(); } });
+  body.appendChild(seg.el);
+  var btnRow = LT.h('div', { class: 'flexrow', style: { marginTop: '8px' } });
+  btnRow.appendChild(LT.btn('Train 100 steps', function () { train(100); }, { kind: 'primary' }));
+  btnRow.appendChild(LT.btn('Reset', function () { reset(); }));
+  body.appendChild(btnRow);
+  var chartHost = LT.h('div', { style: { marginTop: '8px' } });
+  body.appendChild(chartHost);
+  var legendHost = LT.h('div'); body.appendChild(legendHost);
+  LT.legend(legendHost, [{ color: LT.C.amber, label: 'Teacher distribution (two peaks)' }, { color: LT.C.cyan, label: 'Student (single-peak Gaussian)' }]);
+  var readout = LT.h('div', { class: 'small', style: { marginTop: '6px', lineHeight: '1.7' } });
+  body.appendChild(readout);
+  var ch = LT.chart(chartHost, { h: 240, xr: [-4, 4], yr: [0, 1.0], xlabel: 'x', ylabel: 'density' });
+
+  function student(m, s) {
+    var q = X.map(function (x) { return gauss(x, m, s); });
+    var z = q.reduce(function (a, b) { return a + b; }, 0) || 1e-12;
+    return q.map(function (v) { return v / z; });
+  }
+  function lossF(m, s) { var q = student(m, s), L = 0; for (var i = 0; i < N; i++) L += P[i] * Math.log((P[i] + 1e-12) / (q[i] + 1e-12)); return L * dx; }
+  function lossR(m, s) { var q = student(m, s), L = 0; for (var j = 0; j < N; j++) if (q[j] > 1e-12) L += q[j] * Math.log(q[j] / (P[j] + 1e-12)); return L * dx; }
+  function loss(m, s) { return dir === 0 ? lossF(m, s) : lossR(m, s); }
+  function train(iters) {
+    var lrMu = 1.0, lrS = 2.0, h = 0.01;
+    for (var it = 0; it < iters; it++) {
+      var sg = Math.exp(Math.log(sigma));
+      var gm = (loss(mu + h, sg) - loss(mu - h, sg)) / (2 * h);
+      var gs = (loss(mu, Math.exp(Math.log(sg) + h)) - loss(mu, Math.exp(Math.log(sg) - h))) / (2 * h);
+      mu -= lrMu * gm;
+      sigma = Math.exp(Math.log(sigma) - lrS * gs);
+      sigma = Math.max(0.22, Math.min(2.4, sigma));
+      mu = Math.max(-3.4, Math.min(3.4, mu));
+    }
+    steps += iters;
+    draw();
+  }
+  function reset() { mu = -1.5; sigma = 1.2; steps = 0; draw(); }
+  function draw() {
+    var q = student(mu, sigma);
+    ch.clear();
+    ch.axes({ xticks: 4, yticks: 4, xfmt: function (v) { return v.toFixed(0); }, yfmt: function (v) { return v.toFixed(1); } });
+    var tp = X.map(function (x, i) { return [x, P[i]]; });
+    ch.area(tp, { color: LT.C.amber, alpha: 0.22 });
+    ch.line(tp, { color: LT.C.amber, width: 2 });
+    var sp = X.map(function (x, i2) { return [x, q[i2]]; });
+    ch.line(sp, { color: LT.C.cyan, width: 2.6 });
+    ch.vline(-2.2, { dash: [3, 3], color: LT.C.slate }); ch.vline(2.2, { dash: [3, 3], color: LT.C.slate });
+    readout.innerHTML = (dir === 0 ? '<b>Forward KL</b>: the student is pushed toward “covering both peaks”' : '<b>Reverse KL</b>: the student is pushed toward “locking onto one peak”') +
+      ' | trained ' + steps + ' steps | μ = <b>' + mu.toFixed(2) + '</b>, σ = <b>' + sigma.toFixed(2) + '</b> | loss = ' + loss(mu, sigma).toExponential(2) +
+      '<br>' + (dir === 0 ? 'The student widens and centers, at the cost of putting probability in the middle region too (where the teacher is actually near 0).' : 'The student shrinks onto the left peak and gives up the right one — it isn’t responsible for “places where it has no probability”.');
+  }
+  ch.setRedraw(draw);
+});
+
+/* ============ w3 Distillation-pipeline comparison ============ */
+(function () {
+  function flow(list) {
+    return list.map(function (x, i) { return (i ? '<span class="muted"> → </span>' : '') + '<span class="pill">' + x + '</span>'; }).join('');
+  }
+  LT.stepper('w3', {
+    steps: [
+      { label: '① Vocabulary-level logits distillation', html: '<p>Align the teacher’s and student’s next-token distributions at every token position and minimize KL. The richest signal — every position carries information about the whole vocabulary, not just one “correct answer”.</p><p class="small muted">Limits: must share a tokenizer; requires access to the teacher’s logits; high storage and transfer cost. Suited to compressing within “the same family, the same vocabulary”.</p>' + '<p class="mono small">' + flow(['Same prefix', 'Teacher logits', 'Student logits', 'Per-position KL']) + '</p>' },
+      { label: '② Sequence-level distillation (SFT)', render: function (st) { st.innerHTML = '<p>Have the teacher generate responses and the student treat that text as SFT data. Text is all you need, not the teacher’s internal probabilities; it can be batch-produced offline and scales best.</p><p class="small muted">This is also the real approach behind many “distilled small models”: essentially supervised fine-tuning on high-quality synthetic data. The downside is only “final text” as the signal, so it learns neither the teacher’s hesitation nor its similarities.</p>'; } },
+      { label: '③ Chain-of-thought distillation', render: function (st) { st.innerHTML = '<p>The teacher gives not just the answer but the full reasoning process; the student learns “how to think step by step”. DeepSeek-R1 distilling its long CoT to Qwen/Llama small models is exactly this route.</p><p class="small muted">The key is filtering: keep only trajectories that are correct and fluently written. The teacher’s mistaken steps, going in circles, and messy formatting get learned too.</p><p class="mono small">' + flow(['Problem', 'Teacher long CoT', 'Filter correct &amp; fluent', 'Student SFT']) + '</p>'; } },
+      { label: '④ On-policy distillation', render: function (st) { st.innerHTML = '<p>The student generates its own trajectories first, then the teacher assigns a per-position distribution along these “prefixes the student walked into itself”, and the student corrects on the spot. The training and inference distributions align, easing exposure bias.</p><p class="small muted">Cost: every student trajectory needs one teacher forward pass, so the token cost is high; the teacher may also be unsure on odd prefixes. Often mixed with off-policy data.</p><p class="mono small">' + flow(['Student generates', 'Teacher scores per position', 'Student updates', 'Generate again']) + '</p>'; } }
+    ]
+  });
+})();
+
+/* ============ w4 Exposure bias ============ */
+LT.widget('w4', function (root) {
+  var body = root.querySelector('.w-body');
+  var a = 0.95;
+  var sA = LT.range({ label: 'Per-step accuracy a', min: 0.90, max: 0.999, step: 0.001, value: a, fmt: function (v) { return (v * 100).toFixed(1) + '%'; }, oninput: function (v) { a = v; draw(); } });
+  body.appendChild(sA.el);
+  var chartHost = LT.h('div', { style: { marginTop: '8px' } });
+  body.appendChild(chartHost);
+  var readout = LT.h('div', { class: 'small', style: { marginTop: '6px' } });
+  body.appendChild(readout);
+  var ch = LT.chart(chartHost, { h: 220, xr: [1, 20], yr: [0, 1.05], xlabel: 'Generating continuously to token t', ylabel: 'Probability the prefix is still all-correct' });
+  function draw() {
+    ch.clear();
+    ch.axes({ xticks: 4, yticks: 4, xfmt: function (v) { return String(Math.round(v)); }, yfmt: function (v) { return (v * 100).toFixed(0) + '%'; } });
+    var pts = [];
+    for (var t = 1; t <= 20; t++) pts.push([t, Math.pow(a, t)]);
+    ch.line(pts, { color: LT.C.violet, width: 2.6 });
+    ch.hline(1, { dash: [5, 4], color: LT.C.slate, label: 'Off-policy training has seen only this line' });
+    ch.dot(20, Math.pow(a, 20), { color: LT.C.red, r: 5, ring: '#fff' });
+    readout.innerHTML = 'Per-step ' + (a * 100).toFixed(1) + '% correct → the probability of 20 straight all-correct steps ≈ <b style="color:var(--hue)">' + (Math.pow(a, 20) * 100).toFixed(1) + '%</b>. ' +
+      'At inference, once it reaches these “drifted” prefixes, an off-policy student has seen no similar state; on-policy distillation amounts to bringing these states into training too.';
+  }
+  ch.setRedraw(draw);
+});
+
+/* ============ Self-check ============ */
+LT.quiz('q1', { questions: [
+  { q: 'What is “dark knowledge”?', opts: ['Parameters in the teacher model that never get activated', 'The relative probabilities of the non-top classes in the teacher’s output distribution, encoding the similarity between classes', 'Unlabeled samples in the training data'], a: 1,
+    why: 'The small non-zero probabilities in the soft distribution — “dog 0.11, fox 0.04, car 0.001” — express the teacher’s judgment of similarity. One-hot throws all that away; a soft label passes it to the student.' },
+  { q: 'What is the behavioral difference between forward KL(teacher‖student) and reverse KL(student‖teacher)?', opts: ['The former is mode-covering (covers the teacher’s peaks); the latter is mode-seeking (locks onto one peak)', 'The two are completely equivalent, just written differently', 'The former works only for images, the latter only for text'], a: 0,
+    why: 'Forward KL takes its expectation over the teacher’s distribution, so where the teacher has probability the student can’t be 0, and the student covers all peaks as best it can; reverse KL takes its expectation over the student’s distribution, so the student can ignore some of the teacher’s peaks but must never scatter probability where it has mass and the teacher has none, hence its tendency to lock onto one peak.' },
+  { q: 'Why is on-policy distillation usually stronger than pure off-policy?', opts: ['Because it needs no teacher model', 'Because the student takes the teacher’s corrections on states it generated itself, so the training distribution is closer to the inference distribution and exposure bias is eased', 'Because it definitely needs no data at all'], a: 1,
+    why: 'Off-policy trains only on prefixes the teacher wrote, so at inference the student enters unseen states as soon as it errs; on-policy lets the student walk itself and the teacher assign distributions on its states, which amounts to teaching “how to pull back once you’ve drifted”. The cost is that the teacher must forward-pass the student’s trajectories repeatedly, which is expensive.' },
+  { q: 'When using temperature T for soft labels, what happens if T is set too high?', opts: ['The teacher’s distribution trends toward uniform, the ranking between classes is diluted, and the student learns no useful signal', 'The student will definitely overfit', 'Temperature affects only inference speed, not the distribution'], a: 0,
+    why: 'The larger T is, the flatter the softmax; at T→∞ all classes approach uniform and the teacher’s main signal “cat matters most” is gone too. Temperature must be tuned to the model’s logit scale, commonly 2–4, and higher isn’t better.' }
+]});
+</script>
+</body>
+</html>

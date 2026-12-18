@@ -1,0 +1,323 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>In-Context Learning ICL · LLM Interactive Course</title>
+<script>try{if(localStorage.getItem('lt.theme')==='light')document.documentElement.dataset.theme='light'}catch(e){}</script>
+<link rel="stylesheet" href="../../assets/katex/katex.min.css">
+<link rel="stylesheet" href="../../assets/course.css">
+</head>
+<body data-topic="m7-01" data-module="7">
+<div class="lt-shell">
+  <aside class="lt-sidebar" id="lt-sidebar"></aside>
+  <div class="lt-sidebar-scrim" id="lt-scrim"></div>
+  <main class="lt-main">
+    <header class="lt-topbar" id="lt-topbar"></header>
+    <div class="lt-body">
+      <article class="lt-article" id="lt-article">
+
+        <div class="hero">
+          <div class="hero-band">
+            <div class="hero-kicker">Module 7 · Applied LLMs · Lesson 36</div>
+            <h1>In-Context Learning</h1>
+            <div class="hero-sub">Not a single weight changes — drop a few examples into the prompt and the model “learns” a new task. How does that work, and why is it unreliable?</div>
+            <div class="hero-en">In-Context Learning · zero-shot, few-shot, and the fragility of example order</div>
+          </div>
+          <div class="hero-body">
+            <div class="co co-intuition"><span class="co-tag">In a nutshell</span><p><strong>In-context learning (ICL)</strong> is just stuffing a “task spec + a few examples” into the context and letting the model infer, within this one forward pass, what to do. Not one line of the weights ever changes.</p></div>
+            <div class="co co-note"><span class="co-tag">Prerequisites</span><p>How attention in <a href="m1-02-transformer.html">Transformer Architecture</a> reads the context, and the “really changing the weights” kind of learning in <a href="m1-09-sft.html">Supervised Fine-Tuning (SFT)</a> — this lesson is its exact opposite.</p></div>
+            <div class="co co-analogy"><span class="co-tag">Think of it like</span><p>A teacher handing you three worked examples just before an exam: you didn’t get any smarter, but you instantly know what format this one expects and what kind of answer to give. Once you hand in your paper the examples are taken away — next time it’s a different set, and you have to look again.</p></div>
+          </div>
+        </div>
+
+        <h2>The phenomenon: a frozen model, so why does one look do it?</h2>
+        <p>In 2020, the GPT-3 paper “Language Models are Few-Shot Learners” put a counterintuitive phenomenon on the table: the same pretrained model, with no fine-tuning at all, could handle translation, arithmetic, and word rearrangement — tasks it had never been specifically trained on — just from a one-line task description and a few “input → output” examples in the prompt. Earlier GPT-2 showed hints of this, but once scale arrived, the ability suddenly became useful.</p>
+        <p>The key is where the “learning” happens. Fine-tuning changes the model’s parameters, so the learned ability stays in the weights and is still there on the next request; ICL changes nothing, and all the information lives only in this one context — gone the moment the request ends. So the more accurate statement is: <strong>the model doesn’t learn the task, it infers the task from the context</strong>. The context is a temporary whiteboard; the examples are what’s written on it, and erasing the board wipes them out.</p>
+        <p>This also explains ICL’s cost structure: the more examples, the longer the prompt, and the more you pay per request in tokens and latency; what you get in return is “zero training, immediate effect”. To try a new task you don’t need to prepare thousands of rows and run a training pass — five examples and you can see the result. That’s why it’s the default opening move at the application layer.</p>
+        <table class="tbl">
+          <tr><th>Dimension</th><th>In-context learning (ICL)</th><th>Supervised fine-tuning (SFT)</th></tr>
+          <tr><td>Weights</td><td>Unchanged</td><td>Updated</td></tr>
+          <tr><td>Data form</td><td>A few examples in the prompt</td><td>Hundreds to thousands of training samples</td></tr>
+          <tr><td>Scope of effect</td><td>This request only</td><td>Persistent, benefits every request</td></tr>
+          <tr><td>Main cost</td><td>Extra input tokens every request</td><td>One-time training + inference</td></tr>
+          <tr><td>Good for</td><td>Quickly trying tasks, locking format, temporary style</td><td>Stable behavior, domain adaptation, complex skills</td></tr>
+        </table>
+
+        <h2>The prompting ladder: zero-shot, few-shot, chain-of-thought</h2>
+        <p>ICL isn’t a switch, it’s a ladder — each rung up hands the model a bit more scaffolding:</p>
+        <ul>
+          <li><strong>Zero-shot</strong>: just the instruction, e.g. “Translate this sentence into French”. It relies on the model having seen similar tasks during instruction tuning, and the format is the most prone to drift.</li>
+          <li><strong>Few-shot</strong>: attach a few complete input–output pairs after the instruction. The examples pin down three things at once — the label space (it can only answer “positive/negative”), the output format (emit a single word), and the decision boundary (what kind of text counts as positive).</li>
+          <li><strong>Chain-of-thought (CoT)</strong>: don’t just give the answer — write out the reasoning, or ask the model to “think step by step first, then give the conclusion”. For multi-step arithmetic, logic, and tasks that need decomposition, this rung usually does more than adding ten more examples.</li>
+        </ul>
+        <p>The ladder isn’t “higher is better”. Force CoT onto a simple classification task and the model may drag a one-line answer into three paragraphs of reasoning — the cost goes up and it easily derails in the middle; give a complex multi-hop question only zero-shot and the model often “jumps straight to it” and guesses wrong. Which rung to pick depends on how much intermediate computation the task needs.</p>
+
+        <div class="widget" id="w2">
+          <div class="w-head"><span class="w-label">Interactive · Prompting ladder comparison</span><span class="w-note">Toggle the three prompting styles and see the difference on the same task</span></div>
+          <div class="w-body"></div>
+          <div class="w-foot">How to read: <strong>each rung up trades more context for steadier output</strong>; the price is tokens, latency, and more details that can be led astray.</div>
+        </div>
+
+        <h2>Why it works: two explanations, one engineering takeaway</h2>
+        <p>Why ICL happens is still an open question in the field, but there are two useful lenses.</p>
+        <p><strong>Lens one: implicit task inference.</strong> The model has seen a huge number of “tasks” during pretraining, and the examples act like a tiny task spec that positions the current request within some already-seen task distribution. The label words themselves are clues: the moment “positive/negative” appear, the model is pushed into the sentiment-classification region. This lens explains why the <em>format</em> and <em>label space</em> of the examples often matter more than whether the labels are right — Min et al. 2022 found that randomly shuffling example labels didn’t hurt many tasks as much as expected, yet change the input distribution or the format and performance flips immediately.</p>
+        <p><strong>Lens two: an “implicit gradient” inside the forward pass.</strong> Some work approximates the Transformer’s attention circuits as a single step of gradient descent: the examples look like a temporary linear model built on the fly, and the forward pass amounts to one optimization step on that little model. At the same time, mechanistic-interpretability research has found “induction heads” doing something similar — see “AB…A” and predict “B”. These circuits let the model copy, align, and complete patterns in-context.</p>
+        <p>No need to pick a side. For practitioners, both lenses point to the same conclusion: <strong>examples define what the task “looks like”, not just a few correct answers</strong>. The format you give, the label words, the example distribution, even the delimiters — all take part in the task inference. When you write a prompt, these matter as much as the example content.</p>
+
+        <h2>Fragility: order, labels, and format — three soft spots</h2>
+        <p>ICL’s most surprising trait is its sensitivity to <strong>example order</strong>. Lu et al. 2022 titled their paper bluntly: “Fantastically Ordered Prompts and Where to Find Them” — the same batch of examples, just rearranged, can swing accuracy by dozens of percentage points on one model. The cause is usually attributed to a few biases: recency bias (trusting the last examples seen), majority-label bias (leaning toward whichever label is most common among the examples), and common-token bias (preferring words that are frequent in training).</p>
+        <p>The second soft spot is <strong>label flipping</strong>. Deliberately flip the label on the last example and the model may follow the last one, or — because the examples now contradict each other — grow hesitant, start explaining, or just copy the wrong label. The fewer the examples and the more unfamiliar the task, the bigger this effect. The third is <strong>format drift</strong>: change the delimiter from a colon to an arrow, change a label from “positive” to “positive sentiment”, swap the option order, and the output may go from one clean word to a whole paragraph of explanation.</p>
+        <details class="reveal">
+          <summary>Take a guess: if you completely shuffle the order of the same set of examples, will the model’s accuracy change?</summary>
+          <p>Yes, and it can become very noticeable with small models or few examples. Example order changes the model’s prior over “which label is more likely”, and recency bias gives the last one or two examples more weight. The engineering countermeasure isn’t to hunt for a “magic order” but to <strong>try several orders and take a vote or an average</strong>, and to treat order as an experimental variable that must be pinned down — otherwise the gains you “tune out” of a prompt may just be noise from a different ordering.</p>
+        </details>
+        <p>Build a few-shot prompt yourself and see how the number of examples, their order, and their labels change the “model output”:</p>
+
+        <div class="widget" id="w1">
+          <div class="w-head"><span class="w-label">Interactive · few-shot builder</span><span class="w-note">Drag example count · change order · flip the last label</span></div>
+          <div class="w-body"></div>
+          <div class="w-foot">How to read: <strong>the output isn’t a computed “correct” answer — it’s pushed out by the statistical features of the examples</strong>: the most recent one, the majority label, and whether the examples contradict each other all rewrite the result.</div>
+        </div>
+
+        <p>Let’s quantify “order sensitivity”: below we fix the same set of six examples and just enumerate six permutations, watching how the positive probability moves:</p>
+
+        <div class="widget" id="w3">
+          <div class="w-head"><span class="w-label">Interactive · Example-order sensitivity</span><span class="w-note">Fixed examples, only the order changes · bar height = the model’s probability of “positive”</span></div>
+          <div class="w-body"></div>
+          <div class="w-foot">How to read: <strong>same data, same task, yet the answer can cross the 0.5 boundary</strong>; that’s why prompt evaluation must fix the order, or average over several orders.</div>
+        </div>
+
+        <h2>Choosing examples: from hand-picking to dynamic retrieval</h2>
+        <p>The most naive approach is to hand-write a few representative examples. It suits simple tasks with a small label space, but you soon hit two problems: the examples don’t cover enough, and different queries need different examples.</p>
+        <p>The more mature approach is <strong>dynamic few-shot</strong>: store a batch of labeled examples as a vector store, and for each query first retrieve the k most similar ones and splice them into the prompt. This is the same mechanism as the retrieval in <a href="m7-02-embeddings.html">Embeddings &amp; Retrieval Models</a>. It’s usually steadier than fixed examples because the examples share more vocabulary and syntax with the current input; but it can backfire — if the retrieved examples are all one label, the model gets dragged by majority-label bias, so in practice you often do a mixed pick of “similarity + label balance”.</p>
+        <p>When picking examples, watch four things: <strong>diversity</strong> (cover different phrasings, not five synonymous sentences), <strong>label balance</strong> (don’t let one class dominate), <strong>difficulty</strong> (include a few easily-confused boundary cases), and <strong>format consistency</strong> (the examples’ punctuation, capitalization, and delimiters must exactly match the expected output). More examples isn’t always better: past a certain point the returns diminish while token cost and order noise rise.</p>
+        <div class="co co-idea"><span class="co-tag">A useful idea</span><p>Treat examples as a “training set”, not decoration: hold out a small validation set first, then compare different example combinations on it. You’ll find that example selection is itself a miniature exercise in model selection.</p></div>
+
+        <h2>In production: a checklist for ICL prompts</h2>
+        <p>When real teams put ICL into production, they rely not on “this prompt feels good” but on a reproducible review process:</p>
+        <ul>
+          <li><strong>Instructions first</strong>: state role, task, and output format in one line; use a schema constraint where you can rather than begging in natural language.</li>
+          <li><strong>Start with 3–8 examples</strong>: fewer first, then more, changing one variable at a time; record the example count and order.</li>
+          <li><strong>Clear delimiters</strong>: use <code>###</code>, <code>&lt;example&gt;</code>, or a fixed prefix to separate instruction, examples, and the input to process, reducing the “treating data as instructions” confusion.</li>
+          <li><strong>Parseable output</strong>: require only a label or JSON; add a fallback for parse failures in production — don’t assume the model always obeys.</li>
+          <li><strong>Robustness-test the order</strong>: run at least 3 random orders and watch the metric variance; if it’s large, go to an order ensemble.</li>
+          <li><strong>Version control</strong>: put prompts in git and review them alongside code; run the regression set on every change.</li>
+        </ul>
+        <div class="co co-prod"><span class="co-tag">In production</span><p>One support-classification team’s lesson is telling: offline they tuned a fixed-order few-shot set from 88% to 93% accuracy, but in production it fell back to 89%. The reason was that the online query distribution had shifted, so the fixed examples no longer matched real inputs. After switching to “retrieve examples per query + label balance”, offline rose only to 92%, yet online held steady at 92%. <strong>Offline-optimal isn’t online-optimal — examples must track the input distribution.</strong></p></div>
+        <div class="co co-pitfall"><span class="co-tag">Common pitfall</span><p>Writing one or two example labels wrong and expecting the model to “correct itself” — most of the time it faithfully copies the mistake you gave it. Examples are demonstrations, not discussions; to teach boundaries, use hard examples with correct labels, not deliberately wrong ones.</p></div>
+        <div class="co co-warn"><span class="co-tag">Security note</span><p>Examples and user input share a single token channel. If examples come from untrusted sources (user uploads, web scraping), instructions can be hidden inside them. ICL’s convenience and the risk of prompt injection are two sides of the same coin — see <a href="m7-05-injection.html">Prompt Injection &amp; Security</a>.</p></div>
+
+        <div class="recap">
+          <h3>Key takeaways</h3>
+          <ul>
+            <li>ICL doesn’t change weights; it infers the task from context — the ability comes with the request and leaves with it.</li>
+            <li>The prompting ladder: zero-shot → few-shot → CoT; each rung trades more context for steadier output, and higher isn’t better.</li>
+            <li>Two explanations — implicit task inference and implicit gradient — both point to: examples define the shape of the task, not just the answers.</li>
+            <li>Three soft spots: example order, label flipping, format drift; order sensitivity can be hedged with a multi-order vote.</li>
+            <li>Example selection is moving from hand-picking to retrieval: similarity + label balance resists distribution shift better than fixed examples.</li>
+            <li>In production, manage prompts like code: versions, regression sets, parse fallbacks, injection defenses.</li>
+          </ul>
+        </div>
+
+        <div class="quiz" id="q1">
+          <div class="w-head"><span class="w-label">Self-check · 3 questions</span></div>
+          <div class="w-body"></div>
+        </div>
+
+      </article>
+      <aside class="lt-toc" id="lt-toc"></aside>
+    </div>
+    <nav class="lt-pager" id="lt-pager"></nav>
+  </main>
+</div>
+<script src="../../assets/katex/katex.min.js"></script>
+<script src="../../assets/katex/auto-render.min.js"></script>
+<script src="../../assets/course.js"></script>
+<script>
+/* ============ w2 prompting ladder comparison ============ */
+LT.widget('w2', function (root) {
+  var body = root.querySelector('.w-body');
+  var data = [
+    {
+      name: 'Zero-shot',
+      prompt: 'Judge the sentiment of the review below. Output only “positive” or “negative”.\n\nReview: Waited two hours for the food and it came out cold.\nSentiment:',
+      behavior: 'Understands the task straight from the instruction. The format drifts most easily: it may output “negative.”, a paragraph of explanation, or even English.',
+      good: 'Simple, common tasks well covered by instruction tuning; when you want to save tokens.',
+      risk: 'The label space isn’t pinned down, so the odds of unparseable output are high.'
+    },
+    {
+      name: 'Few-shot',
+      prompt: 'Judge the sentiment of the review below. Output only “positive” or “negative”.\n\nReview: Tastes great, I’ll be back.\nSentiment: positive\n\nReview: Terrible service, won’t come again.\nSentiment: negative\n\nReview: Waited two hours for the food and it came out cold.\nSentiment:',
+      behavior: 'The examples pin down the label words, the output format, and the decision boundary; the model tends to imitate how the examples are written.',
+      good: 'Classification, extraction, fixed-format rewriting; when you need steady output.',
+      risk: 'Sensitive to order and label balance; examples eat tokens, and long prompts cost more.'
+    },
+    {
+      name: 'CoT',
+      prompt: 'Judge the sentiment of the review below. Analyze step by step first, then give the conclusion.\n\nReview: Waited two hours for the food and it came out cold.\nAnalysis: Waiting two hours means slow service, and the food being cold means a poor experience — overall negative.\nConclusion: negative',
+      behavior: 'Writes out the reasoning, which is steadier on multi-step tasks; on simple tasks it may over-reason and slow down.',
+      good: 'Tasks needing comparison, calculation, or multi-condition judgment.',
+      risk: 'Intermediate steps can be fabricated; the output gets longer, and both parsing and cost go up.'
+    }
+  ];
+  var seg = LT.seg(data.map(function (d) { return d.name.split(' ')[0]; }), { onchange: function (v, i) { show(i); } });
+  body.appendChild(seg.el);
+  var host = LT.h('div', { style: { marginTop: '12px' } });
+  body.appendChild(host);
+  function show(i) {
+    var d = data[i];
+    host.innerHTML = '';
+    var card = LT.h('div', { class: 'card', style: { padding: '14px 16px' } });
+    card.appendChild(LT.h('h4', { style: { margin: '0 0 8px' } }, d.name));
+    var pre = LT.h('pre', { style: { margin: '0 0 10px', whiteSpace: 'pre-wrap', fontFamily: 'var(--mono)', fontSize: '12.5px', lineHeight: '1.7', color: 'var(--text-2)' } });
+    pre.textContent = d.prompt;
+    card.appendChild(pre);
+    card.appendChild(LT.h('p', { style: { margin: '0 0 6px' } }, LT.h('strong', null, 'Model behavior: '), d.behavior));
+    card.appendChild(LT.h('p', { style: { margin: '0 0 4px', fontSize: '13px' } }, LT.h('strong', null, 'Good for: '), d.good));
+    card.appendChild(LT.h('p', { style: { margin: '0', fontSize: '13px', color: 'var(--text-2)' } }, LT.h('strong', null, 'Risk: '), d.risk));
+    host.appendChild(card);
+  }
+  show(1);
+});
+
+/* ============ w1 few-shot builder ============ */
+LT.widget('w1', function (root) {
+  var body = root.querySelector('.w-body');
+  var EX = [
+    { t: 'Tastes great, I’ll be back.', l: 1 },
+    { t: 'Terrible service, won’t come again.', l: 0 },
+    { t: 'Lovely packaging, fast shipping.', l: 1 },
+    { t: 'Broke after three days, junk.', l: 0 },
+    { t: 'Great value, recommend it.', l: 1 },
+    { t: 'Cold support staff, terrible experience.', l: 0 }
+  ];
+  var ORDERS = [
+    [0, 1, 2, 3, 4, 5],
+    [5, 4, 3, 2, 1, 0],
+    [0, 2, 4, 1, 3, 5],
+    [1, 3, 5, 0, 2, 4]
+  ];
+  var orderI = 0, nEx = 6, flip = false;
+  var sN = LT.range({ label: 'Example count k', min: 0, max: 6, step: 1, value: 6, fmt: function (v) { return v + ' examples'; }, oninput: function (v) { nEx = v; render(); } });
+  var seg = LT.seg(['Original order', 'Fully reversed', 'Positives first', 'Negatives first'], { onchange: function (v, i) { orderI = i; render(); } });
+  var flipBtn = LT.btn('Flip last label: off', function () {
+    flip = !flip;
+    flipBtn.textContent = 'Flip last label: ' + (flip ? 'on' : 'off');
+    flipBtn.className = 'btn sm' + (flip ? ' primary' : '');
+    render();
+  }, { sm: true });
+  body.appendChild(sN.el);
+  body.appendChild(LT.h('div', { class: 'flexrow', style: { margin: '8px 0', gap: '8px' } }, seg.el, flipBtn));
+  var host = LT.h('div');
+  body.appendChild(host);
+
+  function usedExamples() {
+    var arr = ORDERS[orderI].slice(0, nEx);
+    return arr.map(function (idx, i) {
+      var lab = EX[idx].l;
+      if (flip && i === arr.length - 1) lab = 1 - lab;
+      return { t: EX[idx].t, l: lab, flipped: flip && i === arr.length - 1 };
+    });
+  }
+  function scoreOf(list) {
+    var s = 0;
+    for (var i = 0; i < list.length; i++) {
+      var w = list.length > 1 ? 1 + 0.8 * (i / (list.length - 1)) : 1;
+      s += w * (list[i].l ? 1 : -1);
+    }
+    return s - 0.4;
+  }
+  function render() {
+    var list = usedExamples();
+    var s = scoreOf(list);
+    var p = 1 / (1 + Math.exp(-1.1 * s));
+    var label = p >= 0.5 ? 'positive' : 'negative';
+    var conf = Math.max(p, 1 - p);
+    host.innerHTML = '';
+
+    var pre = LT.h('pre', { style: { margin: '0 0 10px', whiteSpace: 'pre-wrap', fontFamily: 'var(--mono)', fontSize: '12.3px', lineHeight: '1.65', color: 'var(--text-2)', background: 'var(--panel-2)', border: '1px solid var(--border-soft)', borderRadius: '10px', padding: '10px 12px' } });
+    var lines = ['Instruction: Judge the sentiment of the review below. Output only “positive” or “negative”.', ''];
+    list.forEach(function (e) {
+      lines.push('Review: ' + e.t);
+      lines.push('Sentiment: ' + (e.l ? 'positive' : 'negative') + (e.flipped ? '   ← the label you flipped' : ''));
+      lines.push('');
+    });
+    lines.push('Review: Waited two hours for the food and it came out cold.');
+    lines.push('Sentiment:');
+    pre.textContent = lines.join('\n');
+    host.appendChild(pre);
+
+    var pos = 0, neg = 0;
+    list.forEach(function (e) { if (e.l) pos++; else neg++; });
+    var conflict = pos > 0 && neg > 0;
+
+    var card = LT.h('div', { class: 'card', style: { padding: '14px 16px', borderColor: 'color-mix(in srgb, var(--hue) 45%, var(--border))' } });
+    card.appendChild(LT.h('h4', { style: { margin: '0 0 6px' } }, 'Model output'));
+    var outLine = LT.h('p', { style: { margin: '0 0 6px', fontSize: '16px' } },
+      LT.h('span', { class: 'pill', style: { fontSize: '15px' } }, label),
+      '  confidence ' + (conf * 100).toFixed(1) + '%   ·   P(positive) = ' + (p * 100).toFixed(1) + '%');
+    card.appendChild(outLine);
+    var why;
+    if (list.length === 0) why = 'No examples, so the model can only answer from the instruction and its prior; this is zero-shot, and the output is the least stable.';
+    else if (flip) why = 'The last example’s label was flipped to the opposite class; recency bias makes the model trust “what it saw most recently” more, so the output shifts with it.';
+    else if (conflict && orderI >= 2) why = 'Same-label examples are clustered together, so the class that appears last wins on recency weight and pulls the model along.';
+    else if (conflict) why = 'The example labels alternate, so the model trades off “majority label” against “most recent one”; change the order and the result can flip.';
+    else why = 'The example labels agree, giving the model a strong prior, so the output is stable.';
+    card.appendChild(LT.h('p', { style: { margin: '0 0 6px', fontSize: '13.5px', color: 'var(--text-2)' } }, why));
+    card.appendChild(LT.h('p', { style: { margin: '0', fontSize: '12.5px', color: 'var(--text-3)' } },
+      'Example labels: positive ' + pos + ' / negative ' + neg + (conflict ? ' (internally conflicting)' : ' (consistent)') + ' · true answer: negative'));
+    host.appendChild(card);
+  }
+  render();
+});
+
+/* ============ w3 example-order sensitivity ============ */
+LT.widget('w3', function (root) {
+  var body = root.querySelector('.w-body');
+  var EX = [1, 0, 1, 0, 1, 0];
+  var PERMS = [
+    [0, 1, 2, 3, 4, 5],
+    [5, 4, 3, 2, 1, 0],
+    [0, 2, 4, 1, 3, 5],
+    [1, 3, 5, 0, 2, 4],
+    [5, 0, 1, 2, 3, 4],
+    [1, 0, 3, 2, 5, 4]
+  ];
+  function pFor(order) {
+    var s = -0.4;
+    for (var i = 0; i < order.length; i++) {
+      var w = 1 + 0.8 * (i / (order.length - 1));
+      s += w * (EX[order[i]] ? 1 : -1);
+    }
+    return 1 / (1 + Math.exp(-1.1 * s));
+  }
+  var ps = PERMS.map(pFor);
+  var host = LT.h('div'); body.appendChild(host);
+  var readout = LT.h('div', { class: 'small muted', style: { marginTop: '8px' } }); body.appendChild(readout);
+  var ch = LT.chart(host, { h: 235, xr: [0, 6], yr: [0, 1], xlabel: 'Example permutation (the same 6 examples)', ylabel: 'P(positive)' });
+  ch.setRedraw(function () {
+    ch.clear(); ch.axes({ xticks: 6, yticks: 5, xfmt: function (v) { return v % 1 === 0 && v > 0 && v <= 6 ? '#' + v : ''; } });
+    ch.hline(0.5, { dash: [4, 4], label: 'decision boundary 0.5', color: LT.C.slate });
+    var bars = ps.map(function (p, i) {
+      return { x0: i + 0.12, x1: i + 0.88, v: p, color: p >= 0.5 ? LT.C.amber : LT.C.green, alpha: 0.85 };
+    });
+    ch.bars(bars);
+    ps.forEach(function (p, i) { ch.text(i + 0.5, p + 0.04, (p * 100).toFixed(0) + '%', { align: 'center', size: 11, color: p >= 0.5 ? LT.C.amber : LT.C.green }); });
+  });
+  var mx = Math.max.apply(null, ps), mn = Math.min.apply(null, ps);
+  readout.innerHTML = 'Across the six permutations, P(positive) swings from <b style="color:var(--hue)">' + (mn * 100).toFixed(1) + '%</b> to <b style="color:var(--hue)">' + (mx * 100).toFixed(1) + '%</b>, a span of <b>' + ((mx - mn) * 100).toFixed(1) + ' percentage points</b>, and it crosses 0.5 — the same examples, only the order differs, and the answer can flip from “negative” to “positive”.';
+});
+
+/* ============ Self-check ============ */
+LT.quiz('q1', { questions: [
+  { q: 'What is the most fundamental difference between in-context learning (ICL) and supervised fine-tuning?', opts: ['ICL uses a bigger model, fine-tuning a smaller one', 'ICL doesn’t change the weights and only infers the task from this context; fine-tuning updates the weights', 'ICL needs no examples while fine-tuning does'], a: 1,
+    why: 'All of ICL’s information is in the prompt and vanishes when the request ends; fine-tuning writes the data into the parameters, so the ability persists. Model size isn’t the dividing line — whether the weights are updated is.' },
+  { q: 'The same group of few-shot examples, only shuffled, changes the model’s answer. What is the most reasonable explanation?', opts: ['The model re-initializes randomly on every request', 'Example order changes priors like recency and majority label, shifting the task inference', 'Shuffling makes the input use more tokens'], a: 1,
+    why: 'Example order doesn’t change the information content but does change the model’s prior over “which label is more likely”. Recency bias gives the last few examples more weight, so order can cross the decision boundary. In practice you hedge with a multi-order vote.' },
+  { q: 'What usually happens if you deliberately write one or two example labels wrong?', opts: ['The model automatically corrects the wrong labels', 'The model tends to imitate the labels you gave, and the output gets led astray', 'The model errors out and refuses to answer'], a: 1,
+    why: 'ICL is learning by demonstration, not logical verification. A wrong label in the examples gets treated as part of the task definition, especially when it appears at the end or when it dominates the count. To teach boundaries, use hard examples with correct labels.' }
+]});
+</script>
+</body>
+</html>

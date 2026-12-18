@@ -1,0 +1,258 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>GRPO · LLM Interactive Course</title>
+<script>try{if(localStorage.getItem('lt.theme')==='light')document.documentElement.dataset.theme='light'}catch(e){}</script>
+<link rel="stylesheet" href="../../assets/katex/katex.min.css">
+<link rel="stylesheet" href="../../assets/course.css">
+</head>
+<body data-topic="m3-05" data-module="3">
+<div class="lt-shell">
+  <aside class="lt-sidebar" id="lt-sidebar"></aside>
+  <div class="lt-sidebar-scrim" id="lt-scrim"></div>
+  <main class="lt-main">
+    <header class="lt-topbar" id="lt-topbar"></header>
+    <div class="lt-body">
+      <article class="lt-article" id="lt-article">
+
+        <div class="hero">
+          <div class="hero-band">
+            <div class="hero-kicker">Module 3 · Alignment / RLHF · Lesson 22</div>
+            <h1>GRPO: PPO Without the Critic</h1>
+            <div class="hero-sub">Sample a group of answers to the same prompt, rank them within the group — the baseline doesn’t need learning, you just measure it, and the critic can retire.</div>
+            <div class="hero-en">Group Relative Policy Optimization · the workhorse RL behind DeepSeek’s reasoning models</div>
+          </div>
+          <div class="hero-body">
+            <div class="co co-intuition"><span class="co-tag">In a nutshell</span><p>PPO needs a critic (a value network) to estimate “how good this state is on average,” in order to compute the advantage. GRPO says: why learn it? <strong>Sample a group of answers to the same question, and this group’s average reward is the baseline — anything above the average is an advantage</strong>. One whole large model saved.</p></div>
+            <div class="co co-note"><span class="co-tag">Prerequisites</span><p><a href="m3-03-ppo.html">“PPO”</a>’s clipped objective + advantage + four-model bill; <a href="m3-02-rlhf.html">“RLHF”</a>’s KL spring. GRPO is basically “replacing PPO’s critic with a baseline you can compute on the spot.”</p></div>
+            <div class="co co-analogy"><span class="co-tag">Think of it like</span><p>A teacher grading an exam doesn’t look at “what absolute score it deserves” (that would require building a scoring model) but <strong>puts the 8 versions the same student wrote side by side and ranks them</strong>: above the group average is a good answer. That saves the effort of building a scoring rubric, at the cost of writing a few extra versions.</p></div>
+          </div>
+        </div>
+
+        <h2>First, PPO’s baggage: the critic is a second large model</h2>
+        <p>Computing the advantage in PPO needs a baseline — “how much can this state score on average.” The standard way is to train a value network critic \( V_\phi \) to estimate it, then fold the TD errors into advantages with GAE. The problem: <strong>the critic is a model about as large as the policy</strong> — it must be trained, needs memory, needs a learning rate tuned, and introduces its own estimation error. All told, PPO keeps four models resident during training, two of which (policy, critic) are being updated.</p>
+        <p>GRPO (Group Relative Policy Optimization, DeepSeek)’s core insight is simple: since the baseline’s purpose is “to set a zero point for the advantage,” we <strong>don’t learn it, we measure it directly</strong>. The method: for the <strong>same prompt, sample a group of \( G \) answers</strong> and take this group’s average reward as the baseline.</p>
+
+        <h2>The group-relative baseline: don’t learn it, measure it</h2>
+        <p>For the \( i \)-th answer, its advantage is “how much better than the group average,” normalized by the within-group standard deviation:</p>
+        \[ A_i=\frac{r_i-\operatorname{mean}(r_1,\dots,r_G)}{\operatorname{std}(r_1,\dots,r_G)} \]
+        <p>How to read it: <strong>answers above the group mean get a positive advantage (pushed up), those below get a negative one (pressed down)</strong>; dividing by the standard deviation roughly aligns the advantage scale across different questions (avoiding a question whose reward is naturally large and whose gradient therefore gets violent). This is “within-group standardization.”</p>
+
+        <p>A concrete example: one prompt samples 5 answers with rewards \( [1,1,0,0,0] \). The group mean is \( 0.4 \) and the group standard deviation \( \sqrt{0.4\times0.6}\approx0.49 \). So the two with reward 1 have advantage \( (1-0.4)/0.49\approx+1.22 \), and the three with reward 0 have \( (0-0.4)/0.49\approx-0.82 \). <strong>The advantages of one group sum to exactly 0</strong> — that’s the mathematical meaning of “group-relative”: if someone is pushed up, someone is necessarily pressed down, so the overall net drift is zero.</p>
+        <p>Sample a group yourself and watch the advantage bars — drag the group size, switch the question difficulty:</p>
+
+        <div class="widget" id="w1">
+          <div class="w-head"><span class="w-label">Interactive · Group-sampling lab</span><span class="w-note">Click “Resample” for a new group · slide G to change the group size · fixed seed, reproducible</span></div>
+          <div class="w-body"></div>
+          <div class="w-foot">How to read: <b>the advantage bars are centered on 0</b> — right is pushed up, left is pressed down, and the length is proportional to “how far from the group mean.” Switch the difficulty to “all right/all wrong” and see what happens.</div>
+        </div>
+
+        <details class="reveal">
+          <summary>Take a guess: if a question’s 8 sampled answers are all correct (reward all 1), what does GRPO learn?</summary>
+          <p>Nothing. Here the group mean is 1, the within-group standard deviation is 0, and the advantage \( (r_i-\text{mean})/\text{std} \) has all-zero numerators and a zero denominator — the advantage is <strong>all 0 (undefined)</strong>. This group’s gradient is zero, meaning <strong>this round of generation was entirely wasted</strong>. Switch to the “easy” question and watch the bars all collapse to zero.</p>
+          <p>Conversely “all wrong” (reward all 0) also collapses to zero. <strong>Only when “the group has some right and some wrong” is there a learning signal</strong> — so the model naturally tends to spend effort on difficulty levels where it’s “half right, half wrong,” which is the so-called <strong>difficulty bias</strong>: for questions too easy or too hard, sampling a group yields no gradient at all.</p>
+        </details>
+
+        <h2>The full objective: same shape as PPO, advantage swapped, critic laid off</h2>
+        <p>The rest of GRPO copies PPO almost verbatim: the same probability-ratio clipping, the same KL penalty. Only two things differ — the advantage is no longer GAE but the group-relative advantage above; and no critic is needed. The objective looks like this:</p>
+        \[ \mathcal{J}_{\mathrm{GRPO}}=\mathbb{E}\Bigl[\frac{1}{G}\sum_{i=1}^{G}\frac{1}{|o_i|}\sum_{t=1}^{|o_i|}\min\bigl(\rho_{i,t}\hat A_i,\ \operatorname{clip}(\rho_{i,t},1-\epsilon,1+\epsilon)\,\hat A_i\bigr)\ -\ \beta\,\mathrm{KL}(\pi_\theta\|\pi_{\mathrm{ref}})\Bigr] \]
+        <p>How to read it: \( \rho_{i,t}=\pi_\theta(o_{i,t})/\pi_{\theta_{\mathrm{old}}}(o_{i,t}) \) is still the probability ratio, \( \hat A_i \) is that answer’s group-relative advantage (the whole answer shares one advantage), and the outer average runs over the \( G \) answers in the group while the inner one runs over each token. \( \epsilon \) is still that ±20% clipping window, \( \beta \) is still the KL spring.</p>
+        <div class="co co-math"><span class="co-tag">The math (skippable)</span><p>Note that \( \hat A_i \) is <strong>sequence-level</strong> (one advantage for the whole answer), while the sum is taken over each token. This is the trade-off of <strong>token-level vs sequence-level normalization</strong>: normalizing by token length (the \( 1/|o_i| \) above) prevents long answers from dominating the gradient; some implementations instead normalize over the whole sequence. Both are in use; the difference is a preference for “how long and short answers should be weighted.”</p></div>
+
+        <h2>The art and cost of group size</h2>
+        <p>The larger the group, the steadier the baseline (the group mean) — but each prompt must generate \( G \) answers, so the cost rises <strong>linearly</strong> with \( G \). The baseline’s own standard deviation falls roughly as \( \sigma/\sqrt{G} \) (\( \sigma \) is the standard deviation of a single answer’s reward):</p>
+
+        <div class="widget" id="w2">
+          <div class="w-head"><span class="w-label">Interactive · Group size vs baseline stability</span><span class="w-note">Drag G · the curve and current point recompute live</span></div>
+          <div class="w-body"></div>
+          <div class="w-foot">How to read: <b>the returns diminish</b> — from G=2 to G=8 the baseline steadies a lot, from 32 to 64 there’s almost no difference, yet the generation cost doubles. DeepSeekMath’s choice of 64 is one trade-off between “stable” and “expensive.”</div>
+        </div>
+        <div class="co co-pitfall"><span class="co-tag">Common pitfall</span><p>When the group is too small (say 2), the group mean is a very noisy baseline and the advantage variance is large; too large and all the compute goes into generation. Worse is <strong>decoupling G from the batch size</strong>: if a group’s answers get mixed with samples from another prompt, the baseline is no longer a “same-question baseline” and the whole group-relative-advantage logic collapses. <strong>A group must be same-question.</strong></p></div>
+        <p>Group size also directly affects “exploration”: a group’s answers are multiple different phrasings under the same prompt, so the larger G, the more different lines of thought it covers, and the richer the “some pushed up, some pressed down” contrast. But beware letting the group be all homogeneous — if the sampling temperature is too low, the 8 answers are nearly identical and the within-group variance approaches 0 again, which is the old “no signal” problem returning.</p>
+
+        <h2>Known biases: difficulty bias and σ-normalization</h2>
+        <p>GRPO has two much-discussed biases, both worth keeping in mind:</p>
+        <ul>
+          <li><strong>Difficulty bias</strong>: as discussed, question groups that are all right or all wrong have their advantages collapse to zero and contribute no gradient. In the extreme, the model drills hard on questions it’s “half right” on, while questions it “already gets all” and “can’t get at all” are wasted. <strong>Mitigations</strong>: a better difficulty curriculum, filtering out no-gradient groups, or allocating sampling online by difficulty.</li>
+          <li><strong>The scale problem of σ-normalization</strong>: different question groups have different reward standard deviations — a “1 point for correct” question may have a tiny std, another a large one. Dividing by std amplifies the former’s advantages and shrinks the latter’s, bringing a systematic bias. Approaches like <strong>Dr.GRPO</strong> simply <strong>drop the standard-deviation normalization</strong> (subtract the mean only, then divide by a fixed constant), removing the scale problem.</li>
+        </ul>
+
+        <p>By the way, “the standard deviation collapsing to zero” carries another meaning: it’s actually a <strong>difficulty signal</strong>. A group all right, a group all wrong, and a group half right — only the last carries information. So the smart move isn’t mindlessly enlarging G but <strong>scheduling sampling by difficulty</strong> — spending the precious generation budget on questions “the model still has something to learn from,” which saves more compute than just raising the group size.</p>
+        <div class="co co-idea"><span class="co-tag">An intuition</span><p>GRPO can be seen as <strong>REINFORCE + a group baseline “measured on the spot” + PPO’s clipping</strong>. With no learnable critic, it degrades the “baseline” job from “training a model” back to “sampling a few more rollouts.” This is the classic trade of <em>compute (generation)</em> for <em>model (critic)</em> — and generation is usually cheaper than feeding another large model.</p></div>
+
+        <h2>From DeepSeekMath to R1: its place in the REINFORCE family</h2>
+        <p>GRPO first appeared with <strong>DeepSeekMath</strong> (Shao et al., 2024) on math reasoning, then became widely known through <strong>DeepSeek-R1</strong>, and is now almost the default starting point for “<strong>verifiable-reward RL (RLVR)</strong>” — because RLVR’s reward is 0/1 (right/wrong), and the group-mean baseline can be computed without any extra model.</p>
+        <p>In the algorithm family tree: it’s a member of <strong>policy gradients (the REINFORCE line)</strong> — using the log trick to push “the probability of high-return answers upward”; subtracting a baseline to cut variance (though this time the baseline comes from same-group sampling); plus PPO’s clipping to limit the step size (the next lesson, <a href="m3-06-rlvr.html">“RLVR”</a>, shows how this pairs with “checkable answers”). It also belongs to <strong>outcome supervision</strong>: an answer uses a single final score, without scrutinizing whether the intermediate steps are right.</p>
+
+        <p>Worth noting: DeepSeek’s <strong>R1-Zero</strong> even skipped the SFT cold start and ran pure RL directly on the base model with GRPO + verifiable rewards, using the clean 0/1 signal to grow long-chain reasoning and self-checking on its own (the famous “aha moment”). This shows that when the reward is clean enough (the verifier almost never errs), the combo of “group-relative baseline + clipping” can drive reasoning ability up with no critic and no reward model.</p>
+
+        <h2>Outcome supervision vs process supervision</h2>
+        <p>GRPO is now most often paired with <strong>outcome supervision</strong>: only the final answer’s correctness is checked, giving a 0/1 score, and the whole answer shares one advantage. It’s simple, cheap, and needs almost no human labor — RLVR takes this path. The other is <strong>process supervision</strong>: scoring each step of the reasoning (a process reward model, PRM), with a finer signal that can correct “skipped a step but guessed the answer right,” but at a much higher annotation cost.</p>
+        <p>The two land differently in GRPO: outcome supervision is naturally a “sequence-level” advantage (one number for the whole answer), whereas process supervision demands a “token-level” advantage (one per step). The former combines easily with the group-relative baseline; the latter is closer to fine-grained credit assignment but its data is hard to get. In practice most “train reasoning from scratch” recipes still rely mainly on outcome supervision.</p>
+
+        <h2>In production: GRPO’s memory bill and tuning</h2>
+        <p>The direct payoff of removing the critic is memory: PPO’s four models (policy/reference/reward/critic) become GRPO’s three (policy/reference/reward) — and in the RLVR setting even the reward model is dropped (replaced by a programmatic verifier), leaving just two models. Switch to see the bill:</p>
+
+        <div class="widget" id="w3">
+          <div class="w-head"><span class="w-label">Interactive · The critic’s memory bill</span><span class="w-note">Switch recipes to see the breakdown (7B-model illustrative magnitudes)</span></div>
+          <div class="w-body"></div>
+          <div class="w-foot">How to read: <b>removing the critic saves the entire cost of one “training-mode” large model</b> — this is the root reason GRPO is so attractive in engineering, at the cost of generating G more samples per prompt.</div>
+        </div>
+        <table class="tbl">
+          <tr><th>Stage</th><th>Common practice</th><th>Key point</th></tr>
+          <tr><td>Group size G</td><td>8-64 (DeepSeekMath uses 64)</td><td>Larger is a steadier baseline and a linearly rising cost; a group must be same-question</td></tr>
+          <tr><td>Advantage</td><td>Within-group standardization (r−mean)/std</td><td>Difficulty bias and the scale problem live here; the Dr.GRPO variant can fix it</td></tr>
+          <tr><td>Clipping ε</td><td>0.2 (same as PPO)</td><td>Same as PPO: limits how far one step goes</td></tr>
+          <tr><td>KL coefficient β</td><td>can be set to 0 (common for RLVR)</td><td>Under pure RLVR the KL is often dropped outright, backstopped by format/length constraints</td></tr>
+          <tr><td>Reward</td><td>A 0/1 verifier (RLVR) or a reward model</td><td>The verifier has no critic estimation noise, so it is cleaner</td></tr>
+        </table>
+        <div class="co co-prod"><span class="co-tag">In production</span><p>Watch three things in real training: <strong>within-group reward variance</strong> (persistently near 0 means the questions are too hard/easy and you’re generating for nothing), <strong>average answer length</strong> (under RLVR it often rises then stabilizes; uncontrolled growth is a bad signal), <strong>verifier pass rate</strong> (should climb steadily). GRPO simplifies PPO’s “four-model tuning” into “group size + clipping + reward design,” which is why it has become the de facto standard for open-source reasoning-model training.</p></div>
+
+        <div class="recap">
+          <h3>Key takeaways</h3>
+          <ul>
+            <li>GRPO = PPO without the critic: sample a group of answers to the same prompt, use the group mean as the baseline, no more training a value network.</li>
+            <li>Group-relative advantage: \( A_i=(r_i-\operatorname{mean})/\operatorname{std} \) — above the mean is pushed up, below is pressed down.</li>
+            <li>The objective has the same shape as PPO (probability-ratio clip + KL penalty), with only the GAE advantage swapped for the group-relative advantage.</li>
+            <li>The cost: generate G answers per prompt; the larger G, the steadier the baseline (≈σ/√G), with a linearly rising cost.</li>
+            <li>Known biases: all-right/all-wrong groups have zero advantage (difficulty bias); σ-normalization has a scale problem, and Dr.GRPO drops it.</li>
+            <li>Born in DeepSeekMath, made famous by R1; a member of the REINFORCE family and the default RL engine for RLVR.</li>
+          </ul>
+        </div>
+
+        <div class="quiz" id="q1">
+          <div class="w-head"><span class="w-label">Self-check · 4 questions</span></div>
+          <div class="w-body"></div>
+        </div>
+
+      </article>
+      <aside class="lt-toc" id="lt-toc"></aside>
+    </div>
+    <nav class="lt-pager" id="lt-pager"></nav>
+  </main>
+</div>
+<script src="../../assets/katex/katex.min.js"></script>
+<script src="../../assets/katex/auto-render.min.js"></script>
+<script src="../../assets/course.js"></script>
+<script>
+/* ============ w1 group-sampling lab ============ */
+LT.widget('w1', function (root) {
+  var body = root.querySelector('.w-body');
+  var G = 8, diff = 1, rewards = [];
+  var rnd = LT.rng(20260722);
+  var seg = LT.seg(['Easy', 'Medium', 'Hard'], { value: 1, onchange: function (v) { diff = v; sample(); } });
+  var sG = LT.range({ label: 'Group size G', min: 3, max: 16, step: 1, value: 8, fmt: function (v) { return v.toFixed(0); }, oninput: function (v) { G = v; sample(); } });
+  var btn = LT.btn('Resample a group', function () { sample(); }, { kind: 'primary' });
+  body.appendChild(seg.el);
+  var row = LT.h('div', { class: 'flexrow', style: { gap: '10px', alignItems: 'center', flexWrap: 'wrap', margin: '4px 0' } }, btn);
+  body.appendChild(row); body.appendChild(sG.el);
+  var chipsHost = LT.h('div', { class: 'flexrow', style: { flexWrap: 'wrap', gap: '4px', margin: '6px 0' } });
+  body.appendChild(chipsHost);
+  var host = LT.h('div'); body.appendChild(host);
+  var readout = LT.h('div', { class: 'small muted', style: { marginTop: '6px' } }); body.appendChild(readout);
+  var ch = LT.chart(host, { h: 300, xr: [-2.8, 2.8], yr: [0, 15], xlabel: 'Advantage A_i = (r_i − group mean) / group std' });
+  function sample() {
+    rewards = [];
+    var p = diff === 0 ? 0.95 : diff === 1 ? 0.58 : 0.08;
+    for (var i = 0; i < G; i++) rewards.push(rnd() < p ? 1 : 0);
+    render();
+  }
+  function render() {
+    chipsHost.innerHTML = '';
+    rewards.forEach(function (r) {
+      chipsHost.appendChild(LT.h('span', { class: 'pill', style: r ? { borderColor: 'var(--ok)' } : { opacity: '.5' } }, 'Reward ' + r));
+    });
+    var mean = rewards.reduce(function (a, b) { return a + b; }, 0) / rewards.length;
+    var varr = rewards.reduce(function (a, b) { return a + (b - mean) * (b - mean); }, 0) / rewards.length;
+    var std = Math.sqrt(varr);
+    ch.clear(); ch.axes({ xticks: 4, yticks: 0, grid: true });
+    ch.vline(0, { color: LT.cssvar('--border'), width: 1 });
+    rewards.forEach(function (r, i) {
+      var A = std < 1e-9 ? 0 : (r - mean) / std;
+      ch.line([[0, i], [A, i]], { color: A >= 0 ? LT.C.green : LT.C.red, width: 6, alpha: .85 });
+      ch.dot(A, i, { color: A >= 0 ? LT.C.green : LT.C.red, r: 3 });
+    });
+    readout.innerHTML = 'Group mean = <b>' + mean.toFixed(3) + '</b> ｜ group std = <b>' + std.toFixed(3) + '</b>' +
+      (std < 1e-9
+        ? ' ｜ <b style="color:var(--bad)">rewards within the group are all identical → advantages all 0: this group has no gradient, generated for nothing (difficulty bias).</b>'
+        : ' ｜ above the mean is a positive advantage (pushed up), below the mean is negative (pressed down) — the group mean is that “free” baseline.');
+  }
+  sample();
+});
+
+/* ============ w2 group size vs baseline stability ============ */
+LT.widget('w2', function (root) {
+  var body = root.querySelector('.w-body');
+  var G = 8, sigma = 0.5;
+  var sG = LT.range({ label: 'Group size G', min: 1, max: 64, step: 1, value: 8, fmt: function (v) { return v.toFixed(0); }, oninput: function (v) { G = v; draw(); } });
+  body.appendChild(sG.el);
+  var host = LT.h('div'); body.appendChild(host);
+  var readout = LT.h('div', { class: 'small muted', style: { marginTop: '6px' } }); body.appendChild(readout);
+  var ch = LT.chart(host, { h: 230, xr: [1, 64], yr: [0, 0.55], xlabel: 'Group size G', ylabel: 'Std of the group mean (baseline)' });
+  function draw() {
+    ch.clear(); ch.axes({ xticks: 6, yticks: 4 });
+    var pts = [];
+    for (var g = 1; g <= 64.001; g += 0.5) pts.push([g, sigma / Math.sqrt(g)]);
+    ch.line(pts, { color: LT.C.blue, width: 2.6 });
+    var cur = sigma / Math.sqrt(G);
+    ch.dot(G, cur, { color: LT.C.amber, r: 5, ring: '#fff' });
+    readout.innerHTML = 'Single-answer reward std σ ≈ ' + sigma.toFixed(2) + ' → std of the group mean σ/√G = <b style="color:var(--hue)">' + cur.toFixed(3) + '</b>. The larger G, the steadier the baseline (variance falls as 1/G), but each prompt must generate G answers — <b>the cost rises linearly with G</b>.';
+  }
+  ch.setRedraw(draw);
+});
+
+/* ============ w3 the critic’s memory bill ============ */
+LT.widget('w3', function (root) {
+  var body = root.querySelector('.w-body');
+  var W = 14, OPT = 56, GRAD = 14, ACT = 6; // 7B fp16 illustrative (GB)
+  var modes = [
+    { name: 'PPO (with critic)', items: [
+      { k: 'Policy π (training)', v: W + OPT + GRAD + ACT },
+      { k: 'Reference π_ref (forward only)', v: W },
+      { k: 'Reward model RM (forward only)', v: W },
+      { k: 'critic V (training)', v: W + OPT + GRAD }
+    ] },
+    { name: 'GRPO (no critic)', items: [
+      { k: 'Policy π (training)', v: W + OPT + GRAD + ACT },
+      { k: 'Reference π_ref (forward only)', v: W },
+      { k: 'Reward model RM / verifier (forward only)', v: W }
+    ] },
+    { name: 'GRPO + RLVR (verifier replaces RM)', items: [
+      { k: 'Policy π (training)', v: W + OPT + GRAD + ACT },
+      { k: 'Reference π_ref (forward only)', v: W }
+    ] }
+  ];
+  var seg = LT.seg(modes.map(function (m) { return m.name.split('（')[0]; }), { onchange: function (v, i) { show(i); } });
+  body.appendChild(seg.el);
+  var host = LT.h('div', { style: { marginTop: '10px' } }); body.appendChild(host);
+  var full = modes[0].items.reduce(function (a, b) { return a + b.v; }, 0);
+  function show(i) {
+    var m = modes[i], tot = m.items.reduce(function (a, b) { return a + b.v; }, 0);
+    host.innerHTML = '';
+    var hb = LT.h('div', { class: 'hbars' });
+    m.items.forEach(function (it) {
+      hb.appendChild(LT.h('div', { class: 'hb' }, LT.h('span', { class: 'small' }, it.k), LT.h('i', { style: { width: (it.v / full * 100).toFixed(1) + '%' } }), LT.h('b', null, it.v + ' GB')));
+    });
+    host.appendChild(hb);
+    host.appendChild(LT.h('p', { class: 'small', style: { marginTop: '8px' } }, 'This recipe totals ≈ <b style="color:var(--hue)">' + tot + ' GB</b>' +
+      (tot < full ? ', saving <b>' + (full - tot) + ' GB (' + Math.round((1 - tot / full) * 100) + '%)</b> over PPO’s four-model recipe' : '') + '.'));
+  }
+  show(0);
+});
+
+/* ============ Self-check ============ */
+LT.quiz('q1', { questions: [
+  { q: 'What does GRPO use in place of PPO’s critic?', opts: ['A reward model', 'Sampling a group of answers to the same prompt, using the group mean as the baseline and within-group standardization for the advantage', 'Another, smaller value network'], a: 1,
+    why: 'The critic’s only job is to estimate the baseline. GRPO directly samples G answers to the same prompt and uses the group mean as the baseline, advantage = (r_i−mean)/std. The baseline is “measured” rather than “learned,” so the entire critic model is saved.' },
+  { q: 'When a group’s rewards are all identical (all right or all wrong), why does GRPO have almost no gradient?', opts: ['Rewards too high get clipped', 'The within-group standard deviation is 0, so the advantage (r_i−mean)/std is all 0 (undefined) → no signal', 'The KL penalty goes to zero'], a: 1,
+    why: 'The advantage measures “how far from the group mean.” When all are identical the numerator is 0 and so is the denominator, so the advantages are all 0 and the group contributes no gradient (generated for nothing). This is the difficulty bias: question groups too easy/hard carry no learning signal, and the model favors the “half right, half wrong” difficulty.' },
+  { q: 'Relative to PPO, GRPO’s main cost is?', opts: ['Needs more critics', 'Each prompt must generate a group (G) of answers, so the generation cost rises linearly', 'Needs a bigger vocabulary'], a: 1,
+    why: 'GRPO saves the critic (the memory and training of a second large model) but pays with “group sampling”: each prompt generates G candidates. This trades generation compute for model size, and generation is usually cheaper.' },
+  { q: 'What did Dr.GRPO change relative to the original GRPO?', opts: ['Added a critic', 'Dropped the within-group standard-deviation normalization, fixing the scale bias from “different question groups having different std”', 'Switched to DPO'], a: 1,
+    why: 'Normalizing by the within-group std amplifies the advantages of “low reward variance” question groups and shrinks those of high-variance ones, bringing a systematic bias. Dr.GRPO drops this normalization (subtract the mean only, then divide by a fixed constant), removing the scale problem.' }
+]});
+</script>
+</body>
+</html>

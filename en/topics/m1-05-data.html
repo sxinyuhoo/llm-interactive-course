@@ -1,0 +1,377 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Data: Curation, Dedup &amp; Synthetic · LLM Interactive Course</title>
+<script>try{if(localStorage.getItem('lt.theme')==='light')document.documentElement.dataset.theme='light'}catch(e){}</script>
+<link rel="stylesheet" href="../../assets/katex/katex.min.css">
+<link rel="stylesheet" href="../../assets/course.css">
+</head>
+<body data-topic="m1-05" data-module="1">
+<div class="lt-shell">
+  <aside class="lt-sidebar" id="lt-sidebar"></aside>
+  <div class="lt-sidebar-scrim" id="lt-scrim"></div>
+  <main class="lt-main">
+    <header class="lt-topbar" id="lt-topbar"></header>
+    <div class="lt-body">
+      <article class="lt-article" id="lt-article">
+
+        <div class="hero">
+          <div class="hero-band">
+            <div class="hero-kicker">Module 1 · LLM Training Pipeline · Lesson 05</div>
+            <h1>Data: curation, dedup &amp; synthetic</h1>
+            <div class="hero-sub">Most of the work in pretraining data is “subtraction” — the bytes you delete matter as much as the ones you keep.</div>
+            <div class="hero-en">Data: Curation &amp; Synthetic · filter / dedup / mix / generate</div>
+          </div>
+          <div class="hero-body">
+            <div class="co co-intuition"><span class="co-tag">In a nutshell</span><p>Architectures have converged, so among models of the same size, more and more of the strength gap comes from <strong>what they ate</strong>. The vast bulk of a raw crawl is junk: templates, ads, duplicate pages, gibberish. Turning it into training tokens is a chain of filters — each stage throws away most of its input, leaving only a single-digit percentage at the end.</p></div>
+            <div class="co co-note"><span class="co-tag">Prerequisites</span><p>Tokenization, loss, and next-word prediction (<a href="m1-01-basics.html">Building Blocks</a>) are enough. This lesson introduces no new model, only “how to get the data ready.”</p></div>
+            <div class="co co-analogy"><span class="co-tag">Think of it like</span><p>Stocking a precision machine: dig a few tons of ore out of the mine (the raw crawl), then crush and sort (extraction), screen by purity (quality filtering), drop the duplicates (dedup), pull out hazardous impurities (safety), and finally blend an exact alloy ratio (mixing). <strong>How much good material you have sets the ceiling on the finished product.</strong></p></div>
+          </div>
+        </div>
+
+        <h2>Pretraining data: mostly subtraction</h2>
+        <p>The vast majority of a raw web crawl (Common Crawl is on the PB scale) is waste: nav bars, footers, ads, spam links, gibberish, near-duplicate pages. Turning it into usable training tokens is a <strong>stage-by-stage filtering pipeline</strong>, each stage discarding most of its input. Push “strictness” to the max and you are often left with a few percent of the original — some recipes go as low as about 1%. Turn the dial on this funnel by hand:</p>
+        <div class="widget" id="w1">
+          <div class="w-head"><span class="w-label">Interactive · pretraining data funnel</span><span class="w-note">Drag strictness · drag the raw scale</span></div>
+          <div class="w-body"></div>
+          <div class="w-foot">How to read: <b>every stage cuts an order of magnitude</b> — from 100% all the way down to a single-digit percentage. The stricter the setting, the less is kept, but the higher the “information density” per token; at the bottom the ratio is converted into a rough token magnitude (estimated at 4 bytes/token, illustrative).</div>
+        </div>
+        <p>Each step of the pipeline handles one thing:</p>
+        <ul>
+          <li><strong>Main-text extraction</strong>: pull clean body text out of the HTML, discard nav / footer boilerplate, and do language identification along the way.</li>
+          <li><strong>Quality filtering</strong>: the highest-leverage step. Early versions used heuristics (punctuation ratio, stop-word count, etc.); modern pipelines train a classifier to score “how much does this page look like high quality.”</li>
+          <li><strong>Dedup</strong>: exact + fuzzy dedup over the whole corpus (MinHash / LSH). Duplicates waste compute, invite verbatim memorization, and distort the distribution — removing them is one of the most reliable improvements.</li>
+          <li><strong>Safety / PII / decontamination</strong>: strip harmful content and personal data per policy; then dig out text overlapping the eval benchmarks (checking exact, n-gram, and embedding similarity), or the measured scores are “leaked answers.”</li>
+        </ul>
+        <details class="reveal">
+          <summary>Take a guess: two corpora with exactly the same token count — one rigorously deduped, one not — will the trained models differ much?</summary>
+          <p>Yes — and the direction is often counterintuitive: <strong>the deduped one is usually better</strong>. Duplicated content makes the model spend compute “re-reading the same text,” leans toward memorizing it verbatim, and drags the domain distribution toward the few pages that got duplicated; if the duplicates happen to be eval questions, the score is inflated into “leaked answers.” So dedup is not about saving effort, it is <strong>buying more effective diversity on the same compute budget</strong> — which is why it is called “one of the most reliable improvements.”</p>
+        </details>
+        <div class="co co-idea"><span class="co-tag">One observation</span><p><strong>The bytes you delete matter as much as the ones you keep.</strong> Two corpora with the same token count can train very different models — on an equal budget, dedup and quality filtering are among the most reliable improvements known. When many teams say “we are not short on data, we are short on good data,” this is what they mean.</p></div>
+
+        <h2>Near-duplicate detection: the intuition behind MinHash + LSH</h2>
+        <p>Exact duplicates are easy to find with a hash. The expensive part is <strong>near duplicates</strong>: the same article under a new headline, the same template with a new name, scattered across billions of documents — pairwise comparison is simply impossible. The standard weapon is <strong>MinHash + locality-sensitive hashing (LSH)</strong>, in three steps:</p>
+        <ul>
+          <li><strong>Shingling</strong>: represent each document as the set of all its overlapping n-grams (say 5-grams). So “do two documents look alike” becomes the <strong>Jaccard similarity</strong> of two sets.</li>
+          <li><strong>Signing</strong>: use \( k \) random hash functions, each keeping only the <strong>smallest value</strong> across all shingles. The key property: the probability that two documents share the same minimum value is exactly their Jaccard similarity. So each document gets a short signature of \( k \) numbers.</li>
+          <li><strong>Banding</strong>: split the signature into \( b \) bands of \( r \) numbers each; if two documents agree exactly on <strong>any one band</strong>, they are marked as a duplicate candidate, and only candidates get further comparison. The vast majority of pairwise comparisons vanish.</li>
+        </ul>
+        \[ J(A,B)=\frac{|A\cap B|}{|A\cup B|},\qquad P[\min_h A=\min_h B]=J(A,B) \]
+        <p>Are these two documents near duplicates or not? Change the n-gram length and switch the comparison target to see how the numbers move:</p>
+        <div class="widget" id="w2">
+          <div class="w-head"><span class="w-label">Interactive · MinHash near-duplicate detection</span><span class="w-note">Drag the n-gram length · switch comparison target</span></div>
+          <div class="w-body"></div>
+          <div class="w-foot">How to read: <b>two documents differing only in a few characters</b> should have a Jaccard near 1 and lots of signature hits; <b>unrelated documents</b> give a Jaccard near 0 and almost no hits. The longer the n-gram, the pickier it is, and the similarity dips slightly — that is where the S-shaped threshold curve comes from.</div>
+        </div>
+        <p>Why the S shape? The probability of “hitting at least one band” is \( 1-(1-J^{\,r})^{b} \): documents far above the threshold \( (1/b)^{1/r} \) are almost always binned together, and those far below almost never are. FineWeb, for example, uses 112 hashes split into 14 bands of 8, targeting documents with similarity around 75% and above. There is also <strong>exact substring dedup</strong>, using suffix arrays to find very long repeated spans, specifically to catch the boilerplate text MinHash misses.</p>
+
+        <h2>Quality classifiers: where the positive examples come from</h2>
+        <p>“High quality” is not an innate label; you must first build a small reference set, then let the classifier learn from it:</p>
+        <ul>
+          <li><strong>Classifier filtering</strong>: train a cheap text classifier (often fastText-style), take <strong>recognized high-quality sources</strong> (Wikipedia, books, good Q&amp;A) as positives, random web pages as negatives, then keep the highest-scoring pages from the whole crawl.</li>
+          <li><strong>Perplexity filtering</strong>: score each page with a small language model (trained on clean text like Wikipedia) and drop the pages it finds “especially surprising.”</li>
+          <li><strong>Heuristic filtering</strong>: rules like symbol-to-word ratio, repeated lines, stop-word count, as the first cheap gate.</li>
+        </ul>
+        <p>A well-known example: a team had a strong model rate roughly 450k pages (by hand or by model) for “educational value,” trained a small classifier on those ratings, then filtered the whole crawl in reverse — the result beat a several-times-larger unfiltered corpus. <strong>“Quality for quantity” is a good trade here.</strong></p>
+        <div class="co co-warn"><span class="co-tag">A word of caution</span><p>A classifier is also a bias amplifier: whatever you pick as positives, the model becomes more like. Using “encyclopedia + books + good Q&amp;A” as positives systematically over-rates written, formal expression and under-rates colloquial speech, dialects, and minority languages. Choosing your positives is choosing the model’s worldview.</p></div>
+
+        <h2>Mixing: a design decision, not an accident</h2>
+        <p>The tokens that survive come from different domains (web, code, books, math, multilingual…), and you decide how much of each the model sees — via sampling weights, sometimes training high-value sources for a few extra epochs. This mix <strong>directly shapes capabilities</strong>:</p>
+        <div class="widget" id="w3">
+          <div class="w-head"><span class="w-label">Interactive · data-mix tuner</span><span class="w-note">Drag each domain’s weight · watch the composition and capability lean</span></div>
+          <div class="w-body"></div>
+          <div class="w-foot">How to read: <b>drag any domain’s weight and the five domains’ shares are recomputed after normalization in real time</b>; the “capability balance” below gives a directional intuition — weight the web and you get breadth and fluency, weight code and (surprisingly) general reasoning improves too, weight books/math and you get knowledge depth.</div>
+        </div>
+        <p>Three questions come up in every large-scale training run:</p>
+        <ul>
+          <li><strong>How many times can data repeat?</strong> High-quality sources are limited, so they get repeated. The empirical rule: up to about 4 epochs is nearly as good as fresh data; beyond that, value decays fast.</li>
+          <li><strong>How to set the weights?</strong> Besides hand-tuning, methods like DoReMi train a small proxy model, continually shifting weights toward the domain where “it trails the reference model the most,” then apply those weights to the large run.</li>
+          <li><strong>How to balance languages?</strong> Sampling proportionally to corpus size starves small languages. Multilingual models instead use \( p_i\propto n_i^{\alpha} \) (with \( \alpha \) around 0.3) — up-weighting low-resource languages.</li>
+        </ul>
+        <p>One more counterintuitive but solid finding: <strong>adding a lot of code improves not just coding but general reasoning and structured output</strong> — presumably because code is logically rigorous, long-range, and highly structured. Add one more trick, “curriculum learning”: save the best data (math, code, carefully curated instructions) for the final annealing stretch, which clearly raises final quality. This previews next lesson’s scaling-law conclusion — <strong>how you spend your tokens matters as much as how many you spend</strong>.</p>
+
+        <h2>Synthetic data: making what you cannot crawl</h2>
+        <p>The web is finite, and for many capabilities (step-by-step reasoning, tool use, niche domains) high-quality human data barely exists. So labs increasingly <strong>use models to make training data</strong>, now a mainstay of both pretraining and post-training:</p>
+        <ul>
+          <li><strong>Distillation from a stronger model</strong>: have a frontier model produce demonstrations, then SFT a small model on them. This is the most common way to build today’s “small but mighty” models.</li>
+          <li><strong>Self-instruct / evol-instruct</strong>: start from a few seed examples, repeatedly have the model write new instructions and answers, and gradually raise the difficulty.</li>
+          <li><strong>Reasoning traces</strong>: generate chain-of-thought and keep only those whose <strong>final answer is verifiably correct</strong> (rejection sampling), to “teach” reasoning.</li>
+          <li><strong>Textbook-style generation</strong>: deliberately produce clean, expository synthetic text to train small models that punch far above their weight.</li>
+          <li><strong>Synthetic preferences</strong>: have an AI judge which of two answers is better, replacing expensive human pairwise labeling (RLAIF).</li>
+        </ul>
+        <p>But synthetic data is a double-edged sword. If you naively and repeatedly “use the model’s own output as the next generation’s training data,” quality and diversity degrade generation by generation — the distribution’s tails (the rare but important part) vanish first, and errors amplify layer by layer. This is <strong>model collapse</strong>. Pull a few generations by hand and watch:</p>
+        <div class="widget" id="w4">
+          <div class="w-head"><span class="w-label">Interactive · synthetic-data collapse demo</span><span class="w-note">Drag “generations” and watch the distribution sharpen</span></div>
+          <div class="w-body"></div>
+          <div class="w-foot">How to read: <b>grey is the original distribution, colored is the current generation</b>. The more generations, the less the rare buckets get sampled, until they fade away and the distribution contracts toward the head with falling entropy — exactly how “unvalidated synthetic data” narrows a corpus. Adding validation filters, retaining real data, and using a stronger teacher are what stop the loss.</div>
+        </div>
+        <div class="co co-pitfall"><span class="co-tag">Common pitfall</span><p>Synthetic data <strong>can amplify intelligence; it also amplifies mistakes</strong>. The precondition for it to work is <strong>validation or filtering at every step</strong>: validate (keep only what can be judged right or wrong), mix in real data, and use a teacher stronger than the student. <strong>Synthetic data is good when it is filtered and harmful when it is trusted unconditionally.</strong></p></div>
+
+        <h2>In production: a day in a data team</h2>
+        <p>Putting it together, modern data work really splits in two: <strong>heavily refining the finite web</strong>, and <strong>making the things the web does not have</strong>. What a real team handles day to day is usually this:</p>
+        <table class="tbl">
+          <tr><th>Stage</th><th>Typical approach</th><th>What to watch</th></tr>
+          <tr><td>Extraction</td><td>pull body text out of HTML, identify language</td><td>is the body fully found, is the boilerplate cleared</td></tr>
+          <tr><td>Quality filtering</td><td>classifier + perplexity + heuristics combined</td><td>are the positives chosen right (it decides the worldview)</td></tr>
+          <tr><td>Dedup</td><td>exact substring + MinHash/LSH fuzzy dedup</td><td>thresholds, false-positive rate; dedup almost always improves the score</td></tr>
+          <tr><td>Decontamination</td><td>n-gram / embedding comparison against eval benchmarks</td><td>keep test scores from becoming “leaked answers”</td></tr>
+          <tr><td>Mixing</td><td>domain weights + a repeat-epoch cap + annealing ordering</td><td>domain weights are a design decision, so A/B-test them</td></tr>
+          <tr><td>Synthetic</td><td>distillation / self-instruct / reasoning traces with verification</td><td>validation filters + keeping real data mixed in</td></tr>
+        </table>
+        <p>How much data to consume has a public anchor too: the <strong>Chinchilla finding</strong> holds that the optimal ratio for a given compute is about <strong>20 tokens per parameter</strong> — a rule of thumb that reversed the field’s old habit of “pile up parameters first” and pulled attention back to “use data well and use enough of it.” But remember: that is the optimum for a <strong>given compute</strong>, not “the more the better”; the data’s <strong>quality and mix</strong> often raise the ceiling more than piling on sheer volume.</p>
+        <div class="co co-prod"><span class="co-tag">In production</span><p>The daily work of a data team is more like <strong>experiment management</strong>: change one filter or one domain weight and compare with a fixed small-scale control run. Because there is little left to tune in the architecture, <strong>data is the one place still yielding steady gains</strong>. For the same reason, “data leakage / eval contamination” is here the most easily overlooked bug with the worst consequences — a score that drops can be caught, but a leak-inflated score often blows up only after launch.</p></div>
+
+        <div class="recap">
+          <h3>Key takeaways</h3>
+          <ul>
+            <li>At the same scale, a model’s strength increasingly depends on its data; most data work is “subtraction.”</li>
+            <li>Four funnel steps: main-text extraction → quality filtering → dedup → safety/decontamination, often leaving only a single-digit percentage (as low as ~1% under extreme strictness).</li>
+            <li>Near duplicates use MinHash + LSH: shingle → sign (shared-minimum probability = Jaccard) → band, comparing only candidates.</li>
+            <li>Dedup almost always improves the score: it saves compute, suppresses verbatim memorization, corrects the distribution, and avoids eval contamination.</li>
+            <li>A quality classifier is defined by “what you pick as positives,” and that choice is a choice of the model’s worldview.</li>
+            <li>Mixing is a design decision: domain weights, repeat epochs (about ≤4), and annealing-stage curriculum all shape capabilities; adding code lifts general reasoning.</li>
+            <li>Synthetic data needs validation: otherwise it causes model collapse and distribution drift — mix in real data, use a stronger teacher, keep only what can be judged right or wrong.</li>
+            <li>The Chinchilla finding (~20 tokens/parameter) is the optimum “for a given compute,” not “the more the better.”</li>
+          </ul>
+        </div>
+
+        <div class="quiz" id="q1">
+          <div class="w-head"><span class="w-label">Self-check · 3 questions</span></div>
+          <div class="w-body"></div>
+        </div>
+
+      </article>
+      <aside class="lt-toc" id="lt-toc"></aside>
+    </div>
+    <nav class="lt-pager" id="lt-pager"></nav>
+  </main>
+</div>
+<script src="../../assets/katex/katex.min.js"></script>
+<script src="../../assets/katex/auto-render.min.js"></script>
+<script src="../../assets/course.js"></script>
+<script>
+/* ============ w1 Pretraining data funnel ============ */
+LT.widget('w1', function (root) {
+  var body = root.querySelector('.w-body');
+  var STAGES = [
+    ['language / main-text extraction', 0.72, 0.48],
+    ['quality filtering', 0.80, 0.16],
+    ['dedup (exact + fuzzy)', 0.62, 0.42],
+    ['safety / PII / decontamination', 0.95, 0.90]
+  ];
+  var t = 0.5, rawPB = 1;
+  var sT = LT.range({ label: 'filter strictness (lenient ← → aggressive)', min: 0, max: 1, step: 0.05, value: 0.5, fmt: function (v) { return v.toFixed(2); }, oninput: function (v) { t = v; draw(); } });
+  var sR = LT.range({ label: 'raw crawl scale (PB, illustrative)', min: 0.5, max: 20, step: 0.5, value: 1, fmt: function (v) { return v.toFixed(1) + ' PB'; }, oninput: function (v) { rawPB = v; draw(); } });
+  body.appendChild(sT.el); body.appendChild(sR.el);
+  var host = LT.h('div', { style: { marginTop: '6px' } }); body.appendChild(host);
+  var readout = LT.h('div', { class: 'small', style: { marginTop: '8px' } }); body.appendChild(readout);
+  function draw() {
+    var run = 1, items = [], color = [LT.C.blue, LT.C.cyan, LT.C.violet, LT.C.green];
+    STAGES.forEach(function (st, i) {
+      var keep = st[1] + (st[2] - st[1]) * t;
+      run *= keep;
+      items.push({ name: st[0], keep: keep, run: run, color: color[i] });
+    });
+    host.innerHTML = '';
+    var hb = LT.h('div', { class: 'hbars' });
+    hb.appendChild(LT.h('div', { class: 'hb' },
+      LT.h('span', { class: 'small' }, 'raw crawl'),
+      LT.h('i', { style: { width: '100%', background: 'color-mix(in srgb, var(--hue) 55%, transparent)' } }),
+      LT.h('b', null, '100%')));
+    items.forEach(function (it) {
+      hb.appendChild(LT.h('div', { class: 'hb' },
+        LT.h('span', { class: 'small' }, it.name + ' (keeps ' + Math.round(it.keep * 100) + '% this step)'),
+        LT.h('i', { style: { width: Math.max(1, it.run * 100).toFixed(1) + '%', background: 'color-mix(in srgb, ' + it.color + ' 62%, transparent)' } }),
+        LT.h('b', null, (it.run * 100).toFixed(1) + '%')));
+    });
+    host.appendChild(hb);
+    var yieldPct = run;
+    var rawTok = rawPB * 2.5e14;
+    var finalTok = rawTok * yieldPct;
+    readout.innerHTML = 'Final yield <b style="color:var(--hue)">' + (yieldPct * 100).toFixed(1) + '%</b> of the raw crawl.' +
+      ' At a raw ' + rawPB.toFixed(1) + ' PB and ~4 bytes/token: raw ≈ <b>' + (rawTok / 1e12).toFixed(1) + ' T</b> → final ≈ <b>' + (finalTok / 1e12).toFixed(1) + ' T</b> tokens.' +
+      '<span class="muted">(illustrative magnitude; strict recipes can go as low as ~1% or less.)</span>';
+  }
+  draw();
+});
+
+/* ============ w2 MinHash near-duplicate detection ============ */
+LT.widget('w2', function (root) {
+  var body = root.querySelector('.w-body');
+  var DOCS = [
+    'Deep learning lets models learn to write, deep learning is really powerful',
+    'Deep learning lets models learn to write, deep learning is really strong',
+    'The food at the cafeteria today was especially good, I ate two bowls of rice'
+  ];
+  var K = 8, R = 2, B = 4;
+  var A = [], Bb = [];
+  var rr = LT.rng(777);
+  for (var i = 0; i < K; i++) { A.push(1 + Math.floor(rr() * 1000000)); Bb.push(Math.floor(rr() * 1000000)); }
+  var P = 2147483647;
+  function baseHash(str) { var h = 5381; for (var i = 0; i < str.length; i++) h = ((h << 5) + h + str.charCodeAt(i)) | 0; return (h >>> 0) % 65521; }
+  function hi(x, i) { return ((A[i] * x + Bb[i]) % P + P) % P; }
+  function shingles(text, n) {
+    var cps = Array.from(text), set = {};
+    for (var i = 0; i + n <= cps.length; i++) set[cps.slice(i, i + n).join('')] = 1;
+    return Object.keys(set);
+  }
+  function jaccard(a, b) {
+    var sa = {}, sb = {}, inter = 0;
+    a.forEach(function (x) { sa[x] = 1; }); b.forEach(function (x) { sb[x] = 1; });
+    Object.keys(sa).forEach(function (x) { if (sb[x]) inter++; });
+    var uni = Object.keys(sa).length + Object.keys(sb).length - inter;
+    return uni ? inter / uni : 0;
+  }
+  function signature(sh) { var sig = []; for (var i = 0; i < K; i++) { var m = Infinity; sh.forEach(function (s) { var v = hi(baseHash(s) + 1, i); if (v < m) m = v; }); sig.push(m); } return sig; }
+  function bandsMatch(a, b) { var m = []; for (var bi = 0; bi < B; bi++) { var ok = true; for (var j = 0; j < R; j++) { if (a[bi * R + j] !== b[bi * R + j]) { ok = false; break; } } m.push(ok); } return m; }
+  var n = 3, pair = 0;
+  var sN = LT.range({ label: 'n-gram length n', min: 2, max: 5, step: 1, value: 3, fmt: function (v) { return String(v | 0); }, oninput: function (v) { n = v; draw(); } });
+  body.appendChild(sN.el);
+  var seg = LT.seg(['compare A ↔ B (nearly the same)', 'compare A ↔ C (unrelated)'], { onchange: function (v, i) { pair = i; draw(); } });
+  body.appendChild(LT.h('div', { class: 'flexrow', style: { marginBottom: '8px' } }, seg.el));
+  var host = LT.h('div'); body.appendChild(host);
+  var readout = LT.h('div', { class: 'small', style: { marginTop: '8px' } }); body.appendChild(readout);
+  function draw() {
+    var sh = DOCS.map(function (d) { return shingles(d, n); });
+    var sig = sh.map(signature);
+    var idx = pair === 0 ? 1 : 2;
+    var J = jaccard(sh[0], sh[idx]);
+    var bm = bandsMatch(sig[0], sig[idx]);
+    var matched = bm.filter(Boolean).length;
+    var html = '';
+    var lbl = LT.h('p', { class: 'small muted' }, 'Three documents:');
+    host.appendChild(lbl);
+    DOCS.forEach(function (d, i) {
+      var line = LT.h('div', { class: 'flexrow', style: { gap: '0' } });
+      LT.chips(line, [{ text: String.fromCharCode(65 + i) + ': ' + d, cls: (i === idx || i === 0) ? 'tok-word' : 'tok-sub' }]);
+      host.appendChild(line);
+    });
+    var t = '<table class="tbl"><tr><th>document</th>' + Array.from({ length: K }, function (_, i) { return '<th class="num">h' + i + '</th>'; }).join('') + '<th>hit bands</th></tr>';
+    [0, idx].forEach(function (di) {
+      var bd = bm.map(function (ok, bi) { return ok ? bi : null; }).filter(function (x) { return x !== null; });
+      t += '<tr><td>' + String.fromCharCode(65 + di) + '</td>' + sig[di].map(function (v, i) {
+        var inBand = bm.some(function (ok, bi) { return ok && i >= bi * R && i < (bi + 1) * R; });
+        return '<td class="num"' + (inBand ? ' style="color:var(--hue)"' : '') + '>' + (v % 10000) + '</td>';
+      }).join('') + '<td>' + (bd.length ? bd.join(', ') : '—') + '</td></tr>';
+    });
+    t += '</table>';
+    host.appendChild(LT.h('div', { html: t }));
+    readout.innerHTML = 'Jaccard similarity = <b style="color:var(--hue)">' + J.toFixed(3) + '</b> | hit bands = <b>' + matched + ' / ' + B + '</b> → ' +
+      (matched > 0 ? '<b style="color:var(--ok)">flagged as a near-duplicate candidate</b>, so only the candidate needs a fine-grained comparison.' : '<b style="color:var(--bad)">not a duplicate</b>, so skip the pairwise comparison outright.') +
+      '<span class="muted">(the signature is only 8 wide; the last 4 are shown here.)</span>';
+  }
+  draw();
+});
+
+/* ============ w3 Data-mix tuner ============ */
+LT.widget('w3', function (root) {
+  var body = root.querySelector('.w-body');
+  var DOM = [
+    { name: 'Web', def: 55 },
+    { name: 'Code', def: 18 },
+    { name: 'Books', def: 12 },
+    { name: 'Math', def: 7 },
+    { name: 'Multi', def: 8 }
+  ];
+  var vals = DOM.map(function (d) { return d.def; });
+  var sliders = DOM.map(function (d, i) {
+    var s = LT.range({ label: d.name, min: 0, max: 80, step: 1, value: d.def, fmt: function (v) { return String(v | 0); }, oninput: function (v) { vals[i] = v; draw(); } });
+    body.appendChild(s.el); return s;
+  });
+  var host = LT.h('div'); body.appendChild(host);
+  var readout = LT.h('div', { class: 'small', style: { marginTop: '8px' } }); body.appendChild(readout);
+  function draw() {
+    var sum = vals.reduce(function (a, b) { return a + b; }, 0) || 1;
+    var p = vals.map(function (v) { return v / sum; });
+    host.innerHTML = '';
+    host.appendChild(LT.h('div', { class: 'small', style: { margin: '8px 0 0' } }, 'Normalized training-data composition:'));
+    var vb = LT.h('div', { class: 'vbars' });
+    DOM.forEach(function (d, i) {
+      var col = LT.h('div', { class: 'vb' + (vals[i] === Math.max.apply(null, vals) ? ' hot' : '') });
+      col.appendChild(LT.h('i', { style: { height: Math.max(2, p[i] * 100).toFixed(1) + '%' } }));
+      col.appendChild(LT.h('span', null, d.name.slice(0, 4) + ' ' + Math.round(p[i] * 100) + '%'));
+      vb.appendChild(col);
+    });
+    host.appendChild(vb);
+    var caps = [
+      ['General fluency / world breadth', p[0], LT.C.blue],
+      ['Code and structured reasoning', p[1], LT.C.cyan],
+      ['Knowledge depth (books + math)', p[2] + p[3], LT.C.violet],
+      ['Multilingual coverage', p[4], LT.C.green]
+    ];
+    host.appendChild(LT.h('div', { class: 'small', style: { margin: '10px 0 0' } }, 'Capability balance (directional intuition):'));
+    var hb = LT.h('div', { class: 'hbars' });
+    var mx = Math.max.apply(null, caps.map(function (c) { return c[1]; })) || 1;
+    caps.forEach(function (c) {
+      hb.appendChild(LT.h('div', { class: 'hb' },
+        LT.h('span', { class: 'small' }, c[0]),
+        LT.h('i', { style: { width: Math.max(2, c[1] / mx * 100).toFixed(1) + '%', background: 'color-mix(in srgb, ' + c[2] + ' 62%, transparent)' } }),
+        LT.h('b', null, Math.round(c[1] * 100) + '%')));
+    });
+    host.appendChild(hb);
+    var top = DOM[vals.indexOf(Math.max.apply(null, vals))].name;
+    readout.innerHTML = 'Heaviest domain: <b style="color:var(--hue)">' + top + '</b>. ' +
+      '<span class="muted">Real recipes also layer on a “repeat-epoch cap (~4)” and annealing ordering; many teams find that adding code in moderation lifts general reasoning too.</span>';
+  }
+  draw();
+});
+
+/* ============ w4 Synthetic-data collapse demo ============ */
+LT.widget('w4', function (root) {
+  var body = root.querySelector('.w-body');
+  var BASE = [0.35, 0.25, 0.15, 0.10, 0.07, 0.04, 0.025, 0.015];
+  var gen = 0, N = 200, GAMMA = 1.35;
+  var s = LT.range({ label: 'generations', min: 0, max: 6, step: 1, value: 0, fmt: function (v) { return 'gen ' + (v | 0); }, oninput: function (v) { gen = v; draw(); } });
+  body.appendChild(s.el);
+  var host = LT.h('div', { style: { marginTop: '6px' } }); body.appendChild(host);
+  var readout = LT.h('div', { class: 'small', style: { marginTop: '8px' } }); body.appendChild(readout);
+  function entropy(p) { var h = 0; p.forEach(function (x) { if (x > 0) h -= x * Math.log(x); }); return h; }
+  function refit(dist, seed) {
+    var r = LT.rng(seed), cum = [], acc = 0;
+    dist.forEach(function (v) { acc += v; cum.push(acc); });
+    var hist = new Array(dist.length).fill(0);
+    for (var s2 = 0; s2 < N; s2++) {
+      var u = r(), bi = 0;
+      while (bi < cum.length - 1 && u > cum[bi]) bi++;
+      hist[bi]++;
+    }
+    // re-estimate the distribution then slightly “sharpen” it, standing in for a function that can only represent a narrower distribution
+    var p = hist.map(function (c) { return c / N; });
+    p = p.map(function (x) { return Math.pow(x, GAMMA); });
+    var tot = p.reduce(function (a, b) { return a + b; }, 0) || 1;
+    return p.map(function (c) { return c / tot; });
+  }
+  function draw() {
+    var cur = BASE.slice();
+    for (var g = 1; g <= gen; g++) cur = refit(cur, 1000 + g);
+    host.innerHTML = '';
+    host.appendChild(LT.h('div', { class: 'small', style: { margin: '4px 0 0' } }, 'Distribution (8 “buckets”: left = common, right = rare)'));
+    var vb = LT.h('div', { class: 'vbars' });
+    for (var i = 0; i < 8; i++) {
+      var col = LT.h('div', { class: 'vb' });
+      col.appendChild(LT.h('i', { style: { height: Math.max(2, cur[i] * 100 / 0.35).toFixed(1) + '%' } }));
+      col.appendChild(LT.h('span', null, Math.round(cur[i] * 100) + '%'));
+      vb.appendChild(col);
+    }
+    host.appendChild(vb);
+    readout.innerHTML = 'Original entropy = <b>' + entropy(BASE).toFixed(3) + '</b> | current entropy = <b style="color:' + (gen > 0 ? 'var(--warn)' : 'var(--hue)') + '">' + entropy(cur).toFixed(3) + '</b> | rarest bucket: ' +
+      (BASE[7] * 100).toFixed(1) + '% → <b>' + (cur[7] * 100).toFixed(1) + '%</b>. ' +
+      '<span class="muted">(illustrative: each generation draws 200 samples from the current distribution to re-estimate it and slightly sharpens it; the rare buckets are drained first.)</span>';
+  }
+  draw();
+});
+
+/* ============ Self-check ============ */
+LT.quiz('q1', { questions: [
+  { q: 'Why is near-duplicate dedup (MinHash + LSH) almost always a positive for training quality?', opts: ['Because duplicates make the files smaller', 'Because duplicates waste compute, invite verbatim memorization, distort the data distribution, and can contaminate evals; removing them is the most reliable', 'Because LSH can compress the model'], a: 1,
+    why: 'Duplicate content makes the model re-read the same text: compute is wasted, it leans toward memorizing verbatim, the domain distribution drifts toward a few pages, and if the duplicates are eval questions the score is inflated. MinHash uses “shingle → sign (shared-minimum probability = Jaccard) → band” to shrink pairwise comparison down to comparing only candidates — feasible in engineering and reliable in quality.' },
+  { q: 'What is most likely to happen if you repeatedly use “the model’s own output” as the next generation’s training data without validating it?', opts: ['The model keeps getting smarter', 'Model collapse: the distribution tails vanish, diversity declines, errors amplify each generation', 'The vocabulary keeps growing'], a: 1,
+    why: 'Each generation samples only from the current distribution and re-estimates it, so rare but important buckets get sampled less and less until they vanish; errors also amplify layer by layer. That is model collapse. The remedy is validation filters, mixing in real data, and a stronger teacher — synthetic data is good only when it is filtered.' },
+  { q: 'What are the positives for a quality classifier usually drawn from, and why is this step critical?', opts: ['Random web pages; because there are many of them', 'Recognized trustworthy sources (Wikipedia, books, good Q&A); because the choice of positives decides which expression and worldview the model leans toward', 'Text the model generated itself'], a: 1,
+    why: 'A classifier learns “with the positives as its template,” so whatever the positives are, the model becomes more like them. Using encyclopedia + books + good Q&A as positives systematically over-rates formal written expression and under-rates colloquial speech and minority languages. So choosing the positives is really choosing the model’s worldview — the step in the data pipeline that most needs human judgment.' }
+]});
+</script>
+</body>
+</html>

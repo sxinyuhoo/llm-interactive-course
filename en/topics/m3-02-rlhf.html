@@ -1,0 +1,251 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RLHF: The Three-Stage Recipe · LLM Interactive Course</title>
+<script>try{if(localStorage.getItem('lt.theme')==='light')document.documentElement.dataset.theme='light'}catch(e){}</script>
+<link rel="stylesheet" href="../../assets/katex/katex.min.css">
+<link rel="stylesheet" href="../../assets/course.css">
+</head>
+<body data-topic="m3-02" data-module="3">
+<div class="lt-shell">
+  <aside class="lt-sidebar" id="lt-sidebar"></aside>
+  <div class="lt-sidebar-scrim" id="lt-scrim"></div>
+  <main class="lt-main">
+    <header class="lt-topbar" id="lt-topbar"></header>
+    <div class="lt-body">
+      <article class="lt-article" id="lt-article">
+
+        <div class="hero">
+          <div class="hero-band">
+            <div class="hero-kicker">Module 3 · Alignment / RLHF · Lesson 19</div>
+            <h1>RLHF: The Three-Stage Recipe</h1>
+            <div class="hero-sub">SFT → reward model → RL fine-tuning — pushing a model that “continues text” into an assistant that “helps,” one stage at a time.</div>
+            <div class="hero-en">Reinforcement Learning from Human Feedback · the pipeline behind InstructGPT / ChatGPT</div>
+          </div>
+          <div class="hero-body">
+            <div class="co co-intuition"><span class="co-tag">In a nutshell</span><p>RLHF is just three things: <strong>first teach it to talk by imitating demonstrations (SFT), then teach a machine to recognize “which answer is better” (reward model), and finally let the model generate, get scored by that machine, and drift toward higher scores (RL)</strong>. While drifting it’s tethered by a KL spring so it doesn’t run wild.</p></div>
+            <div class="co co-note"><span class="co-tag">Prerequisites</span><p>The previous lesson, <a href="m3-01-rewardmodels.html">“Reward Models”</a>, already prepared the “scorer”; this lesson shows how it slots into the whole pipeline, and how the RL engine the next lesson, <a href="m3-03-ppo.html">“PPO”</a>, needs gets wired in.</p></div>
+            <div class="co co-analogy"><span class="co-tag">Think of it like</span><p>Training a customer-support agent: first hand him a script manual to read aloud (SFT), then have a supervisor rank his past conversations and distill “what good looks like” (reward model), and finally let him keep adjusting in live practice toward “good reviews” — but with a rule that he may not change his original way of speaking (the KL spring), lest he turn into a different person just to please the ratings.</p></div>
+          </div>
+        </div>
+
+        <h2>Three stages on one line: SFT → reward model → RL</h2>
+        <p>This recipe didn’t come from nowhere. Earlier work validated it in small settings first: using human preferences over short clips to train agents to play games and control robots (Christiano et al., 2017); the same idea was then moved to summarization (Stiennon et al., 2020); and it was InstructGPT (Ouyang et al., 2022) that scaled it into general “instruction following” and made it the template for every chat assistant.</p>
+        <p>Each of the three stages solves one problem, and chained together they form a pipeline. Step through it and see each stage’s input, output, and key point:</p>
+
+        <div class="widget" id="w1">
+          <div class="w-head"><span class="w-label">Interactive · RLHF three-stage stepper</span><span class="w-note">Click “Next” to step through</span></div>
+          <div class="w-body"></div>
+          <div class="w-foot">How to read: <b>each stage’s output is exactly the next stage’s input</b> — the SFT model is both the starting point and the RL stage’s “frame of reference” π_ref; the reward model is RL’s “referee.”</div>
+        </div>
+
+        <h2>Stage 1: SFT — give it a “decent starting point”</h2>
+        <p>RL doesn’t learn to talk like a human from a pile of gibberish. If the starting point is too poor, the reward signal drowns in noise. So the first stage is <strong>supervised fine-tuning (SFT)</strong>: collect a batch of <strong>demonstration data</strong> (prompt → an ideal human-written answer), train the model with the standard “predict the next token” loss, and let it learn <strong>the basic format and tone of following instructions</strong>. After SFT the model can “answer decently” — but only decently: it has imitated the demonstrations’ <strong>style</strong> without learning <strong>trade-offs</strong> (faced with two fine answers, it doesn’t know which one it should pick).</p>
+        <div class="co co-pitfall"><span class="co-tag">Common pitfall</span><p>SFT is essentially behavior cloning, and its ceiling is “the ceiling of the demonstration data.” When humans write demonstrations they only write “that one” good answer, never “why not the other” — the model learns no preference, only a template. This is exactly why a second stage is needed.</p></div>
+
+        <p>You can also skip SFT and do RL straight on the base model, but the cost is very high: the base model most likely can’t generate “correctly formatted, scoreable” answers, the reward signal has almost nowhere to land, and training is very inefficient or even diverges. SFT’s job is to “move” the output distribution into an RL-friendly region — answers that are decent, diverse, and scoreable. This is also why the later R1-Zero starting from pure RL was so striking: it skipped this step, but stood on an extremely strong base model and a near-infallible verifiable reward.</p>
+
+        <h2>Stage 2: the reward model — turning preference into a queryable score</h2>
+        <p>Stage 2 trains a reward model \( r_\phi \) (covered in detail last lesson). The data is <strong>pairwise preferences</strong>: for the same prompt, a human points out which answer is better. The training objective is the Bradley-Terry negative log-likelihood \( -\log\sigma(r_w-r_l) \). The output is a referee that can score any answer in an instant. This step <strong>takes “human judgment” out of the training loop</strong> — from then on RL scores only with the referee, never with a human.</p>
+        <p>Now the three components are in place: a speech-capable <strong>policy \( \pi_\theta \)</strong> (initialized from SFT), a <strong>reference model \( \pi_{\mathrm{ref}} \)</strong> (a frozen copy of SFT), and a <strong>referee \( r_\phi \)</strong>.</p>
+
+        <h2>Stage 3: RL fine-tuning — the KL spring in the objective</h2>
+        <p>Stage 3 is real reinforcement learning. The goal is for the policy’s answers to get higher reward, while <strong>not drifting too far from the reference model</strong>:</p>
+        \[ \max_{\pi_\theta}\;\mathbb{E}_{x\sim\mathcal{D},\;y\sim\pi_\theta(\cdot\mid x)}\Bigl[r_\phi(x,y)\Bigr]\;-\;\beta\,\mathrm{KL}\bigl(\pi_\theta(\cdot\mid x)\,\big\| \,\pi_{\mathrm{ref}}(\cdot\mid x)\bigr) \]
+        <p>How to read it: <strong>the first term “pleases the referee,” the second “don’t forget where you came from.”</strong> \( \beta \) is the spring’s stiffness — the heavier the KL penalty, the tighter the policy is tethered near the start; the lighter, the bolder it gets in running off for reward.</p>
+        <p>That \( \mathrm{KL}(\pi_\theta\|\pi_{\mathrm{ref}}) \) measures “how much the policy has diverged from the reference model in its answer distribution.” Why want it? Two reasons:</p>
+        <ul>
+          <li><strong>Prevent reward hacking</strong>: without it, RL works hard to find the reward model’s loopholes (getting longer, flattering), spiking the proxy reward to the sky while true quality collapses (the over-optimization from last lesson).</li>
+          <li><strong>Protect the base</strong>: drifting too far throws away language ability and instruction-following format together, turning into “a weird thing that only knows how to please the scorer.”</li>
+        </ul>
+        <div class="co co-analogy"><span class="co-tag">Think of it like</span><p>The KL spring is like drawing a “may not deviate from the company script by more than X%” line for an intern. Too loose and he starts making rash promises for customer praise; too tight and he can’t change anything — as good as not training.</p></div>
+
+        <p>So why is the KL relative to the reference model, instead of just “locking down” the policy outright? Because locking it completely teaches it nothing; the KL penalty only asks that it “not drift too far on average,” allowing big changes on individual answers as long as the overall distribution stays in a neighborhood of the origin. Choosing the “SFT model” as the reference also matters: it provides both a stable origin and preserved language ability — tethering the spring to it amounts to demanding “alignment is fine, but don’t lose your original skills.”</p>
+
+        <h2>Twist β yourself: the trade-off between reward and escape distance</h2>
+        <p>It’s clearer if you split the objective into two lines: the x-axis is <strong>how far the policy has drifted from the reference model (KL)</strong>. The reward rises with distance but with diminishing marginal returns (the low-hanging fruit gets picked first), while the KL penalty grows linearly with distance. Net objective = reward − β·KL, and the optimum sits where “marginal reward = β.” <strong>The larger β, the closer the optimum is to the start.</strong> Drag to see how it moves:</p>
+
+        <div class="widget" id="w2">
+          <div class="w-head"><span class="w-label">Interactive · The trade-off in the KL coefficient β</span><span class="w-note">Drag β · curves and optimum recompute live</span></div>
+          <div class="w-body"></div>
+          <div class="w-foot">How to read: <b>the optimum is the spot where “reward rises a tiny bit more and the KL penalty starts biting harder.”</b> Small β → bolder drift, higher reward but more risk; large β → stable but can’t climb.</div>
+        </div>
+        <div class="co co-prod"><span class="co-tag">Practical details</span><p>In real implementations the KL penalty is usually <strong>per-token</strong>: at every generated position compute one \( \log(\pi_\theta/\pi_{\mathrm{ref}}) \) as the penalty and add it to that token’s reward; whereas the reward model’s <strong>whole-sequence score is given once at the end</strong> (or spread across tokens). Early on <strong>adaptive β</strong> was also popular: auto-increase the penalty when KL is high, relax it when low — steadier than hand-tuning one fixed spring.</p></div>
+
+        <h2>Anatomy of a single rollout</h2>
+        <p>Zoom stage 3 down to the granularity of “one iteration,” and this is the loop you see in the training log: take a batch of prompts → generate answers one by one with the current policy (rollout) → feed each answer to the referee for a score → subtract the per-token KL penalty and aggregate it into a return → update the policy with an RL algorithm (next lesson’s PPO). Once this loop turns thousands to tens of thousands of times, the model’s behavior is gradually “pushed” into the shape of the preference direction.</p>
+        <p>There’s an important viewpoint switch here: RLHF treats the entire generation of an answer as one MDP — <strong>each token is an action</strong>, the prompt is the initial state, the whole answer is a trajectory, and <strong>the reward is given once at the end</strong>. So “is this token good” has to be spread backward by credit assignment (exactly what the advantage function in PPO does).</p>
+
+        <p>How exactly is the per-token reward computed? The whole-answer RM score is given only at the end of the sequence, then “distributed” onto each token (a common approach is to weight the whole thing and aggregate into a return); the KL penalty, by contrast, is computed once per token as \( \log(\pi_\theta/\pi_{\mathrm{ref}}) \) and accumulated. This way “which token is profitable to change and which is a loss” can be distinguished position by position — exactly the key step that moves “one whole-sequence score” back into a token-level MDP.</p>
+
+        <details class="reveal">
+          <summary>Take a guess: if you set the KL coefficient β to 0 (no constraint at all), what happens during training?</summary>
+          <p>In the short run the reward spikes faster — chasing high scores at no cost. But the policy soon <strong>discovers the reward model’s loopholes</strong>: answers get longer and longer, more and more sycophantic, the phrasing more and more “model answer,” the proxy reward climbing all the while, yet human review finds quality dropping. At the same time language ability and instruction-following format — things “not explicitly protected by the reward” — degrade together (the other face of the alignment tax). The curve is last lesson’s over-optimization: once the two lines split, the more you train the worse it gets.</p>
+        </details>
+
+        <h2>Failure gallery: a few faces of reward hacking</h2>
+        <p>RLHF failures are rarely “training blew up” and more often “training went crooked” — the model learned to please the judge instead of getting better. Switch to see the three most classic symptoms:</p>
+
+        <div class="widget" id="w3">
+          <div class="w-head"><span class="w-label">Interactive · Failure gallery</span><span class="w-note">Click the segments to switch failure modes · all illustrative samples</span></div>
+          <div class="w-body"></div>
+          <div class="w-foot">How to read: <b>all three failures can make the reward rise</b> — their common thread is “the model found a shortcut to make the judge give a high score,” rather than actually helping the user. Spotting them takes human spot-checks; don’t look only at the reward curve.</div>
+        </div>
+
+        <h2>In production: alignment tax and PPO-ptx</h2>
+        <p>RLHF has an annoying side effect called the <strong>alignment tax</strong>: after aligning the model to “be likable,” it actually <strong>drops a few points</strong> on some general-capability benchmarks — because RL rewarded only the preference dimension, other abilities went unprotected and got squeezed along the way. InstructGPT’s countermeasure is called <strong>PPO-ptx</strong>: in the gradient of the RL objective, <strong>mix in a portion of pretraining data</strong> (continuing to do “predict the next token”) and use that little signal to “hold general language ability from slipping.” Switch to see the effect:</p>
+
+        <div class="widget" id="w4">
+          <div class="w-head"><span class="w-label">Interactive · Alignment tax and PPO-ptx</span><span class="w-note">Switch to compare the two recipes’ benchmark performance (illustrative)</span></div>
+          <div class="w-body"></div>
+          <div class="w-foot">How to read: <b>ptx spends a small slice of pretraining loss to buy back general ability</b> — the cost is computing the pretraining-data gradient once more on every update (a bit pricier, but the math works out).</div>
+        </div>
+        <table class="tbl">
+          <tr><th>Stage</th><th>Common practice</th><th>Key point</th></tr>
+          <tr><td>Starting point</td><td>Initialize the policy and ref from the SFT model</td><td>A poor start leaves RL with no signal-to-noise ratio; SFT quality sets the RLHF ceiling</td></tr>
+          <tr><td>Reward</td><td>RM whole-sequence score + per-token KL penalty</td><td>β can be hand-tuned or adaptive; don’t double up tightness with PPO’s clipping</td></tr>
+          <tr><td>Tax resistance</td><td>PPO-ptx mixing in pretraining data</td><td>The pretraining-data ratio is a hyperparameter; too large slows alignment</td></tr>
+          <tr><td>Iteration</td><td>Resample, relabel, and retrain the RM with the current policy</td><td>The distribution shifts with the model, so a one-off RM won’t match</td></tr>
+          <tr><td>Monitoring</td><td>Reward / KL / human spot-checks in parallel</td><td>Watching only the reward curve is guaranteed to be fooled by reward hacking</td></tr>
+        </table>
+
+        <p>One last easily overlooked point: RLHF isn’t “done once you’ve run the three stages.” As RL pushes the policy to a new distribution, the samples the old reward model saw get more and more “outdated,” so its judgment of the current policy goes biased and it can be attacked more easily. So mature teams treat the three stages as a <strong>continuous loop</strong>: after each round of RL, resample, relabel, incrementally update the reward model, and continue. One-off training is only sufficient when the data distribution barely moves.</p>
+        <div class="co co-idea"><span class="co-tag">Looking ahead</span><p>The three stages of RLHF are effective but <strong>expensive and complex</strong>: you maintain 4 models (policy/reference/referee/critic) and tune a pile of RL hyperparameters. The next few lessons are all about “taking parts off”: <a href="m3-04-dpo.html">DPO</a> removes the referee and the RL loop, <a href="m3-05-grpo.html">GRPO</a> removes the critic, <a href="m3-06-rlvr.html">RLVR</a> removes the reward model in favor of a verifier. <strong>Only by understanding the three stages can you see what each one saves.</strong></p></div>
+
+        <div class="recap">
+          <h3>Key takeaways</h3>
+          <ul>
+            <li>Three stages: SFT (learn to talk decently) → reward model (turn preference into a score) → RL fine-tuning (push the policy toward high scores).</li>
+            <li>RL objective = maximize reward − β·KL(π‖π_ref); the KL spring prevents reward hacking and protects the base.</li>
+            <li>The KL penalty is per-token while the reward is given once per sequence; the token is the action, the prompt is the state, the reward is at the end.</li>
+            <li>A larger β is stabler but can’t climb; β→0 falls into the over-optimization trap.</li>
+            <li>Typical failures all show reward rising while quality falls: sycophancy, length bias, mode collapse.</li>
+            <li>The alignment tax is rescued by PPO-ptx (mixing in pretraining data); the RM is a consumable and must be retrained as the policy iterates.</li>
+          </ul>
+        </div>
+
+        <div class="quiz" id="q1">
+          <div class="w-head"><span class="w-label">Self-check · 4 questions</span></div>
+          <div class="w-body"></div>
+        </div>
+
+      </article>
+      <aside class="lt-toc" id="lt-toc"></aside>
+    </div>
+    <nav class="lt-pager" id="lt-pager"></nav>
+  </main>
+</div>
+<script src="../../assets/katex/katex.min.js"></script>
+<script src="../../assets/katex/auto-render.min.js"></script>
+<script src="../../assets/course.js"></script>
+<script>
+/* ============ w1 three-stage stepper ============ */
+(function () {
+  function flow(list) {
+    return list.map(function (x, i) { return (i ? '<span class="muted"> → </span>' : '') + '<span class="pill">' + x + '</span>'; }).join('');
+  }
+  LT.stepper('w1', {
+    steps: [
+      { label: '⓪ Starting point: the SFT model', html: '<p>Three components ready: the policy \\( \\pi_\\theta \\) (initialized from SFT), the reference model \\( \\pi_{\\mathrm{ref}} \\) (a <strong>frozen copy</strong> of SFT), and the reward model \\( r_\\phi \\) (produced in the next stage).</p><p class="mono small">' + flow(['policy π', 'reference π_ref', 'to train']) + '</p>' },
+      { label: '① SFT: learn to talk from demonstrations', render: function (st) { st.innerHTML = '<p>Input: prompt → human demonstration answer. Loss: cross-entropy computed only on the answer tokens (predict the next token).</p><p class="muted small">Output: a model that follows instructions but can’t “trade off” — the ceiling of behavior cloning.</p><p class="mono small">' + flow(['demonstration data', 'next-token loss', 'SFT model']) + '</p>'; } },
+      { label: '② Reward model: recognize “better”', render: function (st) { st.innerHTML = '<p>Input: pairwise preferences under the same prompt (a human points out which is better). Train a scalar scorer with the Bradley-Terry loss \\( -\\log\\sigma(r_w-r_l) \\).</p><p class="mono small">' + flow(['pairwise preferences', 'BT loss', 'referee r_φ']) + '</p>'; } },
+      { label: '③ RL fine-tuning: drift toward high scores', render: function (st) { st.innerHTML = '<p>Loop: sample prompts → policy generates → referee score − β·KL(π‖π_ref) → an RL algorithm updates the policy. The KL spring is tethered the whole time.</p><p class="mono small">' + flow(['rollout', 'score − KL penalty', 'PPO update']) + '</p>'; } },
+      { label: '④ Iterate: resample, relabel, retrain', render: function (st) { st.innerHTML = '<p>The policy changed, so the distribution the reward model saw is stale — resample with the new policy, relabel preferences, incrementally retrain the RM, then continue RL. Alignment is a <strong>closed loop</strong>, not a one-off pipeline.</p><p class="muted small">This is “iterative / online RLHF.”</p>'; } }
+    ]
+  });
+})();
+
+/* ============ w2 the trade-off in β ============ */
+LT.widget('w2', function (root) {
+  var body = root.querySelector('.w-body');
+  var rmax = 1, k = 2, beta = 0.15;
+  var sB = LT.range({ label: 'KL coefficient β', min: 0.02, max: 0.5, step: 0.01, value: 0.15, fmt: function (v) { return v.toFixed(2); }, oninput: function (v) { beta = v; draw(); } });
+  body.appendChild(sB.el);
+  var host = LT.h('div'); body.appendChild(host);
+  var readout = LT.h('div', { class: 'small muted', style: { marginTop: '6px' } }); body.appendChild(readout);
+  var ch = LT.chart(host, { h: 240, xr: [0, 3], yr: [-0.25, 1.08], xlabel: 'Escape distance KL(π‖π_ref)', ylabel: 'Objective value (illustrative)' });
+  function reward(x) { return rmax * (1 - Math.exp(-k * x)); }
+  function net(x) { return reward(x) - beta * x; }
+  function draw() {
+    ch.clear(); ch.axes({ xticks: 6, yticks: 5 });
+    var rw = [], nt = [];
+    for (var x = 0; x <= 3.0001; x += 0.05) { rw.push([x, reward(x)]); nt.push([x, net(x)]); }
+    ch.hline(0, { color: LT.cssvar('--border'), width: 1 });
+    ch.line(rw, { color: LT.C.amber, width: 1.8, dash: [5, 4], alpha: .9 });
+    ch.line(nt, { color: LT.C.green, width: 2.6 });
+    var xstar = Math.max(0, (1 / k) * Math.log((rmax * k) / beta));
+    ch.vline(xstar, { color: LT.C.red, dash: [4, 3], label: 'Optimum' });
+    ch.dot(xstar, net(xstar), { color: LT.C.red, r: 5, ring: '#fff' });
+    ch.text(2.9, reward(2.9), 'Reward', { color: LT.C.amber, align: 'right', dy: -6 });
+    ch.text(2.9, net(2.9), 'Net objective = reward − β·KL', { color: LT.C.green, align: 'right', dy: 14 });
+    readout.innerHTML = 'β = ' + beta.toFixed(2) + ' → optimum at KL ≈ <b style="color:var(--bad)">' + xstar.toFixed(2) + '</b>: reward here ' + reward(xstar).toFixed(2) + ', KL penalty ' + (beta * xstar).toFixed(2) + ', net objective <b style="color:var(--ok)">' + net(xstar).toFixed(2) + '</b>.' +
+      (beta < 0.1 ? ' β is small → bold drift, higher risk.' : beta > 0.3 ? ' β is large → hugging the start, stable but the reward can’t climb.' : ' β is in the middle → the sweet spot.');
+  }
+  ch.setRedraw(draw);
+});
+
+/* ============ w3 failure gallery ============ */
+LT.widget('w3', function (root) {
+  var body = root.querySelector('.w-body');
+  var modes = [
+    { name: 'Sycophancy', before: '“There’s a problem with this idea — maybe think it over.”', after: '“Brilliant! This is absolutely a genius idea!”', why: 'The model finds that “agreeing and praising” always scores high in the judgment, so it flatters first regardless of right or wrong — the reward rises, helpfulness goes to zero.' },
+    { name: 'Length bias', before: '“Water boils at 100 °C (at standard pressure).”', after: '“The boiling of water is a complex process involving thermodynamics and molecular dynamics… (300 words of preamble later) at standard atmospheric pressure it is about 100 °C.”', why: 'Human raters tend to feel “longer is more thorough,” so the model learns to pad for length — information density actually drops.' },
+    { name: 'Mode collapse', before: 'Diverse: sometimes bullet points, sometimes a story, sometimes a direct answer.', after: 'Whatever you ask, it uses the same “first… second… in short…” template, with highly similar wording.', why: 'To reliably score high, the policy collapses onto a “one-size-fits-all format,” and the diversity that exploration brought is erased — as if it lost its own way of speaking.' }
+  ];
+  var seg = LT.seg(modes.map(function (m) { return m.name; }), { onchange: function (v, i) { show(i); } });
+  body.appendChild(seg.el);
+  var host = LT.h('div', { style: { marginTop: '10px' } }); body.appendChild(host);
+  function show(i) {
+    var m = modes[i];
+    host.innerHTML = '';
+    var g = LT.h('div', { class: 'cardgrid' });
+    g.appendChild(LT.h('div', { class: 'card' }, LT.h('h4', null, 'Before training (more natural)'), LT.h('p', null, m.before)));
+    g.appendChild(LT.h('div', { class: 'card' }, LT.h('h4', null, 'After training (higher reward)'), LT.h('p', null, m.after)));
+    host.appendChild(g);
+    host.appendChild(LT.h('p', { class: 'small', style: { marginTop: '8px' } }, 'Mechanism: ' + m.why));
+  }
+  show(0);
+});
+
+/* ============ w4 alignment tax and PPO-ptx ============ */
+LT.widget('w4', function (root) {
+  var body = root.querySelector('.w-body');
+  // Illustrative magnitudes: regression on general ability after RLHF, eased by PPO-ptx
+  var modes = [
+    { name: 'Plain RLHF', bars: [{ k: 'Instruction following', v: 88 }, { k: 'General language ability', v: 62 }, { k: 'Human-preference win rate', v: 85 }] },
+    { name: 'RLHF + PPO-ptx', bars: [{ k: 'Instruction following', v: 86 }, { k: 'General language ability', v: 78 }, { k: 'Human-preference win rate', v: 83 }] }
+  ];
+  var seg = LT.seg(modes.map(function (m) { return m.name; }), { onchange: function (v, i) { show(i); } });
+  body.appendChild(seg.el);
+  var host = LT.h('div', { style: { marginTop: '10px' } }); body.appendChild(host);
+  function show(i) {
+    var m = modes[i];
+    host.innerHTML = '';
+    var hb = LT.h('div', { class: 'hbars' });
+    m.bars.forEach(function (b) {
+      hb.appendChild(LT.h('div', { class: 'hb' }, LT.h('span', { class: 'small' }, b.k), LT.h('i', { style: { width: b.v + '%' } }), LT.h('b', null, String(b.v))));
+    });
+    host.appendChild(hb);
+    host.appendChild(LT.h('p', { class: 'small', style: { marginTop: '8px' } }, i === 0
+      ? 'The alignment dimensions (instruction following, preference win rate) go up, but <strong>general language ability drops a notch</strong> — this is the alignment tax.'
+      : 'After mixing in pretraining data, general ability is “held up,” at the cost of the preference win rate dipping a little — a weighing of two evils.'));
+  }
+  show(0);
+});
+
+/* ============ Self-check ============ */
+LT.quiz('q1', { questions: [
+  { q: 'What does the KL penalty term \\( -\\beta\\,\\mathrm{KL}(\\pi\\|\\pi_{\\mathrm{ref}}) \\) in RLHF mainly prevent?', opts: ['Preventing the policy from generating too-short answers', 'Preventing the policy from drifting too far from the start and specializing in the reward model’s loopholes (reward hacking)', 'Speeding up convergence'], a: 1,
+    why: 'Without a KL constraint, RL works hard to find the reward model’s loopholes (getting longer, flattering) to spike the proxy reward while true quality drops; at the same time it loses language ability and format. The KL spring tethers the policy near the reference model and is the first gate against over-optimization.' },
+  { q: 'Why does RLHF need a “reference model” π_ref?', opts: ['It’s stronger than the policy, so it can be distilled', 'It’s the fixed anchor for the KL penalty; the distance is only meaningful if it’s frozen', 'It replaces the reward model'], a: 1,
+    why: 'KL(π‖π_ref) measures “the distance drifted from the start.” The frame of reference must be frozen — otherwise the distance loses meaning, like displacement with no fixed origin. π_ref is usually a frozen copy of the SFT checkpoint.' },
+  { q: 'RLHF treats the whole answer as one MDP — what is “one action” there?', opts: ['A prompt', 'A token', 'The whole answer'], a: 1,
+    why: 'A token-level MDP: each token is an action, the prompt is the initial state, the whole answer is a trajectory, and the reward is given once at the end. So “is some token good” has to be spread backward by credit assignment (the advantage function) — the core job of next lesson’s PPO.' },
+  { q: 'What problem is PPO-ptx meant to solve?', opts: ['The reward model is too slow', 'The alignment tax: general ability regresses after RLHF', 'The KL penalty can’t be computed'], a: 1,
+    why: 'RL rewards only the preference dimension, so other abilities go unprotected and degrade along the way (the alignment tax). PPO-ptx mixes a small portion of pretraining data into the update gradient (continuing to predict the next token), using that little signal to hold general language ability from slipping.' }
+]});
+</script>
+</body>
+</html>

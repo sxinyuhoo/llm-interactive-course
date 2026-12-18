@@ -1,0 +1,307 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mixture of Experts (MoE) · LLM Interactive Course</title>
+<script>try{if(localStorage.getItem('lt.theme')==='light')document.documentElement.dataset.theme='light'}catch(e){}</script>
+<link rel="stylesheet" href="../../assets/katex/katex.min.css">
+<link rel="stylesheet" href="../../assets/course.css">
+</head>
+<body data-topic="m1-10" data-module="1">
+<div class="lt-shell">
+  <aside class="lt-sidebar" id="lt-sidebar"></aside>
+  <div class="lt-sidebar-scrim" id="lt-scrim"></div>
+  <main class="lt-main">
+    <header class="lt-topbar" id="lt-topbar"></header>
+    <div class="lt-body">
+      <article class="lt-article" id="lt-article">
+
+        <div class="hero">
+          <div class="hero-band">
+            <div class="hero-kicker">Module 1 · LLM Training Pipeline · Lesson 10</div>
+            <h1>Mixture of Experts (MoE)</h1>
+            <div class="hero-sub">Parameter count ×big, compute ×small — swap the dense FFN for a roomful of experts plus a router.</div>
+            <div class="hero-en">Mixture of Experts · Sparse activation: decoupling “how much it knows” from “how expensive a pass is”</div>
+          </div>
+          <div class="hero-body">
+            <div class="co co-intuition"><span class="co-tag">In a nutshell</span><p>In a dense model <strong>every parameter works for every token</strong> — knowledge capacity and running cost are welded together. MoE splits one FFN into \( E \) experts and wakes up only \( k \) of them per token (usually 2): the total parameter count grows with \( E \), while the per-token compute grows only with \( k \).</p></div>
+            <div class="co co-note"><span class="co-tag">Prerequisites</span><p>Get comfortable first with the “attention + FFN” building block from <a href="m1-02-transformer.html">Transformer Architecture</a> — especially the fact that <strong>the FFN is where most of the parameters live</strong>, which is exactly what MoE cuts into. Lesson 3, <a href="m1-03-attention.html">Attention Variants</a>, also touched on how GQA/MLA saves memory; read them side by side.</p></div>
+            <div class="co co-analogy"><span class="co-tag">Think of it like</span><p>A big hospital: the more specialties it knows (parameter count), the less it means every patient (token) has to register at every desk. The triage desk (the router) takes one look and sends you to the 2 most relevant departments — <b>a taller building doesn’t mean every visit is slower</b>.</p></div>
+          </div>
+        </div>
+
+        <h2>The dense model’s dilemma: knowing more means computing more</h2>
+        <p>Every model in the previous lessons is <strong>dense</strong>: in a single forward pass, <b>every weight takes part in the computation</b>. This creates an uncomfortable coupling — the more parameters you stack up, the more knowledge it remembers, but the number of multiply-adds per generated token (that is, FLOPs) rises in proportion too. <strong>Parameters (capacity) and FLOPs (cost) are tied together.</strong></p>
+        <p>For a model you have to serve at scale, that’s brutal: you want a “trillion-parameter-class” store of knowledge, but you absolutely don’t want to pay a trillion-parameter compute bill for every token. In the previous lesson, <a href="m1-09-sft.html">Supervised Fine-tuning (SFT)</a>, LoRA saved memory by “freezing the base and training only a bypass”; MoE instead <strong>cuts this coupling</strong> right at the architecture level.</p>
+        <p>Many of today’s frontier models — Mixtral, DeepSeek-V3/R1, Qwen3-MoE, Grok, and the systems widely believed to be in the GPT-4 tier — are MoE. It is the main reason a “trillion-parameter model” can cost far less to serve than its size would suggest.</p>
+
+        <h2>Replacing the FFN with a crowd of experts: how routing works</h2>
+        <p>Recall a Transformer block: <strong>attention</strong> lets tokens exchange information, <strong>FFN</strong> processes each token’s vector in place, and the FFN usually eats about two-thirds of a layer’s parameters. MoE’s move is very direct: replace it with \( E \) parallel FFNs — called <strong>experts</strong> — plus a tiny <strong>router</strong>, a single-layer linear map whose only job is to decide “which expert this token should go to”.</p>
+        <p><strong>Sparse activation</strong>: each token is sent only to its <b>top-k</b> experts (usually \( k=2 \), sometimes \( k=1 \) or more); the rest don’t run at all this step. The router scores each token against every expert, keeps the top \( k \), softmax-normalizes those \( k \) scores into gating weights, and finally sums the experts’ outputs weighted by those gates:</p>
+        \[ g(x)=\mathrm{softmax}\bigl(\mathrm{TopK}(x\cdot W_g,\ k)\bigr),\qquad y=\sum_{i\in\mathrm{TopK}} g_i(x)\cdot E_i(x) \]
+        <p>How to read it: \( x\cdot W_g \) is the router’s “match score” of this token against each expert; \( \mathrm{TopK} \) keeps only the top \( k \); softmax turns the survivors into weights that sum to 1; \( y \) is the weighted sum of the selected experts’ outputs. <strong>Experts that aren’t selected don’t touch a single parameter.</strong></p>
+        <p>Give it a spin yourself and watch how a token gets dispatched to experts — and how much work each expert ends up carrying:</p>
+
+        <div class="widget" id="w1">
+          <div class="w-head"><span class="w-label">Interactive · MoE routing toy</span><span class="w-note">Drag the seed / expert count · toggle load balancing on and off</span></div>
+          <div class="w-body"></div>
+          <div class="w-foot">How to read: <b>watch how uneven the expert load bars get</b> — with balancing off, the router grows “more and more biased”, a few experts hoard most tokens while the rest starve; turn balancing on and the load is dragged back toward an even split.</div>
+        </div>
+
+        <details class="reveal">
+          <summary>Take a guess: if you leave an MoE alone and let the router learn freely, what happens as training goes on?</summary>
+          <p>It will <strong>collapse on its own</strong>. The router is a learnable network, and there’s a vicious cycle: early on some expert takes on a few more tokens → it gets trained better → so it’s favored more → it takes on even more... until a handful of experts hoard all the traffic and most experts get <b>not a single token</b> (never selected, so never trained — their parameters just squat in memory). Leave it alone and routing will always collapse — exactly the disease the next section sets out to cure.</p>
+        </details>
+
+        <h2>Why sparsity works: conditional computation and expert specialization</h2>
+        <p>MoE’s payoff rests on a simple belief: <strong>for any one specific token, most of the network’s parameters aren’t actually needed</strong>, so running them all is a waste; sparse activation just skips those “unneeded parts”. That’s <strong>conditional computation</strong> — where the compute goes is decided on the fly by the input.</p>
+        <p>It’s usually explained from two directions: one is <strong>specialization</strong> — different experts can each learn a class of tokens (code, prose, math, or finer syntactic levels), so the model doesn’t have to cram every skill into one MLP; the other is <strong>capacity</strong> — on the same FLOPs budget, you can now afford a model with far more parameters to store patterns in.</p>
+        <div class="co co-math"><span class="co-tag">A rough scale</span><p>Mixtral-8×7B: 8 experts per layer, top-2 routing, <b>~47B total parameters but only ~13B activated per token</b> — you pay the compute cost of a 13B model while carrying a knowledge store far larger than 13B. For exact numbers, go by each model’s technical report.</p></div>
+        <p>The cost moved elsewhere: <strong>all experts must stay resident in memory</strong>, even though only \( k \) of them are used each step. So MoE is “memory-hungry, FLOPs-cheap”. The essence of going dense→sparse is <strong>trading memory for compute</strong>. Below, sliders lay this trade-off out:</p>
+
+        <div class="widget" id="w2">
+          <div class="w-head"><span class="w-label">Interactive · Dense vs MoE: two curves</span><span class="w-note">Drag expert count E and top-k · fixed comparison basis</span></div>
+          <div class="w-body"></div>
+          <div class="w-foot">How to read: <b>the violet line (total parameters) climbs all the way with E, while the cyan line (activated parameters) only tracks k</b>. The gap between them is exactly what MoE is after — the extra knowledge capacity charges no additional compute fee.</div>
+        </div>
+
+        <h2>Routing’s historic hard problem: expert collapse and load balancing</h2>
+        <p>That vicious cycle above is MoE’s earliest and most famous failure mode. The standard fix is to add an <strong>auxiliary load-balancing loss</strong> to the training objective: penalize whoever takes a high share of tokens <b>and</b> gets a high average router probability, pushing traffic toward evenness. The version Switch Transformer used looks like this:</p>
+        \[ \mathcal{L}_{\text{aux}}=\alpha\cdot E\cdot\sum_{i=1}^{E} f_i\,P_i \]
+        <p>How to read it: \( f_i \) is the fraction of tokens actually routed to expert \( i \), and \( P_i \) is the router’s average probability for expert \( i \). Multiply and sum, and the term is large only when “an expert is crowded” <b>and</b> “the router still favors it” — driving it down is like forcing the router to spread the love.</p>
+        <p>Real batches are also capacity-limited, so there are three extra knobs commonly in play:</p>
+        <ul>
+          <li><strong>Capacity factor</strong>: each expert has a fixed buffer of about \( \text{tokens}/E\times\text{capacity\_factor} \). What happens when it overflows? <b>Overflowing tokens are dropped</b> — they skip the FFN entirely and just take the residual. A larger capacity drops fewer tokens but wastes compute padding the batch out.</li>
+          <li><strong>Router z-loss</strong>: a small penalty on the magnitude of the routing logits to keep them from blowing up numerically — MoE training is already prone to instability.</li>
+          <li><strong>Noise / jitter routing</strong>: add a bit of noise to the gating logits during training so early exploration spreads more evenly across experts.</li>
+        </ul>
+        <div class="co co-pitfall"><span class="co-tag">A new route</span><p>DeepSeek-V3 took a different tack: it mostly <strong>doesn’t rely on an auxiliary loss</strong> (which fights the main language-modeling objective and can hurt quality). Instead it hangs a bias term on each expert — one that only participates in deciding “which k experts to pick”; once selected, the original score is used as the gating weight. After each training step, the bias nudges under-loaded experts up and over-loaded ones down. Balancing becomes a <b>bypass that only affects selection and produces no extra gradient</b>, so it doesn’t disturb the main objective — this is “auxiliary-loss-free” balancing.</p></div>
+
+        <h2>The systems cost: expert parallelism and all-to-all communication</h2>
+        <p>Once experts multiply, a single card can’t hold them, so they get spread across different devices — this is <strong>expert parallelism (EP)</strong>. Trouble comes with it: routing is no longer just a “table lookup” but becomes a <strong>network operation</strong> — every token must be “mailed” to the device that holds the expert it chose, then mailed back after the compute. One MoE layer means <strong>two all-to-all communications</strong> (one outbound, one return).</p>
+        <p>Then layer on load imbalance: some devices’ experts are jammed (queuing) while others idle — and the whole batch’s tempo is dragged down by the slowest one (the straggler effect). <strong>Communication + load imbalance</strong> is MoE’s main engineering cost, and the reason every framework works hard on balancing and on “compute/communication overlap”. Walk through a full MoE layer step by step:</p>
+
+        <div class="widget" id="w3">
+          <div class="w-head"><span class="w-label">Interactive · One MoE layer’s forward pass and all-to-all</span><span class="w-note">Click “Next” to step through</span></div>
+          <div class="w-body"></div>
+          <div class="w-foot">How to read: <b>note that steps ③ and ⑤ are network communication, not compute</b> — MoE saves FLOPs and spends bandwidth; that’s where its “bandwidth-hungry” reputation comes from.</div>
+        </div>
+
+        <h2>The routing family and modern recipes</h2>
+        <p>Routing strategies have grown into a big family, each solving a different facet:</p>
+        <table class="tbl">
+          <tr><th>Approach</th><th>Experts / top-k</th><th>Representative idea</th></tr>
+          <tr><td>Switch Transformer</td><td>Up to thousands / 1</td><td>Simplest top-1 routing; proved MoE can scale</td></tr>
+          <tr><td>GShard</td><td>Many / 2</td><td>First large-scale top-2, with a capacity + auxiliary-loss recipe</td></tr>
+          <tr><td>Mixtral 8×7B</td><td>8 per layer / 2</td><td>Brought open MoE into the mainstream, ~47B total / ~13B active</td></tr>
+          <tr><td>DeepSeek-MoE / V3</td><td>Fine-grained + shared / 8 of 256</td><td>Fine-grained experts + always-on shared experts + auxiliary-loss-free balancing</td></tr>
+          <tr><td>Expert-Choice</td><td>Many / variable</td><td>Inverted routing: each expert picks the tokens it wants most → naturally perfect balance</td></tr>
+        </table>
+        <p>Two mainstream design directions are worth remembering: <strong>fine-grained experts</strong> — chop the FFN into many small experts and route each token to more of them (e.g. 8 of 256 instead of 2 of 8), giving the router far more combinations to choose from with the activated-parameter budget unchanged; and <strong>shared experts</strong> — keep one or two experts that “every token must pass through”, absorbing the common, general-purpose computation so the routed experts are freed up to specialize.</p>
+        <p>Click the cards to meet these names:</p>
+
+        <div class="widget" id="w4">
+          <div class="w-head"><span class="w-label">Interactive · Routing-family flip cards</span><span class="w-note">Click to flip</span></div>
+          <div class="w-body"></div>
+          <div class="w-foot">How to read: the four cards stand for four philosophies of “how to pick experts”, from the simplest top-1 to inverted routing — the further you go, the more they stress “balance”.</div>
+        </div>
+
+        <h2>In production: when is MoE worth it</h2>
+        <p>Lay the trade-offs out as one table and check it row by row when choosing:</p>
+        <table class="tbl">
+          <tr><th>Dimension</th><th>Dense</th><th>Sparse MoE</th></tr>
+          <tr><td>Parameters vs FLOPs</td><td>Coupled</td><td>Decoupled: more parameters, no more compute</td></tr>
+          <tr><td>Memory</td><td>Lower</td><td>High: all experts resident</td></tr>
+          <tr><td>Quality per FLOP</td><td>Baseline</td><td>Higher (more effective capacity)</td></tr>
+          <tr><td>Training stability</td><td>Carefree</td><td>Trickier: routing collapse, balancing, z-loss</td></tr>
+          <tr><td>Fine-tuning</td><td>Straightforward</td><td>Harder: sparse experts overfit easily, the balance drifts</td></tr>
+          <tr><td>Inference</td><td>Simple and predictable</td><td>Needs expert parallelism + all-to-all</td></tr>
+          <tr><td>Best fit</td><td>Plenty of compute, tight memory</td><td>Plenty of memory, wanting to max out “quality per served FLOP”</td></tr>
+        </table>
+        <div class="co co-prod"><span class="co-tag">In production</span><p>The things a real team watches when training MoE: <b>① expert load histogram</b> — are any experts persistently near 0 (dead) or persistently maxed out (dragging the rest); <b>② the share of all-to-all communication</b> — it’s often the throughput bottleneck and has to be pushed down via compute/communication overlap; <b>③ routing temperature and capacity factor</b> — too sharp collapses, too large is pure waste; <b>④ tune balancing separately during fine-tuning</b> — fine-tune with the pretraining hyperparameters straight and the balance often drifts. In one line: MoE’s “savings” are on the compute bill, paid for in memory and network, and which one becomes the bottleneck depends on training vs inference and single-node vs multi-node.</p></div>
+        <div class="co co-idea"><span class="co-tag">One line to take away</span><p>MoE splits the dense FFN into a set of specialized experts plus a router, trading <strong>memory and engineering complexity</strong> for “higher quality per FLOP”. It’s the main tool today’s frontier models use to “grow capacity without raising serving cost” — so looking only at dense parameter counts means seeing just half the modern story.</p></div>
+
+        <div class="recap">
+          <h3>Key takeaways</h3>
+          <ul>
+            <li>Dense models weld parameter capacity to per-token compute; MoE uses sparse activation to cut them apart.</li>
+            <li>Structure = \( E \) expert FFNs + a linear router; each token runs only top-k (usually 2) experts, combined by gated weights.</li>
+            <li>Two intuitions for why sparsity works: conditional computation (skip what’s unneeded) + expert specialization.</li>
+            <li>The cost is memory: all experts stay resident — MoE is “expensive memory, cheap compute” — trading memory for compute.</li>
+            <li>The natural failure mode is expert collapse; fixes include the auxiliary load-balancing loss, z-loss, the capacity factor, noisy routing, and DeepSeek’s “auxiliary-loss-free” bias balancing.</li>
+            <li>The systems cost is expert parallelism and two all-to-all communications per layer; communication and load imbalance are often the real bottleneck.</li>
+            <li>Modern directions: fine-grained experts + shared experts + efficient balancing.</li>
+          </ul>
+        </div>
+
+        <div class="quiz" id="q1">
+          <div class="w-head"><span class="w-label">Self-check · 3 questions</span></div>
+          <div class="w-body"></div>
+        </div>
+
+      </article>
+      <aside class="lt-toc" id="lt-toc"></aside>
+    </div>
+    <nav class="lt-pager" id="lt-pager"></nav>
+  </main>
+</div>
+<script src="../../assets/katex/katex.min.js"></script>
+<script src="../../assets/katex/auto-render.min.js"></script>
+<script src="../../assets/course.js"></script>
+<script>
+/* ============ w1 MoE routing toy ============ */
+LT.widget('w1', function (root) {
+  var body = root.querySelector('.w-body');
+  var K = 2, D = 3, T = 32;
+  var E = 8, seedIdx = 1, balance = true;
+  var feats, Wg;
+  function seedVal() { return 1000 + seedIdx * 137; }
+  function makeData() {
+    var rnd = LT.rng(seedVal()), t, d, e;
+    feats = []; Wg = [];
+    for (t = 0; t < T; t++) { var f = []; for (d = 0; d < D; d++) f.push(LT.gauss(rnd)); feats.push(f); }
+    for (e = 0; e < E; e++) { var w = []; for (d = 0; d < D; d++) w.push(LT.gauss(rnd) * 0.9); Wg.push(w); }
+  }
+  function route(bal) {
+    var N = 40, lr = 0.6, ideal = T * K / E;
+    var b = [], i, e;
+    for (i = 0; i < E; i++) b.push(0);
+    var load = [], assign = [];
+    for (var it = 0; it < N; it++) {
+      load = [];
+      for (i = 0; i < E; i++) load.push(0);
+      assign = [];
+      for (var t = 0; t < T; t++) {
+        var s = [];
+        for (e = 0; e < E; e++) { var dot = 0; for (var d = 0; d < D; d++) dot += feats[t][d] * Wg[e][d]; s.push(dot + b[e]); }
+        var probs = LT.softmax(s, 1);
+        var pairs = probs.map(function (p, ee) { return [p, ee]; }).sort(function (a, c) { return c[0] - a[0]; }).slice(0, K);
+        var denom = pairs.reduce(function (a, c) { return a + c[0]; }, 0) + 1e-9;
+        assign.push({ t: t, picks: pairs.map(function (pr) { return { e: pr[1], w: pr[0] / denom }; }) });
+        for (i = 0; i < pairs.length; i++) load[pairs[i][1]]++;
+      }
+      var dir = bal ? -1 : 1;
+      for (e = 0; e < E; e++) b[e] += dir * lr * (load[e] - ideal) / T;
+    }
+    return { load: load, assign: assign };
+  }
+  var seg = LT.seg(['Load balancing: on', 'off'], { onchange: function (v) { balance = (v === 0); render(); } });
+  var sSeed = LT.range({ label: 'Data seed', min: 1, max: 6, step: 1, value: 1, fmt: function (v) { return '#' + LT.fmt(v, 0); }, oninput: function (v) { seedIdx = v; makeData(); render(); } });
+  var sE = LT.range({ label: 'Expert count E', min: 4, max: 16, step: 2, value: 8, fmt: function (v) { return LT.fmt(v, 0); }, oninput: function (v) { E = v; makeData(); render(); } });
+  body.appendChild(LT.h('div', { class: 'flexrow', style: { marginBottom: '6px' } }, seg.el));
+  body.appendChild(sSeed.el); body.appendChild(sE.el);
+  var readout = LT.h('div', { class: 'small', style: { margin: '6px 0 2px' } }); body.appendChild(readout);
+  var barsHost = LT.h('div'); body.appendChild(barsHost);
+  var tokHost = LT.h('div', { style: { marginTop: '10px' } }); body.appendChild(tokHost);
+  function render() {
+    var res = route(balance), load = res.load, ideal = T * K / E;
+    var mean = LT.sum(load) / E, vsum = 0, dead = 0, over = 0, i;
+    for (i = 0; i < E; i++) { vsum += Math.pow(load[i] - mean, 2); if (load[i] === 0) dead++; if (load[i] > 1.5 * ideal) over++; }
+    var cv = Math.sqrt(vsum / E) / (mean || 1);
+    readout.innerHTML = 'Balancing loss <b style="color:' + (balance ? 'var(--ok)' : 'var(--bad)') + '">' + (balance ? 'on' : 'off') + '</b>' +
+      ' | imbalance CV = <b style="color:var(--hue)">' + cv.toFixed(2) + '</b> (closer to 0 is more even)' +
+      ' | ideally each expert gets ' + ideal.toFixed(0) + ' tokens | starving experts <b>' + dead + '</b> | overloaded experts <b>' + over + '</b>';
+    barsHost.innerHTML = '';
+    var hb = LT.h('div', { class: 'hbars' });
+    var maxLoad = Math.max.apply(null, load.concat([1]));
+    for (i = 0; i < E; i++) {
+      var col = load[i] === 0 ? 'var(--bad)' : (load[i] > 1.5 * ideal ? 'var(--warn)' : 'var(--hue)');
+      var lab = load[i] === 0 ? ' (starving)' : (load[i] > 1.5 * ideal ? ' (overloaded)' : '');
+      hb.appendChild(LT.h('div', { class: 'hb' },
+        LT.h('span', null, 'E' + (i + 1)),
+        LT.h('i', { style: { width: (load[i] / maxLoad * 100).toFixed(1) + '%', background: 'color-mix(in srgb, ' + col + ' 60%, transparent)' } }),
+        LT.h('b', null, load[i] + ' ' + lab)));
+    }
+    barsHost.appendChild(hb);
+    tokHost.innerHTML = '';
+    tokHost.appendChild(LT.h('div', { class: 'small', style: { marginBottom: '4px' } }, 'Sample tokens: top-' + K + ' routing (token id → expert(gating weight)):'));
+    var box = LT.h('div', { class: 'flexrow', style: { gap: '6px' } });
+    for (var t = 0; t < Math.min(8, T); t++) {
+      var a = res.assign[t];
+      var txt = 't' + (t + 1) + ' → ' + a.picks.map(function (p) { return 'E' + (p.e + 1) + '(' + p.w.toFixed(2) + ')'; }).join(' + ');
+      box.appendChild(LT.h('span', { class: 'pill mono', style: { fontSize: '11.5px' } }, txt));
+    }
+    tokHost.appendChild(box);
+  }
+  makeData(); render();
+});
+
+/* ============ w2 Dense vs MoE comparison slider ============ */
+LT.widget('w2', function (root) {
+  var body = root.querySelector('.w-body');
+  var E = 8, K = 2;
+  var sE = LT.range({ label: 'Expert count E (total capacity)', min: 2, max: 64, step: 2, value: 8, fmt: function (v) { return LT.fmt(v, 0); }, oninput: function (v) { E = v; draw(); } });
+  var sK = LT.range({ label: 'top-k activated per token', min: 1, max: 8, step: 1, value: 2, fmt: function (v) { return LT.fmt(v, 0); }, oninput: function (v) { K = v; draw(); } });
+  body.appendChild(sE.el); body.appendChild(sK.el);
+  var host = LT.h('div'); body.appendChild(host);
+  var chHost = LT.h('div', { style: { marginTop: '8px' } }); body.appendChild(chHost);
+  var readout = LT.h('div', { class: 'small muted', style: { marginTop: '8px' } }); body.appendChild(readout);
+  var ch = LT.chart(chHost, { h: 230, xr: [2, 64], yr: [0, 64], xticks: 6, yticks: 6, xlabel: 'Expert count E', ylabel: '“portions” relative to a dense FFN' });
+  function draw() {
+    var k = Math.min(K, E);
+    host.innerHTML = '';
+    var hb = LT.h('div', { class: 'hbars' });
+    hb.appendChild(LT.h('div', { class: 'hb' }, LT.h('span', null, 'Dense (1 FFN)'),
+      LT.h('i', { style: { width: (1 / 64 * 100).toFixed(1) + '%' } }), LT.h('b', null, '1 portion · 1 active')));
+    hb.appendChild(LT.h('div', { class: 'hb' }, LT.h('span', null, 'MoE total params'),
+      LT.h('i', { style: { width: (E / 64 * 100).toFixed(1) + '%', background: 'color-mix(in srgb, var(--hue) 60%, transparent)' } }), LT.h('b', null, E + ' portions')));
+    hb.appendChild(LT.h('div', { class: 'hb' }, LT.h('span', null, 'MoE active (per token)'),
+      LT.h('i', { style: { width: (k / 64 * 100).toFixed(1) + '%', background: 'color-mix(in srgb, #22d3ee 60%, transparent)' } }), LT.h('b', null, k + ' portions')));
+    host.appendChild(hb);
+    readout.innerHTML = 'Capacity = <b style="color:var(--hue)">' + E + '×</b> that of dense, per-token compute = ' + k + '/' + E + ' (<b>' + (k / E * 100).toFixed(0) + '%</b>) — ' +
+      'this is the decoupling of “parameters grow with E, FLOPs grow with k”.';
+    ch.clear(); ch.axes({ xticks: 6, yticks: 6 });
+    var total = [], active = [], e;
+    for (e = 2; e <= 64; e++) { total.push([e, e]); active.push([e, Math.min(k, e)]); }
+    ch.line(total, { color: LT.C.violet, width: 2.4 });
+    ch.line(active, { color: LT.C.cyan, width: 2.4 });
+    ch.hline(1, { dash: [4, 4], color: LT.C.slate, label: 'dense baseline, 1 portion' });
+    ch.dot(E, E, { color: LT.C.violet, r: 4, ring: '#fff' });
+    ch.dot(E, k, { color: LT.C.cyan, r: 4, ring: '#fff' });
+    ch.text(44, 52, 'total params ∝ E (occupies memory)', { color: LT.C.violet });
+    ch.text(44, 9, 'active params ∝ k (spends FLOPs)', { color: LT.C.cyan });
+  }
+  ch.setRedraw(draw);
+});
+
+/* ============ w3 One MoE layer's forward pass and all-to-all ============ */
+(function () {
+  function flow(list) {
+    return list.map(function (x, i) {
+      return (i ? '<span class="muted"> → </span>' : '') + '<span class="pill">' + x + '</span>';
+    }).join('');
+  }
+  LT.stepper('w3', {
+    title: '',
+    steps: [
+      { label: '① Normalize + project', html: '<p>Each token’s vector first goes through RMSNorm, then is projected to the FFN’s input dimension. This step is exactly the same as in a dense model — no notion of experts yet.</p><p class="mono small">' + flow(['token', 'RMSNorm', 'project']) + '</p>' },
+      { label: '② Router scores', render: function (st) { st.innerHTML = '<p>That little linear layer scores the token against every expert, softmax picks the top-2, and you get the gating weights \\(g_1, g_2\\).</p><p class="small muted">Note: this only decides “where to go” — the FFN hasn’t started computing yet.</p>'; } },
+      { label: '③ all-to-all (outbound, network)', render: function (st) { st.innerHTML = '<p>Experts are spread across different devices. Each token must be <b>mailed</b> to the machine holding its target expert — this step is <b>pure communication</b> and produces no useful compute.</p><p class="mono small">' + flow(['local token', 'all-to-all', 'target device']) + '</p>'; } },
+      { label: '④ Expert FFN compute (compute)', render: function (st) { st.innerHTML = '<p>Only the selected experts run their own FFN. The unselected ones don’t move at all this step — <b>this is the FLOPs you saved</b>.</p><p class="small muted">But remember: the experts that didn’t run still hold their parameters in memory.</p>'; } },
+      { label: '⑤ all-to-all (return, network)', render: function (st) { st.innerHTML = '<p>The computed outputs are then <b>mailed back</b> to the token’s original device. Outbound + return = two all-to-all per layer — that’s MoE’s communication bill.</p>'; } },
+      { label: '⑥ Gate-weight + residual', render: function (st) { st.innerHTML = '<p>The two experts’ outputs are weighted by the gating weights \\(g_1, g_2\\) and summed, then added back to the residual; next comes the following layer (attention, the next MoE block...).</p><p class="mono small">' + flow(['g₁·E_a', '+ g₂·E_b', '+ residual']) + '</p>'; } }
+    ]
+  });
+})();
+
+/* ============ w4 Routing-family flip cards ============ */
+LT.flip('w4', [
+  { f: 'Switch Transformer', b: 'top-1 routing: each token finds just 1 expert. The simplest option, and the first to prove MoE scales to thousands of experts.' },
+  { f: 'Mixtral 8×7B', b: '8 experts per layer, top-2. ~47B total parameters, ~13B active — the model that brought open MoE into the mainstream.' },
+  { f: 'DeepSeek-V3', b: 'Fine-grained experts + always-on shared experts; balances via an “auxiliary-loss-free” bias scheme — it only affects who gets picked and never pollutes the main objective’s gradients.' },
+  { f: 'Expert-Choice', b: 'Inverted routing: instead of tokens picking experts, each expert picks the tokens it wants most. Load is perfectly balanced by construction.' }
+]);
+
+/* ============ Self-check ============ */
+LT.quiz('q1', { questions: [
+  { q: 'Compared with a dense model, what does MoE actually save?', opts: ['Memory — experts load on demand', 'Compute — each token runs only its top-k experts', 'Parameters — fewer total parameters'], a: 1,
+    why: 'MoE decouples “capacity” from “compute”: total parameters grow with the number of experts E (more memory-hungry), but each token activates only its top-k experts, so FLOPs grow only with k. What you save is the per-token compute — not memory, and not parameters.' },
+  { q: 'Why does MoE routing “collapse” without load balancing?', opts: ['Because the router has too few parameters', 'Because of positive feedback: the more popular an expert, the better trained it gets — and the more popular, until the rest starve', 'Because softmax overflows numerically'], a: 1,
+    why: 'It’s a rich-get-richer vicious cycle: an expert with an early slight edge gets more tokens → is trained more fully → is favored more by the router → gets even more tokens. Eventually a few experts hoard everything while the rest are never selected, hence never trained, their parameters wasted. The auxiliary load-balancing loss (or DeepSeek’s bias scheme) exists to break this cycle.' },
+  { q: 'What is the core engineering cost that “expert parallelism” brings to MoE?', opts: ['Weight initialization is harder', 'Two all-to-all communications per layer, shipping tokens out and fetching them back, and load imbalance leaves some devices idle', 'The vocabulary has to be re-segmented'], a: 1,
+    why: 'Once experts are spread across devices, routing becomes a network operation: a token must be transferred to the device holding its target expert and transferred back after compute — two all-to-all per layer. Add the straggler effect from uneven expert load (the slowest machine dragging the whole batch), and communication and balancing are often MoE’s real bottleneck, not FLOPs.' }
+]});
+</script>
+</body>
+</html>

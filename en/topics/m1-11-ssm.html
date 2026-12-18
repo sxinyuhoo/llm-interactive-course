@@ -1,0 +1,289 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>State-Space Models (Mamba) · LLM Interactive Course</title>
+<script>try{if(localStorage.getItem('lt.theme')==='light')document.documentElement.dataset.theme='light'}catch(e){}</script>
+<link rel="stylesheet" href="../../assets/katex/katex.min.css">
+<link rel="stylesheet" href="../../assets/course.css">
+</head>
+<body data-topic="m1-11" data-module="1">
+<div class="lt-shell">
+  <aside class="lt-sidebar" id="lt-sidebar"></aside>
+  <div class="lt-sidebar-scrim" id="lt-scrim"></div>
+  <main class="lt-main">
+    <header class="lt-topbar" id="lt-topbar"></header>
+    <div class="lt-body">
+      <article class="lt-article" id="lt-article">
+
+        <div class="hero">
+          <div class="hero-band">
+            <div class="hero-kicker">Module 1 · LLM Training Pipeline · Lesson 11</div>
+            <h1>State-Space Models (Mamba)</h1>
+            <div class="hero-sub">Compute grows linearly with sequence length — a sequence model that is both RNN-like and Transformer-like.</div>
+            <div class="hero-en">State-Space Models · A fixed-size state, O(N) sequence cost, and Transformer-style parallel training</div>
+          </div>
+          <div class="hero-body">
+            <div class="co co-intuition"><span class="co-tag">In a nutshell</span><p>Attention’s cost grows with the <strong>square</strong> of sequence length (everyone has to look at everyone). An SSM takes a different route: <strong>sweep forward carrying a fixed-size state</strong>, updating it once per token read — cost grows <b>linearly</b> with length, and at generation time each token does only O(1) work.</p></div>
+            <div class="co co-note"><span class="co-tag">Prerequisites</span><p>This lesson follows the previous two closely: the “state space” mentioned in a single line in <a href="m1-03-attention.html">Attention Variants</a> is unpacked here, and the “residual + normalization + gated MLP” building block from <a href="m1-02-transformer.html">Transformer Architecture</a> is reused directly.</p></div>
+            <div class="co co-analogy"><span class="co-tag">Think of it like</span><p>Taking notes while listening: the notebook (the state) has a fixed thickness, rewritten a little with every sentence you hear. The upside is the paper never runs out and the speed is constant; the downside is that <b>write long enough and the earliest content gets squeezed out</b> — to recall one word spoken exactly three hours ago, “replay the recording” (attention’s KV cache) is more reliable.</p></div>
+          </div>
+        </div>
+
+        <h2>Starting from recurrence: a fixed-size state</h2>
+        <p>Before Transformers, sequences were modeled with <strong>RNNs</strong>: carry a hidden state \( h \) and update it one token at a time. At generation it’s cheap — the state size is fixed and each token costs only O(1); but it has two hard flaws: <strong>training is inherently serial</strong> (step \( t \) depends on step \( t−1 \), so you can’t parallelize along the sequence), and <strong>long-range memory decays</strong> (the state is rewritten over and over and early information gets squeezed out).</p>
+        <p>Attention solved both at once, at the cost of that quadratic bill. <strong>State-space models (SSMs)</strong> instead pick up the recurrence idea again, patching its two holes with more careful mathematics. Their lineage is actually older: they come from the classic linear state-space model in control theory (Kalman, 1960), mapping a 1-D signal \( x(t) \) through a hidden state \( h(t)\in\mathbb{R}^N \) to \( y(t) \):</p>
+        \[ h'(t)=A\,h(t)+B\,x(t),\qquad y(t)=C\,h(t) \]
+        <p>To run it on discrete tokens, you <strong>discretize</strong> it: use a learnable step size \( \Delta \) to turn the continuous \( (A,B) \) into discrete \( (\bar A,\bar B) \), and what’s left is a clean linear recurrence (same shape as an RNN’s one-step update, just with no nonlinearity between steps):</p>
+        \[ h_t=\bar A\,h_{t-1}+\bar B\,x_t,\qquad y_t=C\,h_t \]
+        <p>Here \( h_t \) is “a running summary of everything so far”, and \( \bar A \) controls how fast old information decays. Split the \( N \)-dimensional state apart and each dimension is an independent “leaky-bucket accumulator”, each leaking at its own rate. Sweep through it yourself and watch a fixed-size state absorb a whole sentence:</p>
+
+        <div class="widget" id="w1">
+          <div class="w-head"><span class="w-label">Interactive · State-recurrence stepper</span><span class="w-note">Drag the decay a · click “Next token” to sweep step by step</span></div>
+          <div class="w-body"></div>
+          <div class="w-foot">How to read: <b>the state h is a weighted sum of all past tokens, with weights decaying step by step by a</b>. Large a → remembers longer but changes slowly; small a → cares only about the present, forgets fast. The contribution bars at the bottom-right show “how much influence each token still has right now”.</div>
+        </div>
+
+        <h2>One recurrence, two views: convolution and recursion</h2>
+        <p>What’s special about this recurrence is that it’s <strong>linear</strong> (no nonlinearity between steps). Linearity means it can be computed in two mathematically equivalent ways — pick whichever is faster in a given setting:</p>
+        <ul>
+          <li><strong>View it as one global convolution (for training)</strong>: unroll the recurrence and the whole output is a single convolution of the input sequence with a fixed “SSM kernel”. Because the kernel doesn’t depend on the input, it can be <strong>precomputed and the entire sequence convolved in parallel</strong> — so training is as parallel as a Transformer, with no serial bottleneck.</li>
+          <li><strong>View it as step-by-step recursion (for inference)</strong>: at generation it switches back to a per-token form — each step does a single fixed-size state update, O(1) memory and O(1) compute, and <strong>no KV cache that grows with length</strong>. (The “parallel scan” mentioned in the intro is the bridge: a serial depth of only O(log N) computes the whole recurrence in parallel.)</li>
+        </ul>
+        <p>Together the two views give something both RNN-like and Transformer-like: <strong>Transformer’s parallel training + RNN’s constant-memory generation</strong> — a combination neither alone can offer. But the convolution shortcut has a precondition: \( (\bar A,\bar B,C) \) is the same at all time steps, a property called <strong>linear time-invariance (LTI)</strong>. As we’ll see, this is exactly where the weakness is buried.</p>
+
+        <details class="reveal">
+          <summary>Take a guess: an SSM is recurrence-based, and RNNs died on “training can’t be parallelized” — so why can Mamba train in parallel?</summary>
+          <p>Because its recurrence is <b>linear</b>. A linear recurrence can be rewritten as a convolution, or computed with an algorithm called an <strong>associative scan</strong> — both break the “head-to-tail serial dependency” into operations that merge in parallel, with a serial depth of only O(log N). RNNs get stuck not because “there’s a loop”, but because their recurrence contains a nonlinearity (tanh/sigmoid) that won’t decompose. <b>Remove the nonlinearity and you’ve swapped serial for parallel.</b></p>
+        </details>
+
+        <h2>What each of the three matrices does: A / B / C / Δ</h2>
+        <p>Just as a Transformer block is assembled from learned projections \( W_Q,W_K,W_V,W_O \), an SSM layer is assembled from a small set of learned operators. There are only three matrices, each a transformation along the “input → state → output” pipeline:</p>
+        <ul>
+          <li><strong class="hl">B | write</strong>: shape \( N\times D \), maps the current token \( x_t \) into the state. Answers “which part of this token should be written into memory” — the analogue of “constructing the value” in attention.</li>
+          <li><strong class="hl">A | carry</strong>: shape \( N\times N \), evolves the state from one step to the next. Answers “which part of the past is kept and which is forgotten”. Because it’s constrained to be diagonal, the \( N \) state dimensions are each an independent leaky bucket — it is the <b>only operator that carries information across time</b>.</li>
+          <li><strong class="hl">C | read</strong>: shape \( D\times N \), projects the state back to a token output \( y_t \). Answers “which part of the compressed memory should I surface right now” — the analogue of “reading out the result with weights” in attention.</li>
+          <li>the step size <strong class="hl">Δ</strong> ties the three together and behaves like a gate: large \( \Delta \) → focus on the current token and forget the past along the way; small \( \Delta \) → preserve the existing context and let the token slide by.</li>
+        </ul>
+        <div class="co co-math"><span class="co-tag">How these matrices are learned</span><p>All three are learned by gradient descent, but in two regimes: \( A \) is learned once and then fixed, the same for all tokens (often with a HiPPO initialization so the state is good at remembering long history from the start); in classic S4, \( B,C,\Delta \) are fixed too. Mamba’s trick is to make \( B_t,C_t,\Delta_t \) <b>a function of the current token</b> — the next section covers this.</p></div>
+
+        <h2>The fixed SSM’s weakness: the selection problem</h2>
+        <p>The LTI property lets the model precompute the convolution kernel, but it’s also a hard constraint: <strong>the model uses the same filter for every token, with no way to decide by content “what to remember and what to drop”</strong>. The Mamba paper makes this weakness very clear with two synthetic tasks:</p>
+        <ul>
+          <li><strong>Selective Copying</strong>: the tokens to remember are scattered at random among irrelevant filler words. A fixed convolution kernel encodes only one “spacing pattern” and is lost the moment the gaps change — what’s needed is a <strong>filter that varies with content and with position</strong>.</li>
+          <li><strong>Induction Heads</strong>: after seeing “Harry Potter”, the next time you see “Harry” you should complete it with “Potter”. This associative recall is widely thought to be the mechanism behind in-context learning (ICL) in large models, and it too demands reasoning by content, not by fixed position.</li>
+        </ul>
+        <p>More telling is the side effect: a model that “selects by content, not by fixed position” can <strong>generalize to sequences far longer than it was trained on</strong>. Trained to length 256 on the induction-head task and then tested longer, Mamba holds up into the millions of tokens; models with a fixed kernel and learned positional encodings often collapse at just 2× the training length.</p>
+
+        <h2>Mamba: letting the parameters change with the input</h2>
+        <p>Classic SSMs (S4) tripped over exactly this “content-agnostic” property, which is why they lagged attention on language tasks. Mamba’s (Gu &amp; Dao, 2023) fix is a single change, but a decisive one: <strong>make the SSM parameters \( B_t,C_t,\Delta_t \) a function of the current token</strong> — upgrading from “shared across the whole sequence” to “one set per token”, yielding a <strong>selective state-space model (selective SSM, abbreviated S6 in the paper)</strong>.</p>
+        <p>Concretely, a small projection turns the current token \( x_t \) into \( B_t=s_B(x_t),\ C_t=s_C(x_t),\ \Delta_t=\mathrm{softplus}(s_\Delta(x_t)) \), so the model can <strong>decide per token</strong>: write this token strongly into the state, ignore it, or reset old memory. This is the SSM version of “attention decides who to attend to”. The cost is that the convolution shortcut breaks (the kernel differs at every step), forcing a retreat to the recurrence — but computed with a <strong>hardware-aware fused parallel scan</strong> in fast SRAM that writes only the outputs back to slow HBM, avoiding spilling the huge intermediate state to disk.</p>
+        <p>Crank open this layer of “selectivity” and see what it actually changes: when the gate can see content, signal words get written into the state and filler barely touches it; with a fixed gate (LTI), filler dilutes the real signal. Flip the switch to compare the share of the final state that “comes from signal tokens”:</p>
+
+        <div class="widget" id="w3">
+          <div class="w-head"><span class="w-label">Interactive · Selective vs fixed gating</span><span class="w-note">Toggle LTI / selective · see how the final state is composed</span></div>
+          <div class="w-body"></div>
+          <div class="w-foot">How to read: <b>watch the “signal share” readout</b>. LTI gives every token the same gate, so filler dilutes the signal; selectivity lets the gate vary with the token (content words ≈0.9, filler ≈0.03), so the noise mostly slides past the state and the signal stays.</div>
+        </div>
+
+        <h2>The complexity race: O(L²) vs O(L)</h2>
+        <p>Stretch the sequence out and the two bills diverge: attention’s compute grows with the <strong>square</strong> of length and its KV cache grows <strong>linearly</strong>; the SSM’s compute grows <strong>linearly</strong> while its state size stays <strong>constant</strong> (it doesn’t grow with length). Drag the length slider and watch the four cost lines fork apart:</p>
+
+        <div class="widget" id="w2">
+          <div class="w-head"><span class="w-label">Interactive · Complexity race</span><span class="w-note">Drag context length · y-axis is log₂ relative cost</span></div>
+          <div class="w-body"></div>
+          <div class="w-foot">How to read: <b>the slope is the growth order</b> — attention compute has slope 2 (quadratic), the rest have slope 1 (linear), and the SSM’s state memory is a horizontal line (constant). The longer the length, the more dramatic the gaps.</div>
+        </div>
+
+        <h2>Mamba-2, the linear-time family, and hybrid architectures</h2>
+        <p>Mamba-2 (Dao &amp; Gu, 2024) found a route back to attention: constrain the state matrix \( A \) further to “one scalar times the identity per head”, and the selective SSM can be written as a kind of <strong>linear attention</strong> with a causal-decay mask — the paper calls this <strong>state-space duality (SSD)</strong>. Written this way, most of the computation is large matrix multiplication that maps neatly onto GPU tensor cores — several times faster than Mamba-1’s scan, and able to afford a larger state.</p>
+        <p>Mamba is just one member of a large family of “linear-time sequence models” that share the skeleton of “a fixed-size state, updated once per token”; the differences are mainly in the <strong>update rule</strong>:</p>
+        <p>Click the cards to meet this family:</p>
+
+        <div class="widget" id="w4">
+          <div class="w-head"><span class="w-label">Interactive · Linear-time-family flip cards</span><span class="w-note">Click to flip</span></div>
+          <div class="w-body"></div>
+          <div class="w-foot">How to read: the four cards trace a route from “linear attention that decays” to “using the delta rule to strengthen recall”; the last one is today’s most realistic landing spot — hybrid.</div>
+        </div>
+
+        <div class="co co-pitfall"><span class="co-tag">Don’t forget the weakness</span><p>An SSM compresses history into a fixed state, so it’s inherently <strong>poor at exact recall</strong> of a specific early detail (verbatim copying, precise retrieval, needle-in-a-haystack). Attention can “look up a table exactly” (the KV cache is a complete record); a compressed state can’t. Bounded memory can’t hold unbounded detail — so the most successful real-world recipe is a <strong>hybrid</strong>: the vast majority of layers use SSM to carry cheap long-range context, with a few attention layers providing exact lookup.</p></div>
+
+        <h2>In production: where SSMs are used today</h2>
+        <p>Hybrid designs have already entered large-scale production models. A few ratios are worth remembering for reference:</p>
+        <table class="tbl">
+          <tr><th>Model</th><th>Recipe</th><th>Key point</th></tr>
+          <tr><td>Nemotron-H (NVIDIA)</td><td>Most layers swapped to Mamba-2</td><td>Keeps self-attention in only ~8% of layers</td></tr>
+          <tr><td>Qwen3-Next</td><td>Gated DeltaNet + attention</td><td>Alternating at ~3:1</td></tr>
+          <tr><td>MiniMax-01</td><td>Linear attention + a little softmax attention</td><td>1 standard attention layer after every 7 linear ones</td></tr>
+          <tr><td>Jamba / Zamba, etc.</td><td>Mamba layers + sparse attention layers</td><td>SSM carries long range, attention fills in exact recall</td></tr>
+        </table>
+        <div class="co co-prod"><span class="co-tag">In production</span><p>When to reach for an SSM first: <b>① ultra-long sequences</b> (when attention’s quadratic cost is unaffordable); <b>② streaming inference</b> (when you need constant memory and constant per-token latency); <b>③ embeddings / scenarios needing a fixed-length vector representation</b>. But stay clear-eyed: <b>the LLM main line is still the Transformer</b> — a pure Mamba language model loses out on tasks that need exact retrieval, so the industry’s landing spot is hybrid, not swapping all attention out. When choosing, first ask “does this task depend on exact recall?” If the answer is no, the SSM’s linear cost starts to look attractive.</p></div>
+
+        <div class="recap">
+          <h3>Key takeaways</h3>
+          <ul>
+            <li>An SSM updates a fixed-size state \( h_t=\bar A h_{t-1}+\bar B x_t \) token by token, with output \( y_t=C h_t \); the state size is constant and doesn’t grow with length.</li>
+            <li>A linear recurrence has two equivalent faces: at training it can be a <b>convolution / parallel scan</b> (as parallel as a Transformer), and at inference it falls back to <b>per-token recursion</b> (O(1) memory).</li>
+            <li>Three matrices: \( B \) writes, \( A \) carries (the only one moving information across time), \( C \) reads; the step size \( \Delta \) acts as a gate.</li>
+            <li>The fixed (LTI) SSM’s weakness is “selection”: it can’t decide by content what to remember or drop, failing on selective copying / induction heads.</li>
+            <li>Mamba’s entire change: make \( B_t,C_t,\Delta_t \) vary with the input (S6), paired with a hardware-aware parallel scan — getting both quality and linear cost.</li>
+            <li>Cost comparison: attention O(L²) compute + O(L) cache; SSM O(L) compute + O(1) state. But the SSM is weak at exact recall.</li>
+            <li>The mainstream landing spot is a <b>hybrid</b>: mostly SSM layers + a few attention layers, each covering the other’s weakness.</li>
+          </ul>
+        </div>
+
+        <div class="quiz" id="q1">
+          <div class="w-head"><span class="w-label">Self-check · 3 questions</span></div>
+          <div class="w-body"></div>
+        </div>
+
+      </article>
+      <aside class="lt-toc" id="lt-toc"></aside>
+    </div>
+    <nav class="lt-pager" id="lt-pager"></nav>
+  </main>
+</div>
+<script src="../../assets/katex/katex.min.js"></script>
+<script src="../../assets/katex/auto-render.min.js"></script>
+<script src="../../assets/course.js"></script>
+<script>
+/* ============ w1 State-recurrence stepper ============ */
+LT.widget('w1', function (root) {
+  var body = root.querySelector('.w-body');
+  var TOKS = [['The', 0.3], ['movie', 0.6], ['was', 0.2], ['absolutely', 0.9], ['not', -0.8], ['boring', 0.7], ['!', 0.4]];
+  var N = TOKS.length, a = 0.7, k = 0;
+  var sA = LT.range({ label: 'Decay factor a', min: 0.1, max: 0.95, step: 0.05, value: 0.7, fmt: function (v) { return v.toFixed(2); }, oninput: function (v) { a = v; k = 0; draw(); } });
+  body.appendChild(sA.el);
+  var ctl = LT.h('div', { class: 'flexrow', style: { margin: '2px 0 8px' } });
+  var bPrev = LT.btn('◀ Previous', function () { k = Math.max(0, k - 1); draw(); }, { sm: true });
+  var bNext = LT.btn('Next token ▶', function () { k = Math.min(N - 1, k + 1); draw(); }, { kind: 'primary', sm: true });
+  var bReset = LT.btn('↺ Reset', function () { k = 0; draw(); }, { sm: true });
+  ctl.appendChild(bPrev); ctl.appendChild(bNext); ctl.appendChild(bReset);
+  body.appendChild(ctl);
+  var chHost = LT.h('div'); body.appendChild(chHost);
+  var readout = LT.h('div', { class: 'small', style: { margin: '8px 0 4px' } }); body.appendChild(readout);
+  var barsHost = LT.h('div'); body.appendChild(barsHost);
+  var ch = LT.chart(chHost, { h: 180, xr: [-0.5, N - 0.5], yr: [-1, 1], xticks: N - 1, yticks: 4, xlabel: 'token position', ylabel: 'state h' });
+  function states() {
+    var hs = [], h = 0, i;
+    for (i = 0; i < N; i++) { h = a * h + TOKS[i][1]; hs.push(h); }
+    return hs;
+  }
+  function draw() {
+    var hs = states();
+    ch.clear(); ch.axes({ xticks: N - 1, yticks: 4 });
+    var pts = [];
+    for (var i = 0; i <= k; i++) pts.push([i, hs[i]]);
+    ch.line(pts, { color: LT.C.cyan, width: 2.4 });
+    // positions not yet reached, drawn lighter
+    var rest = [];
+    for (var j = k; j < N; j++) rest.push([j, hs[j]]);
+    ch.line(rest, { color: LT.C.slate, width: 1.2, dash: [4, 4], alpha: .6 });
+    ch.dot(k, hs[k], { color: LT.C.amber, r: 5, ring: '#fff' });
+    ch.hline(0, { color: LT.cssvar('--border-soft') });
+    readout.innerHTML = 'Read up to <b>' + TOKS[k][0] + '</b> (x=' + TOKS[k][1].toFixed(2) + ') | current state h = <b style="color:var(--hue)">' + hs[k].toFixed(3) + '</b>';
+    barsHost.innerHTML = '';
+    barsHost.appendChild(LT.h('div', { class: 'small', style: { margin: '4px 0' } }, 'Remaining contribution of each token to the current state h (xᵢ·a^(k−i)):'));
+    var hb = LT.h('div', { class: 'hbars' });
+    var maxC = 0, i;
+    for (i = 0; i <= k; i++) maxC = Math.max(maxC, Math.abs(TOKS[i][1] * Math.pow(a, k - i)));
+    for (i = 0; i <= k; i++) {
+      var c = TOKS[i][1] * Math.pow(a, k - i);
+      hb.appendChild(LT.h('div', { class: 'hb' },
+        LT.h('span', null, TOKS[i][0]),
+        LT.h('i', { style: { width: (Math.abs(c) / (maxC || 1) * 100).toFixed(1) + '%', background: c >= 0 ? 'color-mix(in srgb, var(--hue) 60%, transparent)' : 'color-mix(in srgb, #f87171 60%, transparent)' } }),
+        LT.h('b', null, c.toFixed(3))));
+    }
+    barsHost.appendChild(hb);
+  }
+  draw();
+});
+
+/* ============ w2 Complexity race ============ */
+LT.widget('w2', function (root) {
+  var body = root.querySelector('.w-body');
+  var LI = 0;               // 0=4k,1=8k,...5=128k
+  var lens = [4, 8, 16, 32, 64, 128];
+  var sL = LT.range({ label: 'Context length', min: 0, max: 5, step: 1, value: 3, fmt: function (v) { return lens[Math.round(v)] + 'k'; }, oninput: function (v) { LI = Math.round(v); draw(); } });
+  body.appendChild(sL.el);
+  var chHost = LT.h('div'); body.appendChild(chHost);
+  var readout = LT.h('div', { class: 'small muted', style: { marginTop: '8px' } }); body.appendChild(readout);
+  var ch = LT.chart(chHost, { h: 220, xr: [0, 5], yr: [0, 10], xticks: 5, yticks: 5, xlabel: 'context length (log₂)', ylabel: 'cost relative to 4k (log₂)' });
+  function draw() {
+    ch.clear(); ch.axes({ xticks: 5, yticks: 5, xfmt: function (v) { return lens[Math.round(v)] + 'k'; }, yfmt: function (v) { return LT.fmt(Math.pow(2, v), 0) + '×'; } });
+    var attn = [], ssm = [], kv = [], smem = [], x;
+    for (x = 0; x <= 5; x += 0.1) { attn.push([x, 2 * x]); ssm.push([x, x]); kv.push([x, x]); smem.push([x, 0]); }
+    ch.line(attn, { color: LT.C.violet, width: 2.6 });
+    ch.line(kv, { color: LT.C.amber, width: 2, dash: [5, 3] });
+    ch.line(ssm, { color: LT.C.cyan, width: 2.6 });
+    ch.line(smem, { color: LT.C.green, width: 2.4 });
+    ch.vline(LI, { dash: [3, 3], color: LT.C.slate });
+    ch.dot(LI, 2 * LI, { color: LT.C.violet, r: 4, ring: '#fff' });
+    ch.dot(LI, LI, { color: LT.C.cyan, r: 4, ring: '#fff' });
+    ch.dot(LI, 0, { color: LT.C.green, r: 4, ring: '#fff' });
+    var L = lens[LI];
+    readout.innerHTML = 'At <b>' + L + 'k</b>: attention compute ≈ <b style="color:var(--hue)">' + (L / 4) * (L / 4) + '×</b> (quadratic) | KV cache ≈ <b>' + (L / 4) + '×</b> (linear) | SSM compute ≈ <b>' + (L / 4) + '×</b> (linear) | SSM state <b>constant 1×</b>.';
+  }
+  ch.setRedraw(draw);
+});
+
+/* ============ w3 Selective vs fixed gating ============ */
+LT.widget('w3', function (root) {
+  var body = root.querySelector('.w-body');
+  var TOKS = [['Alice', 0.9, 1], ['loves', 0.7, 1], ['pizza', -0.8, 1], ['um', 0.5, 0], ['the', 0.4, 0], ['you', 0.5, 0], ['know', 0.4, 0], ['so', 0.3, 0], ['much', 0.4, 0], ['.', 0.2, 0]];
+  var N = TOKS.length, selective = true;
+  var seg = LT.seg(['LTI (fixed gating)', 'Selective (input-dependent)'], { value: 1, onchange: function (v) { selective = (v === 1); draw(); } });
+  body.appendChild(seg.el);
+  var readout = LT.h('div', { class: 'small', style: { margin: '10px 0 4px' } }); body.appendChild(readout);
+  var barsHost = LT.h('div'); body.appendChild(barsHost);
+  function gate(t) { return selective ? (t[2] ? 0.9 : 0.03) : 0.5; }
+  function draw() {
+    var contribs = [], h = 0, i;
+    for (i = 0; i < N; i++) {
+      var prod = 1;
+      for (var kk = i + 1; kk < N; kk++) prod *= (1 - gate(TOKS[kk]));
+      contribs.push(gate(TOKS[i]) * TOKS[i][1] * prod);
+      h = (1 - gate(TOKS[i])) * h + gate(TOKS[i]) * TOKS[i][1];
+    }
+    var sig = 0, all = 0;
+    for (i = 0; i < N; i++) { all += Math.abs(contribs[i]); if (TOKS[i][2]) sig += Math.abs(contribs[i]); }
+    var share = (sig / (all || 1) * 100);
+    readout.innerHTML = 'Final state h = <b style="color:var(--hue)">' + h.toFixed(3) + '</b> | <b>share from signal tokens = ' + share.toFixed(0) + '%</b>' +
+      (share > 60 ? ' (signal kept)' : ' (diluted by filler)');
+    barsHost.innerHTML = '';
+    var hb = LT.h('div', { class: 'hbars' });
+    var maxC = 0;
+    for (i = 0; i < N; i++) maxC = Math.max(maxC, Math.abs(contribs[i]));
+    for (i = 0; i < N; i++) {
+      var c = contribs[i], isSig = !!TOKS[i][2];
+      hb.appendChild(LT.h('div', { class: 'hb' },
+        LT.h('span', null, TOKS[i][0] + (isSig ? ' ●' : '')),
+        LT.h('i', { style: { width: (Math.abs(c) / (maxC || 1) * 100).toFixed(1) + '%', background: isSig ? 'color-mix(in srgb, #34d399 60%, transparent)' : 'color-mix(in srgb, #94a3b8 45%, transparent)' } }),
+        LT.h('b', null, c.toFixed(3))));
+    }
+    barsHost.appendChild(hb);
+  }
+  draw();
+});
+
+/* ============ w4 Linear-time-family flip cards ============ */
+LT.flip('w4', [
+  { f: 'RWKV / RetNet', b: 'Linear attention with decay: both recurrent and parallel-trainable, able to reason step by step or compute in batches.' },
+  { f: 'GLA (Gated Linear Attention)', b: 'Makes the state’s decay rate depend on the input — like Mamba, it hands “how fast to forget” over to the content.' },
+  { f: 'DeltaNet / Gated DeltaNet', b: 'Updates the state with the delta rule: it directly “overwrites” the value a new key corresponds to instead of only accumulating, which makes recall stronger.' },
+  { f: 'Hybrid models (Jamba, etc.)', b: 'Most layers use SSM to carry cheap long-range context, interspersed with a few attention layers dedicated to exact lookup — today’s most realistic landing spot.' }
+]);
+
+/* ============ Self-check ============ */
+LT.quiz('q1', { questions: [
+  { q: 'An SSM’s recurrence is “one step after another”, just like an RNN — so why can it train in parallel like a Transformer?', opts: ['Because it uses the many cores of the GPU', 'Because the recurrence is linear and can be rewritten as a convolution / associative scan for parallel computation', 'Because it splits the sequence into many segments trained separately'], a: 1,
+    why: 'The key isn’t “is there a loop”, but “is the loop linear”. A linear recurrence can be written as one global convolution, or merged in parallel with an associative scan, with a serial depth of only O(log N). An RNN’s non-parallelizability comes from the nonlinearity (tanh/sigmoid) inside the recurrence, which won’t decompose; the SSM removes the nonlinearity, so serial is swapped for parallel.' },
+  { q: 'What is Mamba’s core change relative to the classic SSM (S4)?', opts: ['Raising the state dimension from N to 2N', 'Making B, C, Δ vary with the current token (selectivity), so it can decide by content what to remember and what to drop', 'Stacking a deeper network'], a: 1,
+    why: 'S4’s (A,B,C) is the same for all tokens (LTI), so it can’t select by content and fails on tasks like selective copying / induction heads. Mamba makes B_t, C_t, Δ_t functions of the input (S6), letting the model decide per token how strongly to write, ignore, or reset. The cost is that the convolution shortcut breaks, so it switches to a hardware-aware parallel scan.' },
+  { q: 'On very long sequences, what is the SSM’s most fundamental advantage over attention?', opts: ['Per-token compute is fixed at O(1) and the state size is constant, so total sequence cost is O(L) (attention is O(L²))', 'It can exactly recall (copy) a token arbitrarily far away', 'It has fewer parameters'], a: 0,
+    why: 'The SSM compresses history into a fixed-size state and does only a constant-level update per step, so total sequence cost is linear and state memory is constant — that’s its fundamental advantage over attention’s quadratic cost + linear KV cache. The cost lands exactly on recall: a compressed state can’t precisely retrieve a specific early detail, which is why production commonly uses a “mostly SSM layers + a few attention layers” hybrid architecture.' }
+]});
+</script>
+</body>
+</html>

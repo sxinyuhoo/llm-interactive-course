@@ -1,0 +1,383 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Glossary · LLM Interactive Course</title>
+<script>try{if(localStorage.getItem('lt.theme')==='light')document.documentElement.dataset.theme='light'}catch(e){}</script>
+<link rel="stylesheet" href="../../assets/katex/katex.min.css">
+<link rel="stylesheet" href="../../assets/course.css">
+<style>
+/* Glossary-only layout tweaks (this page only; global styles untouched) */
+.glb-wrap{max-width:1080px; margin:0 auto; padding:30px 26px 72px}
+.glb-top{position:sticky; top:0; z-index:20; display:flex; align-items:center; gap:12px; padding:12px 0; background:color-mix(in srgb, var(--bg) 88%, transparent); backdrop-filter:blur(7px); border-bottom:1px solid var(--border-soft)}
+.glb-brand{font-size:15.5px; font-weight:650}
+.grow{flex:1}
+.glb-search{position:sticky; top:57px; z-index:19; padding:12px 0 12px; background:color-mix(in srgb, var(--bg) 86%, transparent); backdrop-filter:blur(7px)}
+.glb-search input{width:100%; font-size:15px; padding:11px 14px; border-radius:12px; border:1px solid var(--border); background:var(--panel); color:var(--text); font-family:var(--sans)}
+.glb-search input:focus{outline:none; border-color:color-mix(in srgb, var(--hue) 55%, transparent)}
+.glb-sub{display:flex; align-items:baseline; gap:10px; margin-top:8px; flex-wrap:wrap}
+.glb-group{margin-top:30px}
+.glb-ghead{display:flex; align-items:baseline; gap:9px; border-bottom:1px solid var(--border-soft); padding-bottom:6px}
+.glb-dot{width:11px; height:11px; border-radius:50%; background:var(--mh, var(--hue)); flex:none}
+.glb-gnum{font-family:var(--mono); font-size:12px; color:var(--mh, var(--hue))}
+.glb-gname{font-size:17.5px; font-weight:650}
+.glb-gcount{margin-left:auto; font-family:var(--mono); font-size:12px; color:var(--text-3)}
+.glb-zh{display:flex; flex-wrap:wrap; align-items:baseline; gap:8px}
+.glb-en{font-size:11.5px; color:var(--text-3)}
+.glb-foot{display:flex; align-items:center; gap:10px; margin-top:11px; padding-top:10px; border-top:1px solid var(--border-soft)}
+.glb-tp{flex:1; min-width:0; display:flex; align-items:center; gap:7px; font-size:12.5px; color:var(--text-2)}
+.glb-tp .num{font-family:var(--mono); font-size:10.5px; color:var(--text-3); flex:none}
+.glb-tp .tt{overflow:hidden; text-overflow:ellipsis; white-space:nowrap}
+.glb-go{font-size:12px; padding:4px 10px; white-space:nowrap; text-decoration:none}
+.glb-empty{color:var(--text-3); padding:26px 2px; font-size:14px}
+</style>
+</head>
+<body data-page="glossary" data-module="0">
+<div class="glb-wrap">
+
+  <header class="glb-top">
+    <a class="tb-btn" href="../index.html">⌂ Home</a>
+    <span class="glb-brand">Glossary</span>
+    <span class="grow"></span>
+    <span class="muted small" id="glb-total"></span>
+    <a class="tb-btn" href="../../glossary/index.html">🌐 中文</a>
+    <button class="tb-btn" id="glb-theme" title="Toggle theme">☀️ / 🌙</button>
+  </header>
+
+  <div class="glb-search">
+    <input type="search" id="glb-q" autocomplete="off" placeholder="Search terms: English / Chinese / pinyin, e.g. “attention”, “注意力”, “zhuyili”…">
+    <div class="glb-sub">
+      <span class="muted small" id="glb-hint">Type to filter — case-insensitive.</span>
+    </div>
+  </div>
+
+  <div id="glb-groups"></div>
+
+  <footer class="lt-foot" style="padding:22px 0 0; margin-top:40px">
+    <span class="muted small">Terms cover all 40 topics of the course; each gives an English and Chinese name, a plain-language definition and a link to its topic. Click “Back to topic →” on a card to jump to the lesson.</span>
+  </footer>
+
+</div>
+
+<script src="../../assets/katex/katex.min.js"></script>
+<script src="../../assets/katex/auto-render.min.js"></script>
+<script src="../../assets/course.js"></script>
+<script>
+/* ============================================================
+   Glossary data (in-page JS array; rendering and search happen here, no fetch)
+   Each: { zh Chinese name, en English name, def one-line definition (≤70 chars, plain), py pinyin (toneless, may be empty), id owning topic id }
+   ============================================================ */
+(function () {
+  var TERMS = [
+    /* ---- Module 1 · LLM Training Pipeline ---- */
+    { zh: '分词', en: 'Tokenization', def: 'Split text into subwords — the smallest units the model processes.', py: 'fenci', id: 'm1-01' },
+    { zh: '字节对编码 BPE', en: 'Byte-Pair Encoding', def: 'Merge the most frequent adjacent symbol pairs to grow the vocabulary.', py: 'zijieduibianma', id: 'm1-01' },
+    { zh: '层归一化', en: 'LayerNorm', def: 'Center and scale each position’s vector to a stable range.', py: 'cengguiyihua', id: 'm1-01' },
+    { zh: '旋转位置编码', en: 'RoPE', def: 'Rotate queries and keys to encode position, giving relative order.', py: 'xuanzhuanweizhibianma', id: 'm1-01' },
+    { zh: '交叉熵损失', en: 'Cross-Entropy Loss', def: 'Measures the gap from the true next token: a negative log-probability.', py: 'jiaochashangsunshi', id: 'm1-01' },
+    { zh: '自注意力', en: 'Self-Attention', def: 'Each position looks at the whole sequence, blending in weighted info.', py: 'zizhuyili', id: 'm1-02' },
+    { zh: '因果掩码', en: 'Causal Mask', def: 'When predicting token t, block later positions; only the past shows.', py: 'yinguomama', id: 'm1-02' },
+    { zh: '多头注意力', en: 'Multi-Head Attention', def: 'Split the dimension into heads attending in parallel, then mix.', py: 'duotouzhuyili', id: 'm1-02' },
+    { zh: '前馈网络', en: 'Feed-Forward Network (FFN)', def: 'Per-position expand, activate, contract — the model’s knowledge store.', py: 'qiankuwangluo', id: 'm1-02' },
+    { zh: '残差连接', en: 'Residual Connection', def: 'Add each sublayer’s input to its output so gradients reach deep.', py: 'canchalianjie', id: 'm1-02' },
+    { zh: '分组查询注意力', en: 'GQA', def: 'Query heads share key/value heads, shrinking the inference KV cache.', py: 'fenzuchaxunzhuyili', id: 'm1-03' },
+    { zh: '多头潜变量注意力', en: 'MLA', def: 'Compress keys and values into a low-dim latent, then expand again.', py: 'duotouqianbianliangzhuyili', id: 'm1-03' },
+    { zh: '闪存注意力', en: 'FlashAttention', def: 'Reorder attention into memory-friendly tiles: same result, faster.', py: 'shancunzhuyili', id: 'm1-03' },
+    { zh: '滑动窗口注意力', en: 'Sliding-Window Attention', def: 'Each position attends a local window only — linear long-sequence cost.', py: 'huadongchuangkouzhuyili', id: 'm1-03' },
+    { zh: '解码器架构', en: 'Decoder-only', def: 'Causal mask, sees only the past, predicts the next — the GPT shape.', py: 'jiamaqijiagou', id: 'm1-04' },
+    { zh: '编码器-解码器架构', en: 'Encoder-Decoder', def: 'Encoder reads input bidirectionally; decoder generates causally.', py: 'bianmaqijiamaqijiagou', id: 'm1-04' },
+    { zh: '掩码语言模型', en: 'MLM', def: 'Randomly mask tokens; the model fills them in using both-side context.', py: 'yanmayuyanmoxing', id: 'm1-04' },
+    { zh: '教师强制', en: 'Teacher Forcing', def: 'Feed the true previous tokens during training, not the model’s own.', py: 'jiaoshiqiangzhi', id: 'm1-04' },
+    { zh: '质量过滤', en: 'Quality Filtering', def: 'Classifiers or heuristics drop low-quality pages — data curation.', py: 'zhiliangguolv', id: 'm1-05' },
+    { zh: '近重复检测', en: 'Near-Duplicate Detection', def: 'Find and remove near-identical docs to avoid memorization and waste.', py: 'jinchongfujiance', id: 'm1-05' },
+    { zh: 'MinHash 与 LSH', en: 'MinHash + LSH', def: 'Compact signatures, bucketed, quickly surface likely duplicate pairs.', py: 'qianming', id: 'm1-05' },
+    { zh: '数据配比', en: 'Data Mixture', def: 'Each source’s share of the training set — a design choice, not luck.', py: 'shujupibi', id: 'm1-05' },
+    { zh: '合成数据', en: 'Synthetic Data', def: 'Model-generated data; fills scarce domains, but overuse drifts it.', py: 'hechengshuju', id: 'm1-05' },
+    { zh: 'Chinchilla 缩放律', en: 'Chinchilla Scaling Law', def: 'At fixed compute, params and tokens scale at about a 1:20 optimum.', py: 'suofanglv', id: 'm1-06' },
+    { zh: '训练算力 6ND', en: '6ND Compute Rule', def: 'Training compute ≈ 6 × parameters × tokens — a quick cost rule.', py: 'xunliansuanli', id: 'm1-06' },
+    { zh: '数据并行', en: 'Data Parallelism', def: 'Each GPU holds the full model on its own data; sum the gradients.', py: 'shujubingxing', id: 'm1-06' },
+    { zh: '张量并行', en: 'Tensor Parallelism', def: 'Split a layer’s matrix math across GPUs, stitching over fast links.', py: 'zhangliangbingxing', id: 'm1-06' },
+    { zh: '混合精度', en: 'Mixed Precision', def: 'Compute forward/backward in bf16; keep master weights in fp32.', py: 'hunhejingdu', id: 'm1-06' },
+    { zh: 'AdamW', en: 'AdamW', def: 'Adam with decoupled weight decay — the default training optimizer.', py: '', id: 'm1-07' },
+    { zh: '学习率预热', en: 'Warmup', def: 'Raise the learning rate from 0 to its peak to avoid early divergence.', py: 'xuexilvyure', id: 'm1-07' },
+    { zh: '学习率调度', en: 'LR Schedule', def: 'Decay the learning rate over training (e.g. cosine) for stability.', py: 'xuexilvdiaodu', id: 'm1-07' },
+    { zh: '梯度裁剪', en: 'Gradient Clipping', def: 'Cap the gradient norm to stop occasional explosive updates.', py: 'tiducaijian', id: 'm1-07' },
+    { zh: '损失尖峰', en: 'Loss Spike', def: 'A sudden jump in loss; roll back a checkpoint and skip bad data.', py: 'sunshijianfeng', id: 'm1-07' },
+    { zh: '后训练', en: 'Post-Training', def: 'SFT and preference tuning after pretraining make the model helpful.', py: 'houxunlian', id: 'm1-08' },
+    { zh: '拒绝采样', en: 'Rejection Sampling', def: 'Sample many outputs, keep the high-scoring ones, and retrain.', py: 'jujuecaiyang', id: 'm1-08' },
+    { zh: '迭代式 RLHF', en: 'Iterative RLHF', def: 'Re-sample preferences from the latest model each round to keep pace.', py: 'diedaishi', id: 'm1-08' },
+    { zh: '安全微调', en: 'Safety Fine-tuning', def: 'Tune the refusal boundary with safety data — without over-refusing.', py: 'anquanweidiao', id: 'm1-08' },
+    { zh: '监督微调', en: 'SFT', def: 'Fine-tune on instruction and answer demos so it follows requests.', py: 'jianduweidiao', id: 'm1-09' },
+    { zh: '损失掩码', en: 'Loss Masking', def: 'Loss only on the answer; set prompt tokens to -100 to skip them.', py: 'sunshiyanma', id: 'm1-09' },
+    { zh: '低秩适配', en: 'LoRA', def: 'Freeze the weights; a small trainable matrix pair learns the delta.', py: 'dizhishipei', id: 'm1-09' },
+    { zh: '数据打包', en: 'Packing', def: 'Concatenate short samples into one sequence to cut padding waste.', py: 'shujudabao', id: 'm1-09' },
+    { zh: '混合专家', en: 'MoE', def: 'Replace the FFN with experts plus a router; each token uses a few.', py: 'hunhezuanjia', id: 'm1-10' },
+    { zh: '路由器', en: 'Router', def: 'Scores each token and picks which experts activate — who handles it.', py: 'luyouqi', id: 'm1-10' },
+    { zh: '辅助损失', en: 'Auxiliary Loss', def: 'A term penalizing unbalanced routing to prevent expert collapse.', py: 'fuzhusunshi', id: 'm1-10' },
+    { zh: '专家并行', en: 'Expert Parallelism', def: 'Put experts on different GPUs; all-to-all routes tokens to them.', py: 'zhuanjiabingxing', id: 'm1-10' },
+    { zh: '专家坍缩', en: 'Expert Collapse', def: 'The router sends most tokens to a few experts; the rest stay idle.', py: 'zhuanjiatansuo', id: 'm1-10' },
+    { zh: '状态空间模型', en: 'SSM', def: 'A fixed-size state updated by recurrence — linear cost in length.', py: 'zhuangtaikongjianmoxing', id: 'm1-11' },
+    { zh: '选择性扫描', en: 'Selective Scan', def: 'Input-dependent transitions let the SSM remember by content.', py: 'xuanzexingsaomiao', id: 'm1-11' },
+    { zh: 'Mamba', en: 'Mamba', def: 'An SSM with selection: parallel in training, recursive at inference.', py: '', id: 'm1-11' },
+    { zh: '混合架构', en: 'Hybrid Architecture', def: 'Most layers are SSM, a few keep attention — efficiency plus recall.', py: 'hunhejiagou', id: 'm1-11' },
+    { zh: '位置插值', en: 'Position Interpolation', def: 'Squeeze out-of-range positions back into the trained range.', py: 'weizhichazhi', id: 'm1-12' },
+    { zh: 'YaRN', en: 'YaRN', def: 'Scale RoPE frequencies in bands and adjust attention temperature.', py: '', id: 'm1-12' },
+    { zh: 'NTK 缩放', en: 'NTK-aware Scaling', def: 'Band-wise RoPE scaling so high frequencies survive extrapolation.', py: 'suofang', id: 'm1-12' },
+    { zh: '大海捞针', en: 'Needle-in-a-Haystack', def: 'Bury one fact in a long document and test if the model finds it.', py: 'dahailaozhen', id: 'm1-12' },
+    { zh: '中间迷失', en: 'Lost-in-the-Middle', def: 'Long-context models recall a document’s middle worse than its ends.', py: 'zhongjianmishi', id: 'm1-12' },
+
+    /* ---- Module 2 · RL Foundations ---- */
+    { zh: '强化学习', en: 'Reinforcement Learning', def: 'No answer key: learn a good policy from evaluative feedback.', py: 'qianghuaxuexi', id: 'm2-01' },
+    { zh: '评价性反馈', en: 'Evaluative Feedback', def: 'Tells you how well you did, not what to do — unlike labels.', py: 'pingjiaxingfankui', id: 'm2-01' },
+    { zh: '信用分配', en: 'Credit Assignment', def: 'Attribute a final reward to the specific actions mid-sequence.', py: 'xinyongfenpei', id: 'm2-01' },
+    { zh: '轨迹', en: 'Trajectory', def: 'One episode’s states, actions and rewards — one training sample.', py: 'guiji', id: 'm2-01' },
+    { zh: '马尔可夫决策过程', en: 'MDP', def: 'Write a decision as states, actions, transitions, rewards, discount.', py: 'maerkofujuece', id: 'm2-02' },
+    { zh: '马尔可夫性', en: 'Markov Property', def: 'The current state summarizes history; the future depends only on now.', py: 'maerkofuxing', id: 'm2-02' },
+    { zh: '折扣因子', en: 'Discount Factor', def: 'γ scales down future rewards — how far ahead the agent cares.', py: 'zhekouyinzi', id: 'm2-02' },
+    { zh: '贝尔曼方程', en: 'Bellman Equation', def: 'Value = immediate reward + discounted value of the next state.', py: 'beiermanfangcheng', id: 'm2-02' },
+    { zh: '探索与利用', en: 'Exploration vs Exploitation', def: 'Balance trying something new against keeping the best known.', py: 'tansuoyuliyong', id: 'm2-03' },
+    { zh: '遗憾', en: 'Regret', def: 'Cumulative gap between your choices and the best in hindsight.', py: 'yihan', id: 'm2-03' },
+    { zh: 'ε-贪婪', en: 'ε-Greedy', def: 'With probability ε explore randomly; else pick the current best.', py: '', id: 'm2-03' },
+    { zh: '置信上界', en: 'UCB', def: 'Pick by mean plus uncertainty — be optimistic about the unknown.', py: 'zhixinshangjie', id: 'm2-03' },
+    { zh: 'Thompson 采样', en: 'Thompson Sampling', def: 'Sample once from each action’s reward posterior, then take the max.', py: 'caiyang', id: 'm2-03' },
+    { zh: 'Q-Learning', en: 'Q-Learning', def: 'TD updates approach expected return Q — optimal values, model-free.', py: '', id: 'm2-04' },
+    { zh: '时序差分误差', en: 'TD Error', def: 'Reward plus discounted next estimate, minus the current estimate.', py: 'shixuchafenwucha', id: 'm2-04' },
+    { zh: '自助法更新', en: 'Bootstrap', def: 'Update the current estimate using an estimate of the next state.', py: 'zizhugengxin', id: 'm2-04' },
+    { zh: '异策略', en: 'Off-Policy', def: 'The target policy differs from the sampling (behavior) policy.', py: 'yicelue', id: 'm2-04' },
+    { zh: 'SARSA', en: 'SARSA', def: 'Updates using the next action actually taken — on-policy.', py: '', id: 'm2-04' },
+    { zh: '策略梯度定理', en: 'Policy Gradient Theorem', def: 'Gradient of expected return w.r.t. policy params, without env math.', py: 'celuetidudingli', id: 'm2-05' },
+    { zh: 'REINFORCE', en: 'REINFORCE', def: 'Weight the log-prob gradient by the whole trajectory’s return.', py: '', id: 'm2-05' },
+    { zh: '基线', en: 'Baseline', def: 'Subtract an action-independent term: less variance, no added bias.', py: 'jixian', id: 'm2-05' },
+    { zh: '演员-评论家', en: 'Actor-Critic', def: 'Policy picks actions; a value function scores them as the baseline.', py: 'yanyuanpinglunjia', id: 'm2-05' },
+    { zh: '信任域', en: 'Trust Region', def: 'Limit how far each update moves the policy — small steps, stable.', py: 'xinrenyu', id: 'm2-05' },
+
+    /* ---- Module 3 · Alignment / RLHF ---- */
+    { zh: '奖励模型', en: 'Reward Model', def: 'Distill “which answer do humans prefer” into a scalar score.', py: 'jianglimoxing', id: 'm3-01' },
+    { zh: 'Bradley-Terry 模型', en: 'Bradley-Terry Model', def: 'Sigmoid of the score gap between two answers gives the win chance.', py: '', id: 'm3-01' },
+    { zh: '奖励黑客', en: 'Reward Hacking', def: 'The model games the proxy reward: scores rise, quality falls.', py: 'jiangliheike', id: 'm3-01' },
+    { zh: '过程奖励模型', en: 'PRM', def: 'Score each reasoning step, not just the final answer — denser labels.', py: 'guochengjianglimoxing', id: 'm3-01' },
+    { zh: '过优化', en: 'Over-Optimization', def: 'Pressing the proxy too hard: real quality first rises, then falls.', py: 'guoyouhua', id: 'm3-01' },
+    { zh: '人类反馈强化学习', en: 'RLHF', def: 'Train a reward model from human preferences, then RL-tune the policy.', py: 'qianghuaxuexi', id: 'm3-02' },
+    { zh: 'KL 惩罚', en: 'KL Penalty', def: 'A β×KL term tethering the policy to the reference model.', py: 'chengfa', id: 'm3-02' },
+    { zh: '对齐税', en: 'Alignment Tax', def: 'Alignment training’s side cost to some baseline capabilities.', py: 'duiqishui', id: 'm3-02' },
+    { zh: '预训练混入', en: 'PPO-ptx', def: 'Mix pretraining data into the RL objective to ease the alignment tax.', py: 'hunru', id: 'm3-02' },
+    { zh: '近端策略优化', en: 'PPO', def: 'Clip the surrogate objective and take small updates on each batch.', py: 'jindancelueyouhua', id: 'm3-03' },
+    { zh: '重要性采样', en: 'Importance Sampling', def: 'Weight by the new/old policy ratio to reuse a batch of data.', py: 'zhongyaoxingcaiyang', id: 'm3-03' },
+    { zh: '裁剪代理目标', en: 'Clipped Surrogate Objective', def: 'Truncate the probability ratio beyond 1±ε, zeroing those gradients.', py: 'caijiandailimubiao', id: 'm3-03' },
+    { zh: '广义优势估计', en: 'GAE', def: 'Interpolate one-step and multi-step advantage with γ and λ.', py: 'guangyiyoushiguji', id: 'm3-03' },
+    { zh: '评论家', en: 'Critic', def: 'A value net predicting the remaining return as the advantage baseline.', py: 'pinglunjia', id: 'm3-03' },
+    { zh: '直接偏好优化', en: 'DPO', def: 'Collapse KL-constrained RLHF into a supervised loss on policy vs ref.', py: 'zhijiepianhaoyouhua', id: 'm3-04' },
+    { zh: '在线 DPO', en: 'Online DPO', def: 'Refresh samples with the current model during training to cut drift.', py: 'zaixian', id: 'm3-04' },
+    { zh: 'SimPO', en: 'SimPO', def: 'A DPO variant scoring by sequence average log-prob; no reference.', py: '', id: 'm3-04' },
+    { zh: 'ORPO', en: 'ORPO', def: 'Merge SFT and preference optimization into one loss, no reference.', py: '', id: 'm3-04' },
+    { zh: '群体相对策略优化', en: 'GRPO', def: 'Sample a group of answers per prompt; group mean is the baseline.', py: 'quntixiangduicelue', id: 'm3-05' },
+    { zh: '组相对优势', en: 'Group-Relative Advantage', def: 'Advantage = group reward minus group mean over std — no value net.', py: 'zuxiangduiyoushi', id: 'm3-05' },
+    { zh: '无评论家', en: 'Critic-free', def: 'No value net: group statistics act as the baseline, saving memory.', py: 'wupinglunjia', id: 'm3-05' },
+    { zh: '难度偏置', en: 'Difficulty Bias', def: 'All-correct or all-wrong groups give zero advantage — signal vanishes.', py: 'nandupianzhi', id: 'm3-05' },
+    { zh: '结果监督', en: 'Outcome Supervision', def: 'Reward only the final answer: sparse signal, cheap annotation.', py: 'jieguojiandu', id: 'm3-05' },
+    { zh: '可验证奖励强化学习', en: 'RLVR', def: 'When answers are checkable, use a 0/1 verifier as the reward.', py: 'keyanzhengjiangliqianghua', id: 'm3-06' },
+    { zh: '验证器', en: 'Verifier', def: 'A judge that mechanically checks answers by matching, tests or tools.', py: 'yanzhengqi', id: 'm3-06' },
+    { zh: 'R1-Zero', en: 'R1-Zero', def: 'Grow long reasoning purely via RL from the base, no SFT cold start.', py: '', id: 'm3-06' },
+    { zh: 'Aha 时刻', en: 'Aha Moment', def: 'The model spontaneously learns to reflect and backtrack in training.', py: 'shike', id: 'm3-06' },
+    { zh: '稀疏奖励', en: 'Sparse Reward', def: 'Signal only at the end — group sampling fills in the middle.', py: 'xishujiangli', id: 'm3-06' },
+    { zh: '宪法 AI', en: 'Constitutional AI', def: 'The model critiques and rewrites answers against written principles.', py: 'xianfa', id: 'm3-07' },
+    { zh: '自 AI 反馈强化学习', en: 'RLAIF', def: 'AI compares answers against principles to make preference pairs.', py: 'qianghuaxuexi', id: 'm3-07' },
+    { zh: '批评-修订', en: 'Critique-Revision', def: 'Stage one of Constitutional AI: critique, rewrite, then SFT.', py: 'pipingxiuding', id: 'm3-07' },
+    { zh: 'LLM 评委', en: 'LLM-as-Judge', def: 'Another model judges answers — cheap, but biased by length and order.', py: 'pingwei', id: 'm3-07' },
+    { zh: '越狱', en: 'Jailbreak', def: 'Role-play or encoding tricks that bypass the model’s safety limits.', py: 'yueyu', id: 'm3-08' },
+    { zh: '攻击成功率', en: 'ASR', def: 'The share of red-team attacks that reach harmful compliance.', py: 'gongjichenggonglv', id: 'm3-08' },
+    { zh: '过度拒绝', en: 'Over-Refusal', def: 'Refusing harmless requests as dangerous — safety overshooting.', py: 'guodujujue', id: 'm3-08' },
+    { zh: '红队测试', en: 'Red Teaming', def: 'Play attacker to find safety holes, mixing human and automated tests.', py: 'hongduiceishi', id: 'm3-08' },
+    { zh: '输入输出过滤', en: 'I/O Filtering', def: 'Outside the model, rules or classifiers catch bad inputs and outputs.', py: 'shurushuchuguolv', id: 'm3-08' },
+    { zh: 'RLCD', en: 'RLCD', def: 'A post-training objective rewarding honest confidence in decisions.', py: '', id: 'm3-09' },
+    { zh: '校准', en: 'Calibration', def: 'Align stated confidence to real accuracy so probabilities are usable.', py: 'jiaozhun', id: 'm3-09' },
+    { zh: '期望校准误差', en: 'ECE', def: 'Bucket by confidence and compare predicted with actual accuracy.', py: 'qiwangjiaozhunwucha', id: 'm3-09' },
+    { zh: '系统一', en: 'System One', def: 'A system returning typed decisions with confidence, not just text.', py: 'xitongyi', id: 'm3-09' },
+    { zh: '类型化决策', en: 'Typed Decision', def: 'For downstream code: structured, branchable output with confidence.', py: 'leixingjuece', id: 'm3-09' },
+
+    /* ---- Module 4 · Reasoning & Inference ---- */
+    { zh: '解码与采样', en: 'Decoding & Sampling', def: 'Softmax the per-step logits and pick the next token from the result.', py: 'jiamayucaiyang', id: 'm4-01' },
+    { zh: '温度', en: 'Temperature', def: 'Scale logits to set how peaked the distribution is: low is certain.', py: 'wendu', id: 'm4-01' },
+    { zh: '核采样', en: 'Nucleus Sampling (Top-p)', def: 'Sample only from the smallest set whose probabilities sum to p.', py: 'hesaiyang', id: 'm4-01' },
+    { zh: '束搜索', en: 'Beam Search', def: 'Keep several candidate paths, extending each to maximize probability.', py: 'shusousuo', id: 'm4-01' },
+    { zh: '约束解码', en: 'Constrained Decoding', def: 'Mask illegal tokens via grammar or JSON schema for reliable output.', py: 'yueshujiama', id: 'm4-01' },
+    { zh: '思维链', en: 'Chain-of-Thought (CoT)', def: 'Let the model write reasoning steps before answering, for accuracy.', py: 'siweilian', id: 'm4-02' },
+    { zh: '测试时计算', en: 'Test-Time Compute', def: 'Spend more thinking tokens at inference — diminishing returns.', py: 'ceshijisuan', id: 'm4-02' },
+    { zh: '自我验证', en: 'Self-Verification', def: 'The model checks and corrects its own reasoning — an emergent ability.', py: 'ziwoyanzheng', id: 'm4-02' },
+    { zh: '过度思考', en: 'Overthinking', def: 'Long reasoning even for easy questions — wastes budget, adds errors.', py: 'guodusikao', id: 'm4-02' },
+    { zh: '投机解码', en: 'Speculative Decoding', def: 'A small model drafts tokens; the big one verifies in batches.', py: 'toujijiama', id: 'm4-03' },
+    { zh: '草稿模型', en: 'Draft Model', def: 'The small fast model proposing tokens; acceptance caps the speedup.', py: 'caogaomoxing', id: 'm4-03' },
+    { zh: '接受率', en: 'Acceptance Rate', def: 'The share of draft tokens the big model accepts; higher is faster.', py: 'jieshoulv', id: 'm4-03' },
+    { zh: 'EAGLE', en: 'EAGLE', def: 'Draft via multi-head prediction from a feature layer, no small model.', py: '', id: 'm4-03' },
+    { zh: '接受-拒绝采样', en: 'Accept-Reject Sampling', def: 'Accept or reject draft tokens by probability to keep the distribution.', py: 'jieshoujujuecaiyang', id: 'm4-03' },
+    { zh: '知识蒸馏', en: 'Knowledge Distillation', def: 'The student mimics the teacher’s distribution, not just a hard label.', py: 'zhishizhengliu', id: 'm4-04' },
+    { zh: '软标签', en: 'Soft Labels', def: 'The teacher’s full-vocab distribution — richer than a one-hot label.', py: 'ruanbiaoqian', id: 'm4-04' },
+    { zh: '暗知识', en: 'Dark Knowledge', def: 'The teacher’s non-answer probabilities, encoding class similarity.', py: 'anzhishi', id: 'm4-04' },
+    { zh: '前向与反向 KL', en: 'Forward / Reverse KL', def: 'Forward covers many modes, reverse one — how the student fits.', py: 'qianxiangyufanxiang', id: 'm4-04' },
+    { zh: '策略蒸馏', en: 'On-Policy Distillation', def: 'The student samples mistakes; the teacher corrects them — stronger.', py: 'celuezhengliu', id: 'm4-04' },
+    { zh: '量化', en: 'Quantization', def: 'Store weights in fewer bits to save memory and raise throughput.', py: 'lianghua', id: 'm4-05' },
+    { zh: 'GPTQ', en: 'GPTQ', def: 'Column-by-column quantization with second-order error compensation.', py: '', id: 'm4-05' },
+    { zh: 'AWQ', en: 'AWQ', def: 'Find and protect the ~1% salient weight channels for low-bit quality.', py: '', id: 'm4-05' },
+    { zh: '预填充与解码', en: 'Prefill & Decode', def: 'Prefill is compute-bound; decode is memory-bound, one token each.', py: 'yutianchongyujiama', id: 'm4-05' },
+    { zh: '连续批处理', en: 'Continuous Batching', def: 'Slot new requests in as one finishes, keeping the GPU busy and fast.', py: 'lianxupichuli', id: 'm4-05' },
+    { zh: '分页注意力', en: 'PagedAttention', def: 'Page the KV cache on demand — less fragmentation, more throughput.', py: 'fenyezhuyili', id: 'm4-05' },
+
+    /* ---- Module 5 · Evaluation ---- */
+    { zh: '基准', en: 'Benchmark', def: 'A standardized task set to compare models; easily overfit or dirty.', py: 'jizhun', id: 'm5-01' },
+    { zh: '数据污染', en: 'Data Contamination', def: 'Eval data leaked into training inflates scores and breaks fairness.', py: 'shujuwuran', id: 'm5-01' },
+    { zh: '竞技场与 Elo', en: 'Arena & Elo', def: 'Anonymous model battles decided by human votes, ranked by Elo.', py: 'jingjichang', id: 'm5-01' },
+    { zh: '置信区间', en: 'Confidence Interval', def: 'Estimate the score’s range from sample size to test if gains are real.', py: 'zhixinqujian', id: 'm5-01' },
+    { zh: '困惑度', en: 'Perplexity', def: 'Exponentiated cross-entropy; lower means less surprise per token.', py: 'kunhuodu', id: 'm5-02' },
+    { zh: 'Pass@k', en: 'Pass@k', def: 'Sample k answers; one correct counts as a pass.', py: 'tongguolv', id: 'm5-02' },
+    { zh: '精确率与召回率', en: 'Precision & Recall', def: 'Precision: right among flagged. Recall: recovered among all correct.', py: 'jingquelvzhaohuilv', id: 'm5-02' },
+    { zh: 'BLEU 与 ROUGE', en: 'BLEU / ROUGE', def: 'Score by n-gram overlap — similarity, not meaning or fact.', py: '', id: 'm5-02' },
+    { zh: '评委偏见', en: 'Judge Bias', def: 'Judges favor long answers, early positions, their own style.', py: 'pingweipianjian', id: 'm5-02' },
+
+    /* ---- Module 6 · Multimodal & Diffusion ---- */
+    { zh: '多模态模型', en: 'Multimodal Model', def: 'Encode images into vector sequences fed into the same Transformer.', py: 'duotaimoxing', id: 'm6-01' },
+    { zh: '视觉编码器', en: 'ViT', def: 'Cut an image into patches and encode them — tokenization for tiles.', py: 'shijuebianmaqi', id: 'm6-01' },
+    { zh: '连接器', en: 'Connector', def: 'A small net projecting vision vectors into language space, the bridge.', py: 'lianjieqi', id: 'm6-01' },
+    { zh: 'CLIP', en: 'CLIP', def: 'Contrastive image-text learning into one space, enabling zero-shot.', py: '', id: 'm6-01' },
+    { zh: '切图', en: 'Tiling', def: 'Split a big image into blocks; more tokens buy more resolution.', py: 'qietu', id: 'm6-01' },
+    { zh: '扩散模型', en: 'Diffusion Model', def: 'Add noise forward, learn to denoise backward — image from noise.', py: 'kuosanmoxing', id: 'm6-02' },
+    { zh: '噪声预测', en: 'ε-Prediction', def: 'Train the net to predict the added noise, not the clean image.', py: 'zaoshengyuce', id: 'm6-02' },
+    { zh: 'DDIM', en: 'DDIM', def: 'A deterministic sampler that makes an image in a few steps.', py: '', id: 'm6-02' },
+    { zh: '潜在空间扩散', en: 'Latent Diffusion', def: 'Diffuse in a VAE’s low-dim latent space to cut compute cost.', py: 'qianzaikongjiankuosan', id: 'm6-02' },
+    { zh: '无分类器引导', en: 'CFG', def: 'Amplify text with the conditional-unconditional gap; tunes fidelity.', py: 'wufenleiqiyindao', id: 'm6-02' },
+
+    /* ---- Module 7 · Applied LLMs ---- */
+    { zh: '上下文学习', en: 'In-Context Learning (ICL)', def: 'No weight update: a few prompt examples teach a task on the spot.', py: 'shangwenxuexi', id: 'm7-01' },
+    { zh: '少样本提示', en: 'Few-shot', def: 'Put a few input-output examples in the prompt to steer behavior.', py: 'shaoyangben', id: 'm7-01' },
+    { zh: '零样本', en: 'Zero-shot', def: 'Just an instruction describing the task — no examples at all.', py: 'lingyangben', id: 'm7-01' },
+    { zh: '提示工程', en: 'Prompt Engineering', def: 'The craft of wording, examples and delimiters to stabilize output.', py: 'tishigongcheng', id: 'm7-01' },
+    { zh: '嵌入', en: 'Embedding', def: 'Compress text into a fixed-length vector; similar meaning lands near.', py: 'qianru', id: 'm7-02' },
+    { zh: '对比学习', en: 'Contrastive Learning', def: 'Pull positive pairs together, push negatives apart — good vectors.', py: 'duibixuexi', id: 'm7-02' },
+    { zh: 'InfoNCE', en: 'InfoNCE', def: 'The contrastive loss: pick the one positive among many negatives.', py: '', id: 'm7-02' },
+    { zh: '难负例', en: 'Hard Negative', def: 'A negative close to the positive and easy to confuse; better vectors.', py: 'nanfuli', id: 'm7-02' },
+    { zh: '双塔与交叉编码器', en: 'Bi-Encoder / Cross-Encoder', def: 'Bi-encoder is fast; cross-encoder reads both, slower but sharper.', py: 'shuangtajiaochabianmaqi', id: 'm7-02' },
+    { zh: 'HNSW', en: 'HNSW', def: 'A graph index for fast approximate nearest-neighbor search.', py: '', id: 'm7-02' },
+    { zh: '检索增强生成', en: 'RAG', def: 'Retrieve relevant material first, then answer in context — open book.', py: 'jiansuozengqiangshengcheng', id: 'm7-03' },
+    { zh: '切块', en: 'Chunking', def: 'Split documents into retrieval units; granularity decides quality.', py: 'qiekuai', id: 'm7-03' },
+    { zh: '混合检索', en: 'Hybrid Retrieval', def: 'Keyword plus vector retrieval, fused with RRF.', py: 'hunhejiansuo', id: 'm7-03' },
+    { zh: '重排', en: 'Reranking', def: 'A cross-encoder reorders coarse hits, lifting the relevant to the top.', py: 'chongpai', id: 'm7-03' },
+    { zh: '召回率@k', en: 'Recall@k', def: 'Of the correct documents, how many appear in the top k hits.', py: 'zhaohuilv', id: 'm7-03' },
+    { zh: 'ReAct', en: 'ReAct', def: 'Loop the model through thought, action and observation with tools.', py: '', id: 'm7-04' },
+    { zh: '工具调用', en: 'Tool Calling', def: 'The model emits structured calls; external code runs and returns.', py: 'gongjudiaoyong', id: 'm7-04' },
+    { zh: '工具 schema', en: 'Tool Schema', def: 'A JSON description of a tool’s name, parameters and purpose.', py: 'gongjuyongtu', id: 'm7-04' },
+    { zh: '模型上下文协议', en: 'MCP', def: 'An open protocol for tools and data to plug into models, less glue.', py: 'moxingshangwenxieyi', id: 'm7-04' },
+    { zh: '子代理', en: 'Sub-agent', def: 'Split subtasks into small loops; the main agent aggregates and bounds.', py: 'zidaili', id: 'm7-04' },
+    { zh: '提示注入', en: 'Prompt Injection', def: 'Malicious instructions mixed into data that the model still obeys.', py: 'tishizhuru', id: 'm7-05' },
+    { zh: '间接注入', en: 'Indirect Injection', def: 'An attack hidden in pages, docs or tool output, fired when read.', py: 'jianjiezhuru', id: 'm7-05' },
+    { zh: '致命三件套', en: 'Lethal Trifecta', def: 'Private data + untrusted content + outbound ability — combined risk.', py: 'zhimingsanjiantao', id: 'm7-05' },
+    { zh: '内容标记', en: 'Spotlighting', def: 'Delimit untrusted content to signal it’s data, not instructions.', py: 'neirongbiaoji', id: 'm7-05' },
+    { zh: '最小权限', en: 'Least Privilege', def: 'Give the agent only the permissions the task needs; limit the blast.', py: 'zuixiaoquanxian', id: 'm7-05' },
+  ];
+
+  /* ---- Topic id → file / number / title lookup (data from the course map in course.js) ---- */
+  var BYID = {};
+  LT.ITEMS.forEach(function (it) { BYID[it.id] = it; });
+  function topicOf(id) { return BYID[id] || null; }
+
+  var norm = function (s) { return String(s == null ? '' : s).toLowerCase().replace(/\s+/g, ''); };
+  TERMS.forEach(function (t) {
+    t._hay = norm(t.en + ' ' + t.zh + ' ' + t.py);
+    t._mod = Number(String(t.id).charAt(1));
+  });
+
+  /* ---- Render: group by the 7 modules ---- */
+  var groupsHost = document.getElementById('glb-groups');
+  var cardEls = [];
+  LT.COURSE.modules.forEach(function (m) {
+    var items = TERMS.filter(function (t) { return t._mod === m.n; });
+    if (!items.length) return;
+    var sec = document.createElement('section');
+    sec.className = 'glb-group';
+    sec.setAttribute('data-mod', String(m.n));
+    sec.style.setProperty('--mh', m.hue);
+
+    var head = document.createElement('div');
+    head.className = 'glb-ghead';
+    head.appendChild(LT.h('span', { class: 'glb-dot' }));
+    head.appendChild(LT.h('span', { class: 'glb-gnum' }, 'M' + m.n));
+    head.appendChild(LT.h('span', { class: 'glb-gname' }, m.en));
+    head.appendChild(LT.h('span', { class: 'glb-gcount' }, items.length + ' terms'));
+    sec.appendChild(head);
+
+    var grid = document.createElement('div');
+    grid.className = 'cardgrid';
+    items.forEach(function (t) {
+      var tp = topicOf(t.id);
+      var file = tp ? ('../' + tp.file) : '../index.html';
+      var card = document.createElement('div');
+      card.className = 'card glb-card';
+      card.setAttribute('data-hay', t._hay);
+      var nameH = document.createElement('h4');
+      nameH.className = 'glb-zh';
+      nameH.appendChild(document.createTextNode(t.en));
+      nameH.appendChild(LT.h('span', { class: 'glb-en mono' }, t.zh));
+      card.appendChild(nameH);
+      card.appendChild(LT.h('p', { class: 'glb-def' }, t.def));
+      var foot = document.createElement('div');
+      foot.className = 'glb-foot';
+      var tlink = document.createElement('a');
+      tlink.className = 'glb-tp';
+      tlink.setAttribute('href', file);
+      if (tp) {
+        tlink.appendChild(LT.h('span', { class: 'num' }, String(tp.no).padStart(2, '0')));
+        tlink.appendChild(LT.h('span', { class: 'tt' }, (tp.tp && (tp.tp.t_en || tp.tp.t)) || tp.title));
+      } else {
+        tlink.appendChild(LT.h('span', { class: 'tt' }, 'Back to home'));
+      }
+      foot.appendChild(tlink);
+      var go = document.createElement('a');
+      go.className = 'tb-btn glb-go';
+      go.setAttribute('href', file);
+      go.textContent = 'Back to topic →';
+      foot.appendChild(go);
+      card.appendChild(foot);
+      grid.appendChild(card);
+      cardEls.push({ el: card, hay: t._hay, group: sec });
+    });
+    sec.appendChild(grid);
+    groupsHost.appendChild(sec);
+  });
+
+  /* ---- Search: instant substring filter over English / Chinese / pinyin ---- */
+  var q = document.getElementById('glb-q');
+  var hint = document.getElementById('glb-hint');
+  var emptyMsg = LT.h('div', { class: 'glb-empty' }, 'No matching terms — try another keyword (an English abbreviation or pinyin fragment works too).');
+  emptyMsg.style.display = 'none';
+  groupsHost.appendChild(emptyMsg);
+  var groups = LT.$$('.glb-group', groupsHost);
+
+  function applyFilter() {
+    var kw = norm(q.value);
+    var shown = 0;
+    cardEls.forEach(function (c) {
+      var hit = !kw || c.hay.indexOf(kw) >= 0;
+      c.el.style.display = hit ? '' : 'none';
+      if (hit) shown++;
+    });
+    groups.forEach(function (g) {
+      var any = LT.$$('.glb-card', g).some(function (el) { return el.style.display !== 'none'; });
+      g.style.display = any ? '' : 'none';
+    });
+    emptyMsg.style.display = shown ? 'none' : 'block';
+    hint.textContent = shown ? (shown + ' / ' + TERMS.length + ' terms matched') : ('No match — ' + TERMS.length + ' terms total');
+  }
+  q.addEventListener('input', applyFilter);
+  applyFilter();
+
+  /* ---- Top counter and theme toggle ---- */
+  document.getElementById('glb-total').textContent = TERMS.length + ' terms · 40 topics';
+  var themeBtn = document.getElementById('glb-theme');
+  themeBtn.addEventListener('click', function () {
+    var isLight = document.documentElement.dataset.theme === 'light';
+    document.documentElement.dataset.theme = isLight ? 'dark' : 'light';
+    LT.store('theme', document.documentElement.dataset.theme);
+  });
+})();
+</script>
+</body>
+</html>

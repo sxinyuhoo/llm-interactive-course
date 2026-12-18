@@ -1,0 +1,483 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Decoding &amp; Sampling · LLM Interactive Course</title>
+<script>try{if(localStorage.getItem('lt.theme')==='light')document.documentElement.dataset.theme='light'}catch(e){}</script>
+<link rel="stylesheet" href="../../assets/katex/katex.min.css">
+<link rel="stylesheet" href="../../assets/course.css">
+</head>
+<body data-topic="m4-01" data-module="4">
+<div class="lt-shell">
+  <aside class="lt-sidebar" id="lt-sidebar"></aside>
+  <div class="lt-sidebar-scrim" id="lt-scrim"></div>
+  <main class="lt-main">
+    <header class="lt-topbar" id="lt-topbar"></header>
+    <div class="lt-body">
+      <article class="lt-article" id="lt-article">
+
+        <div class="hero">
+          <div class="hero-band">
+            <div class="hero-kicker">Module 4 · Reasoning &amp; Inference · Lesson 27</div>
+            <h1>Decoding &amp; Sampling</h1>
+            <div class="hero-sub">At every step the model hands you one table of probabilities; how you pick the next word from that table changes the whole texture of the text.</div>
+            <div class="hero-en">Decoding &amp; Sampling · Temperature, truncation, beam search &amp; constrained decoding</div>
+          </div>
+          <div class="hero-body">
+            <div class="co co-intuition"><span class="co-tag">In a nutshell</span><p>Generation isn’t the model thinking up the whole sentence and then spitting it out — it’s <strong>scoring the entire vocabulary once per step, then letting the decoding rule pick one token from the distribution</strong>, feed it back into the input, and compute the next step. The model supplies the “possibilities”; the decoder makes the “decisions”.</p></div>
+            <div class="co co-note"><span class="co-tag">Prerequisites</span><p>The “LM head → softmax → next-word probability” passage in <a href="m1-02-transformer.html">Transformer Architecture</a>. This lesson changes no weights at all — only “how to take a word from the distribution”.</p></div>
+            <div class="co co-analogy"><span class="co-tag">Think of it like</span><p>A restaurant handing you a menu each round, with a recommendation score next to every dish. Greedy is “always order the top-ranked dish”; temperature is “turn the overall recommendations richer or blander”; top-p is “draw lots only among the first few dishes”; constrained decoding is “today you can only order vegetarian — anything with meat is crossed off the menu”.</p></div>
+          </div>
+        </div>
+
+        <h2>Generation is a loop: one probability table per step</h2>
+        <p>The output head of a decoder-only language model maps the hidden vector at the current last position into <strong>a set of logits, one per vocabulary entry</strong> (think of them as “raw scores”). Softmax turns that into a probability distribution:</p>
+        \[ p_i=\frac{e^{z_i/T}}{\sum_{j} e^{z_j/T}} \]
+        <p>Here \(z_i\) is the logit of the \(i\)-th token and \(T\) is the temperature (remember it for now; we cover it shortly). Once it has the distribution, the decoder picks one token from it, appends it to the end of the input, and runs another forward pass to get the next distribution — and so on. Real implementations use a <span class="term" title="Cache the Key/Value already computed so the whole prefix isn’t recomputed every step">KV cache</span> to skip the repeated work, but the essence “one distribution per step” is unchanged.</p>
+        <p>The key is to separate two things: <strong>training</strong> decides what these distributions look like; <strong>decoding</strong> only decides how to sample from them. The same checkpoint, with a different set of decoding parameters, can be a rigorous coding assistant or a wildly imaginative storyteller — with not a single weight changed. That’s why “temperature, top-p” deserve a lesson of their own: they are the knobs that set a product’s personality.</p>
+
+        <div class="widget" id="w1">
+          <div class="w-head"><span class="w-label">Interactive · Sampling lab</span><span class="w-note">Drag T / k / p / min-p · hit sample · fixed seed, reproducible</span></div>
+          <div class="w-body"></div>
+          <div class="w-foot">How to read: <b>first look at the bars (the true probabilities), then see which tokens still qualify to be sampled after truncation</b>. With the same seed and the same parameters, reset the seed and run again — you get an identical sampled sequence.</div>
+        </div>
+
+        <h2>Temperature: it turns the steepness of the distribution, not the amount of knowledge</h2>
+        <p>Temperature is as simple as one line: <strong>divide the logits by \(T\), then apply softmax</strong>. \(T&lt;1\) magnifies the gaps between scores, sharpening the distribution so high-probability tokens win more; \(T&gt;1\) shrinks the gaps, flattening it so long-tail tokens also get a sliver of probability.</p>
+        <ul>
+          <li><strong>\(T\to 0\)</strong>: the distribution approaches one-hot — equivalent to always picking the top choice (greedy).</li>
+          <li><strong>\(T=1\)</strong>: the model’s original training-time distribution, nothing extra added.</li>
+          <li><strong>\(T\to\infty\)</strong>: the distribution approaches uniform — nearly random word-picking.</li>
+        </ul>
+        <p>Note a commonly misunderstood point: <strong>temperature doesn’t change the ordering of tokens</strong>, only the relative gaps between them. Turning it up to 1.5 doesn’t make the model “know more” — it just makes it more willing to gamble; turning it down to 0.5 doesn’t make it “smarter” — just more conservative. The claim that “higher temperature is more creative” really means low-probability paths are opened up, at the cost of a higher chance of derailing and making things up.</p>
+        <p>One more implementation detail worth remembering: <strong>temperature is usually applied before truncation</strong>. First divide by \(T\) to reshape the distribution, then cut the candidate set by top-p or top-k, and only then normalize and sample. Reverse the order — truncate first, then heat up — and the long tail is already gone, so temperature can only level the gaps among the few survivors, which looks like “temperature isn’t working”. Different frameworks don’t necessarily use the same default order, so record this step when reproducing someone else’s experiment.</p>
+        <div class="co co-note"><span class="co-tag">Scale caveat</span><p>How temperature “feels” depends on the absolute scale of the logits. Across different models, different quantized versions, even different batch sizes, the same string of logits can have different variance, so “T=0.7 works great” is not a cross-model conclusion. When you switch models, try a small sample first, then set the default.</p></div>
+
+        <div class="widget" id="w2">
+          <div class="w-head"><span class="w-label">Interactive · Autoregressive toy generation</span><span class="w-note">Same set of random numbers · three temperatures side by side</span></div>
+          <div class="w-body"></div>
+          <div class="w-foot">How to read: <b>all three rows use the same string of random numbers; only the temperature differs</b> — low temperature almost repeats the smoothest combinations, while high temperature starts producing odd cross-category pairings. This is the smallest possible model of “temperature changes the style”.</div>
+        </div>
+
+        <details class="reveal">
+          <summary>Take a guess: if you move temperature from 0.8 to 1.6, does the model “know” more?</summary>
+          <p>No. The model’s parameters and the conditional distribution it learned are unchanged; only the sampler’s tolerance for the tail changes. A token that had a 0.1% chance may be inflated to a few percent at high temperature, so you’re more likely to see “rare but interesting” phrasings — and also more likely to see grammar slips and factual errors. <strong>Temperature is a risk preference, not an increment of knowledge.</strong></p>
+        </details>
+
+        <h2>Truncation: where top-k, top-p and min-p each draw the line</h2>
+        <p>Tuning temperature alone isn’t enough. Even at \(T=1\), tens of thousands of extremely low-probability tokens sit in the vocabulary; given enough samples, a weird long-tail word will eventually get picked. Truncation’s idea is: <strong>first delete the obviously unreliable tokens from the candidate set, then renormalize the remaining probabilities</strong>.</p>
+        <p><strong>top-k</strong>: sort by probability and keep only the top \(k\). Simple and stable, but \(k\) is fixed — when the distribution is very peaked, \(k=50\) lets in a pile of near-zero words; when it’s very flat, \(k=50\) may cut off genuinely reasonable candidates.</p>
+        <p><strong>top-p (nucleus sampling)</strong>: add probabilities from high to low and take <strong>the smallest prefix set whose cumulative probability just reaches \(p\)</strong>, then sample only within that set. The candidate set size adapts to the distribution: it shrinks automatically when the model is confident and grows when the model is unsure. A common range is \(p=0.9\sim0.95\).</p>
+        <p><strong>min-p</strong>: take this step’s maximum probability \(p_{\max}\) and keep only tokens with \(p_i \ge \text{min-p}\times p_{\max}\). It’s also a relative threshold, but it tracks the “strongest candidate” more directly than top-p: when the maximum probability is very low (the model is unsure) the threshold drops automatically, and when it’s very high the threshold rises automatically.</p>
+        <p>A concrete example: at one step the sorted probabilities are 0.6, 0.2, 0.1, 0.05, 0.05. With top-p at 0.85, by the third token the running sum 0.6+0.2+0.1=0.9 has already passed 0.85, so the candidate set is the first three and the renormalized probabilities become 0.67, 0.22, 0.11. With top-k at 2, only 0.6 and 0.2 remain, renormalized to 0.75, 0.25. The same distribution, two different knives carve out completely different candidate sets — that’s the difference between “adaptive” and “fixed”.</p>
+        <table class="tbl">
+          <tr><th>Rule</th><th>How the candidate set is defined</th><th>When it works well</th><th>Common pitfall</th></tr>
+          <tr><td>top-k</td><td>Fixed top k</td><td>When you want a simple, predictable candidate size</td><td>Too small a k cuts off reasonable options; too large a k is as good as no truncation</td></tr>
+          <tr><td>top-p</td><td>Smallest prefix whose cumulative probability reaches p</td><td>The default for chat and creative writing</td><td>Too small a p is overly conservative; combined with high temperature it can still derail</td></tr>
+          <tr><td>min-p</td><td>Probability no lower than some fraction of the max</td><td>When you want the threshold to adapt to confidence</td><td>Set the fraction too high and, when the model is unsure, only one or two words survive</td></tr>
+        </table>
+        <div class="co co-pitfall"><span class="co-tag">Common pitfall</span><p>Temperature, top-k and top-p are <strong>stacked</strong>, not a choice of one. Plenty of “why is the output so rigid” incidents turn out to be temperature 0.7 combined with top-k=10 and top-p=0.7 — three gates working together to squeeze the candidate set down to two or three words. When tuning, change one at a time and log the whole set of parameters.</p></div>
+
+        <h2>Beam search: turning one path into a forest</h2>
+        <p>Everything above is “one step at a time”. <strong>Beam search</strong> takes a different approach: at each step it keeps the \(B\) candidate sequences with the highest cumulative probability (beam width \(B\)), extends each of them, prunes back to \(B\) by cumulative log-probability, and finally picks the highest-scoring sequence from the endpoints.</p>
+        <p>Its advantage is that it avoids the “locally smoothest, globally worse” trap: greedy might pick the highest-probability word at step one and thereby miss a continuation that is far more probable later; beam search keeps a few backups, so it has a chance to recover the globally better path. Machine translation and speech recognition — tasks that “usually have exactly one right answer” — have long been beam search’s home turf.</p>
+        <p>But in open-ended generation it’s often <strong>worse instead</strong>: maximizing whole-sentence likelihood favors “safe, common, blandly even-keeled” phrasing, so stories turn mediocre and dialogue turns into customer-service boilerplate; a wider beam is more expensive (each step needs \(B\) forward passes) without necessarily adding benefit. That’s why chat products don’t use beam search by default, but rather “temperature + top-p” sampling.</p>
+
+        <div class="widget" id="w3">
+          <div class="w-head"><span class="w-label">Interactive · Greedy vs beam search</span><span class="w-note">Pick a beam width · click “Step” to expand candidates</span></div>
+          <div class="w-body"></div>
+          <div class="w-foot">How to read: <b>watch the “joint probability”, not the single-step probability</b> — greedy picks the current maximum at every step, but the product over two steps can lose to another path that beam search kept. This little tree is illustrative data; in a real model the candidates depend on the full prefix.</div>
+        </div>
+
+        <h2>Constrained decoding: letting the grammar catch the model</h2>
+        <p>Products often require “the output must be valid JSON”, “it must match some regex”, or “it may only call these tools”. Leaving it to the model’s self-discipline via prompting isn’t reliable; <strong>constrained decoding</strong> works at the sampling layer instead: it compiles the target format (JSON Schema, regex, context-free grammar) into a state machine or syntax tree, computes at every step <strong>the set of tokens allowed to appear</strong> given the current state, sets all logits outside that set to \(-\infty\), then applies softmax and sampling.</p>
+        <p>The effect is a hard guarantee: as long as the vocabulary can express it, the output is definitely legal <strong>at the grammar level</strong> — no missing brace, no extra comma. But it only guarantees “well-formed”, not “correct”. A field value can be filled wrong, a number can be computed wrong; the schema can’t police semantics. In practice, constrained decoding is usually paired with backend validation — the former as a floor, the latter to catch the facts.</p>
+
+        <div class="widget" id="w4">
+          <div class="w-head"><span class="w-label">Interactive · Grammar-mask mini-lab</span><span class="w-note">Toggle constraint on/off · sample step by step</span></div>
+          <div class="w-body"></div>
+          <div class="w-foot">How to read: <b>with the constraint on, illegal tokens are zeroed out</b>, so every step can only follow a legal state; turn it off and the model may sample another word in a position where it shouldn’t appear, breaking the grammar on the spot. The example only demonstrates grammar, not whether the field contents are correct.</div>
+        </div>
+
+        <h2>In production: how a set of decoding parameters lands in a product</h2>
+        <p>In real systems, decoding parameters aren’t “academic hyperparameters” but part of the product configuration. They get written into API defaults, evaluation protocols, and incident reviews. A rough but common division of labor:</p>
+        <table class="tbl">
+          <tr><th>Scenario</th><th>Common configuration</th><th>Rationale</th></tr>
+          <tr><td>General chat</td><td>Temperature 0.6–0.8, top-p 0.9–0.95</td><td>Keeps natural variation without going off-topic</td></tr>
+          <tr><td>Code / extraction / structured output</td><td>Temperature 0–0.2, plus constrained decoding if needed</td><td>You want stability and parseability, not flourish</td></tr>
+          <tr><td>Creative writing</td><td>Temperature 0.9–1.2, top-p around 0.95, repetition penalty optional</td><td>Encourages rare combinations while truncation holds the floor</td></tr>
+          <tr><td>Translation / speech recognition</td><td>Beam search (beam 4–8) + length penalty</td><td>The target is usually unique, so global search pays off</td></tr>
+          <tr><td>Evaluation / regression testing</td><td>Greedy or temperature 0 + fixed seed + fixed engine version</td><td>Reduce randomness so scores are comparable</td></tr>
+        </table>
+        <div class="co co-prod"><span class="co-tag">In production</span><p>For evaluations to be reproducible you have to pin down “the whole decoding context”: temperature, top-p, top-k, max length, stop tokens, repetition penalty, engine version, batch size. Writing “temperature=0” alone isn’t enough — different batch sizes, different CUDA kernels, even different GPU models can change the order of floating-point accumulation, and in extreme cases even the argmax wobbles. <b>The takeaway: fix what you can; where you can’t, sample multiple times and report the distribution.</b></p></div>
+        <div class="co co-warn"><span class="co-tag">Another pitfall</span><p><strong>Repetition penalty and no-repeat n-gram</strong> can suppress looping, but crank them too hard and they force the model to dodge legitimate high-frequency words (like <code>self</code> in code, or “the” in prose), making the output awkward. They are “after-the-fact patches”; check the prompt and context first rather than piling on penalties.</p></div>
+        <p>Finally, don’t forget length control: <code>max_tokens</code> is a hard cap and <code>stop</code> halts on a given string. For structured output, stop tokens and constrained decoding have to be designed together — otherwise the model is grammatically correct yet keeps generating a second object when it should have stopped.</p>
+
+        <div class="recap">
+          <h3>Key takeaways</h3>
+          <ul>
+            <li>Generation is a loop: each step logits → softmax → pick one token → append and recompute; decoding only changes the selection rule, not the weights.</li>
+            <li>Temperature \(T\) rescales the logits: \(T&lt;1\) is sharper and more conservative, \(T&gt;1\) flatter and more adventurous, and the ordering is unchanged.</li>
+            <li>top-k fixes the candidate count, top-p adapts on cumulative probability, min-p sets a relative threshold from the max probability; the three are often stacked.</li>
+            <li>Beam search keeps multiple paths and finds the global optimum, suiting single-answer tasks like translation; in open-ended chat it often gets worse through “blandification”.</li>
+            <li>Constrained decoding masks illegal tokens at every step, guaranteeing legal syntax/format but not correct content.</li>
+            <li>Evaluations must pin down the whole decoding parameter set and engine environment; “temperature 0” is not the same as bit-for-bit reproducibility across hardware.</li>
+          </ul>
+        </div>
+
+        <div class="quiz" id="q1">
+          <div class="w-head"><span class="w-label">Self-check · 3 questions</span></div>
+          <div class="w-body"></div>
+        </div>
+
+      </article>
+      <aside class="lt-toc" id="lt-toc"></aside>
+    </div>
+    <nav class="lt-pager" id="lt-pager"></nav>
+  </main>
+</div>
+<script src="../../assets/katex/katex.min.js"></script>
+<script src="../../assets/katex/auto-render.min.js"></script>
+<script src="../../assets/course.js"></script>
+<script>
+/* ============ w1 Sampling lab ============ */
+LT.widget('w1', function (root) {
+  var body = root.querySelector('.w-body');
+  var TOKENS = [
+    { t: 'window', z: 3.1 }, { t: 'sunlight', z: 2.7 }, { t: 'sofa', z: 2.3 }, { t: 'nap', z: 1.9 },
+    { t: 'stretch', z: 1.3 }, { t: 'gaze', z: 0.9 }, { t: 'wait', z: 0.5 }, { t: 'suddenly', z: 0.1 },
+    { t: 'fly', z: -0.6 }, { t: 'quantum', z: -1.2 }
+  ];
+  var seed = 20260427;
+  var rnd = LT.rng(seed);
+  var mode = 0;            // 0 top-k, 1 top-p, 2 min-p
+  var T = 1, k = 5, pCut = 0.9, minP = 0.08;
+  var history = [];
+
+  var seg = LT.seg(['top-k', 'top-p', 'min-p'], { onchange: function (v) { mode = v; resetRun(); syncCtl(); } });
+  var sT = LT.range({ label: 'Temperature T', min: 0.1, max: 2, step: 0.05, value: T, fmt: function (v) { return v.toFixed(2); }, oninput: function (v) { T = v; resetRun(); } });
+  var sK = LT.range({ label: 'top-k: k', min: 1, max: 10, step: 1, value: k, fmt: function (v) { return String(v); }, oninput: function (v) { k = v; resetRun(); } });
+  var sP = LT.range({ label: 'top-p: p', min: 0.5, max: 0.99, step: 0.01, value: pCut, fmt: function (v) { return v.toFixed(2); }, oninput: function (v) { pCut = v; resetRun(); } });
+  var sM = LT.range({ label: 'min-p threshold', min: 0.01, max: 0.3, step: 0.01, value: minP, fmt: function (v) { return v.toFixed(2); }, oninput: function (v) { minP = v; resetRun(); } });
+  body.appendChild(seg.el);
+  body.appendChild(sT.el); body.appendChild(sK.el); body.appendChild(sP.el); body.appendChild(sM.el);
+
+  var barsHost = LT.h('div', { class: 'hbars', style: { marginTop: '10px' } });
+  var rows = [];
+  TOKENS.forEach(function (tk) {
+    var bar = LT.h('i', { style: { width: '0%' } });
+    var pct = LT.h('b', null, '0%');
+    var row = LT.h('div', { class: 'hb' }, LT.h('span', null, tk.t), bar, pct);
+    rows.push({ row: row, bar: bar, pct: pct });
+    barsHost.appendChild(row);
+  });
+  body.appendChild(barsHost);
+
+  var btnRow = LT.h('div', { class: 'flexrow', style: { marginTop: '8px' } });
+  var btnSample = LT.btn('Sample one token', function () { sample(); }, { kind: 'primary' });
+  var btnReset = LT.btn('Reset seed', function () { seed = 20260427; resetRun(); });
+  btnRow.appendChild(btnSample); btnRow.appendChild(btnReset);
+  body.appendChild(btnRow);
+
+  var readout = LT.h('div', { class: 'small muted', style: { marginTop: '8px', lineHeight: '1.7' } });
+  body.appendChild(readout);
+  var histHost = LT.h('div', { style: { marginTop: '8px' } });
+  body.appendChild(histHost);
+
+  function syncCtl() {
+    sK.el.style.display = mode === 0 ? '' : 'none';
+    sP.el.style.display = mode === 1 ? '' : 'none';
+    sM.el.style.display = mode === 2 ? '' : 'none';
+  }
+  function current() {
+    var base = LT.softmax(TOKENS.map(function (x) { return x.z; }), T);
+    var order = base.map(function (v, i) { return [v, i]; }).sort(function (a, b) { return b[0] - a[0]; });
+    var kept = {}, count = 0, cutVal = 0, i;
+    if (mode === 0) {
+      for (i = 0; i < order.length; i++) { if (i < k) { kept[order[i][1]] = 1; count++; } }
+      cutVal = count < order.length ? order[Math.min(count, order.length - 1)][0] : 0;
+    } else if (mode === 1) {
+      var acc = 0;
+      for (i = 0; i < order.length; i++) {
+        kept[order[i][1]] = 1; count++; acc += order[i][0];
+        if (acc >= pCut) { cutVal = order[i][0]; break; }
+      }
+    } else {
+      var mx = order[0][0], thr = mx * minP;
+      for (i = 0; i < order.length; i++) { if (order[i][0] >= thr) { kept[order[i][1]] = 1; count++; } }
+      cutVal = thr;
+    }
+    var keptProb = 0, keptList = [];
+    for (i = 0; i < base.length; i++) if (kept[i]) { keptProb += base[i]; keptList.push(i); }
+    var renorm = base.map(function (v, j) { return kept[j] ? v / keptProb : 0; });
+    var H = 0;
+    for (i = 0; i < base.length; i++) if (base[i] > 0) H -= base[i] * Math.log(base[i]) / Math.LN2;
+    return { base: base, kept: kept, renorm: renorm, count: count, cutVal: cutVal, keptProb: keptProb, entropy: H };
+  }
+  function render() {
+    var st = current();
+    var mx = Math.max.apply(null, st.base);
+    var chosen = history.length ? history[history.length - 1].idx : -1;
+    for (var i = 0; i < TOKENS.length; i++) {
+      rows[i].bar.style.width = (st.base[i] / mx * 100).toFixed(1) + '%';
+      rows[i].pct.textContent = (st.base[i] * 100).toFixed(1) + '%';
+      var keep = !!st.kept[i];
+      rows[i].row.style.opacity = keep ? '1' : '0.32';
+      rows[i].row.style.background = (i === chosen) ? 'color-mix(in srgb, var(--hue) 18%, transparent)' : '';
+    }
+    var modeName = ['top-k', 'top-p', 'min-p'][mode];
+    readout.innerHTML = 'Current: <b>' + modeName + '</b> · temperature ' + T.toFixed(2) +
+      ' | candidate set <b>' + st.count + ' / ' + TOKENS.length + '</b> tokens, holding ' + (st.keptProb * 100).toFixed(1) + '% of the original probability' +
+      (mode === 2 ? ' (threshold ' + (minP * 100).toFixed(0) + '% × max)' : ' (cutoff probability ' + (st.cutVal * 100).toFixed(1) + '%)') +
+      '<br>entropy of the full distribution ≈ <b>' + st.entropy.toFixed(2) + ' bit</b> (lower = more certain) · seed <span class="mono">' + seed + '</span> · sampled ' + history.length;
+  }
+  function sample() {
+    var st = current();
+    var u = rnd(), acc = 0, pick = -1;
+    for (var i = 0; i < st.renorm.length; i++) {
+      acc += st.renorm[i];
+      if (u <= acc) { pick = i; break; }
+    }
+    if (pick < 0) pick = st.renorm.length - 1;
+    history.push({ idx: pick, tok: TOKENS[pick].t });
+    render();
+    histHost.innerHTML = '';
+    histHost.appendChild(LT.h('div', { class: 'small muted', style: { marginBottom: '4px' } }, 'Sampled sequence under these parameters (reset the seed to reproduce):'));
+    LT.chips(histHost, history.map(function (x) { return { text: x.tok, cls: 'tok-word', hl: true }; }));
+  }
+  function resetRun() {
+    rnd = LT.rng(seed);
+    history = [];
+    histHost.innerHTML = '';
+    render();
+  }
+  syncCtl();
+  render();
+});
+
+/* ============ w2 Autoregressive toy generation ============ */
+LT.widget('w2', function (root) {
+  var body = root.querySelector('.w-body');
+  var V = ['morning', 'afternoon', 'late night', 'orange cat', 'old man', 'a child', 'in', 'by the window', 'at the corner', 'slowly', 'quietly', 'doze', 'read', 'stare off', 'stroll', '.'];
+  var FLOOR = -1.2;
+  function rule(prev) {
+    var z = V.map(function () { return FLOOR; });
+    function set(idx, v) { z[idx] = v; }
+    if (prev < 0) { set(0, 1.6); set(1, 2.0); set(2, 1.2); return z; }
+    if (prev <= 2) { set(3, 1.8); set(4, 1.4); set(5, 1.0); return z; }
+    if (prev === 3 || prev === 4 || prev === 5) { set(6, 2.0); set(8, 0.9); set(9, 1.2); set(10, 1.0); return z; }
+    if (prev === 6) { set(7, 2.0); set(8, 1.6); set(11, 0.8); set(12, 0.6); return z; }
+    if (prev === 7 || prev === 8) { set(11, 1.6); set(12, 1.4); set(13, 1.0); set(14, 1.2); return z; }
+    if (prev === 9 || prev === 10) { set(11, 1.4); set(12, 1.2); set(13, 0.8); set(14, 1.0); return z; }
+    if (prev >= 11 && prev <= 14) { set(15, 2.6); return z; }
+    return z;
+  }
+  var seed = 4181;
+  var host = LT.h('div');
+  body.appendChild(host);
+  var btnRow = LT.h('div', { class: 'flexrow', style: { marginTop: '8px' } });
+  btnRow.appendChild(LT.btn('Shuffle the random numbers', function () { seed += 97; draw(); }, { kind: 'primary' }));
+  body.appendChild(btnRow);
+  var readout = LT.h('div', { class: 'small muted', style: { marginTop: '8px' } });
+  body.appendChild(readout);
+
+  function generate(T, s) {
+    var rnd = LT.rng(s), out = [], probsList = [], prev = -1, steps = 0;
+    while (steps < 7) {
+      var pr = LT.softmax(rule(prev), T);
+      var u = rnd(), acc = 0, pick = 0;
+      for (var i = 0; i < pr.length; i++) { acc += pr[i]; if (u <= acc) { pick = i; break; } }
+      out.push(V[pick]); probsList.push(pr[pick]); prev = pick; steps++;
+      if (pick === 15) break;
+    }
+    return { out: out, top: probsList };
+  }
+  function draw() {
+    host.innerHTML = '';
+    var temps = [0.4, 1.0, 1.8];
+    var table = LT.h('div');
+    temps.forEach(function (T) {
+      var g = generate(T, seed);
+      var card = LT.h('div', { style: { padding: '8px 0', borderBottom: '1px solid var(--border-soft)' } });
+      var avg = g.top.reduce(function (a, b) { return a + b; }, 0) / g.top.length;
+      card.appendChild(LT.h('div', { class: 'small', style: { marginBottom: '4px' } },
+        'Temperature T = ' + T.toFixed(1) + ' | mean top probability ' + (avg * 100).toFixed(0) + '%'));
+      var chipHost = LT.h('div');
+      card.appendChild(chipHost);
+      LT.chips(chipHost, g.out.map(function (w) { return { text: w, cls: w === '.' ? 'tok-punct' : 'tok-word' }; }));
+      table.appendChild(card);
+    });
+    host.appendChild(table);
+    readout.innerHTML = 'The three rows share the same seed <span class="mono">' + seed + '</span> random-number sequence. At low temperature the model almost always picks the best word at each step, giving short and tidy sentences; turn up the heat and low-probability words open up, producing uncommon combinations like “late night / child / at the corner / doze” — <b>the random numbers didn’t change; what changed is the width of the distribution</b>.';
+  }
+  draw();
+});
+
+/* ============ w3 Greedy vs beam search ============ */
+LT.widget('w3', function (root) {
+  var body = root.querySelector('.w-body');
+  var ROOT = { label: 'She opens the door and sees', children: [
+    { w: 'a cat', pr: 0.45, children: [
+      { w: 'sleeping', pr: 0.30 }, { w: 'run away', pr: 0.25 }, { w: 'very cute', pr: 0.45 }
+    ]},
+    { w: 'the sea', pr: 0.40, children: [
+      { w: 'right ahead', pr: 0.90 }, { w: 'very blue', pr: 0.06 }, { w: 'churning', pr: 0.04 }
+    ]},
+    { w: 'a beam of sunlight', pr: 0.15, children: [
+      { w: 'streaming in', pr: 0.80 }, { w: 'very warm', pr: 0.15 }, { w: 'dazzling', pr: 0.05 }
+    ]}
+  ]};
+  var width = 2, step = 0;
+  var seg = LT.seg(['Beam 1 (= greedy)', 'Beam 2', 'Beam 3'], { value: 1, onchange: function (v) { width = v + 1; step = 0; draw(); } });
+  body.appendChild(seg.el);
+  var btnRow = LT.h('div', { class: 'flexrow', style: { marginTop: '8px' } });
+  var btnNext = LT.btn('Step', function () { if (step < 2) { step++; draw(); } }, { kind: 'primary' });
+  btnRow.appendChild(btnNext);
+  btnRow.appendChild(LT.btn('Reset', function () { step = 0; draw(); }));
+  body.appendChild(btnRow);
+  var host = LT.h('div', { style: { marginTop: '10px' } });
+  body.appendChild(host);
+  var readout = LT.h('div', { class: 'small', style: { marginTop: '8px' } });
+  body.appendChild(readout);
+
+  function fmtP(v) { return (v * 100).toFixed(1) + '%'; }
+  function greedy() {
+    var node = ROOT, path = [], score = 1;
+    for (var d = 0; d < 2; d++) {
+      var best = node.children[0];
+      for (var i = 1; i < node.children.length; i++) if (node.children[i].pr > best.pr) best = node.children[i];
+      path.push(best.w); score *= best.pr; node = best;
+      if (d === 0) { /* the next level is still under this node */ }
+    }
+    return { path: path, score: score };
+  }
+  function beam() {
+    var beams = [{ path: [], score: 1, node: ROOT }], history = [];
+    for (var d = 0; d < 2; d++) {
+      var cand = [];
+      beams.forEach(function (b) {
+        b.node.children.forEach(function (c) {
+          cand.push({ path: b.path.concat([c.w]), score: b.score * c.pr, node: c });
+        });
+      });
+      cand.sort(function (a, b) { return b.score - a.score; });
+      var kept = cand.slice(0, width);
+      history.push({ all: cand, kept: kept });
+      beams = kept;
+    }
+    return { best: beams[0], history: history };
+  }
+  function draw() {
+    var g = greedy(), b = beam();
+    host.innerHTML = '';
+    var html = '<table class="tbl"><tr><th>Step</th><th>Candidate sequence</th><th class="num">Joint probability</th><th>Status</th></tr>';
+    b.history.forEach(function (h, d) {
+      h.all.forEach(function (c, i) {
+        var kept = h.kept.indexOf(c) >= 0;
+        var canShow = d < step || (d === step - 1);
+        if (!canShow) return;
+        html += '<tr style="opacity:' + (kept ? 1 : 0.4) + '"><td>' + (d + 1) + '</td><td>' + ROOT.label + ' · ' + c.path.join(' · ') + '</td><td class="num">' + fmtP(c.score) + '</td><td>' + (kept ? '<span class="pill">Keep</span>' : 'pruned') + '</td></tr>';
+      });
+    });
+    html += '</table>';
+    host.innerHTML = html;
+    if (step === 0) {
+      readout.innerHTML = 'Not started: current beam width <b>' + width + '</b>. Click “Step” to see the three candidates for step one.';
+    } else if (step === 1) {
+      var c1 = b.history[0];
+      readout.innerHTML = 'Step one: the three candidates are sorted by probability and beam width ' + width + ' keeps only the top ' + Math.min(width, 3) + '. Greedy would pick “' + g.path[0] + '” here. Continue to step two.';
+    } else {
+      readout.innerHTML = 'Two-step joint probability: greedy “' + g.path.join(' · ') + '” = <b>' + fmtP(g.score) + '</b>; ' +
+        'beam search “' + b.best.path.join(' · ') + '” = <b style="color:var(--hue)">' + fmtP(b.best.score) + '</b>. ' +
+        (b.best.score > g.score + 1e-9 ? ' Here beam search wins on <b>the higher-probability continuation at step two</b> — greedy got led down the wrong branch by a small lead at step one.' : ' On this dataset greedy happens to be the global optimum too; try another beam width.');
+    }
+    btnNext.disabled = step >= 2;
+  }
+  draw();
+});
+
+/* ============ w4 Grammar-mask mini-lab ============ */
+LT.widget('w4', function (root) {
+  var body = root.querySelector('.w-body');
+  var TOKENS = ['{', '"city"', ':', '"Beijing"', '"Shanghai"', ',', '}', '"name"'];
+  var LOGITS = [3.0, 2.0, 2.5, 1.8, 1.6, 1.2, 2.2, 1.0];
+  var ALLOWED = [[0], [1], [2], [3], [6]];
+  var rnd = LT.rng(90210);
+  var state = 0, broken = false, out = [];
+  var constrained = true;
+  var seg = LT.seg(['Constraint: on', 'Constraint: off'], { onchange: function (v) { constrained = (v === 0); reset(); } });
+  body.appendChild(seg.el);
+  var barsHost = LT.h('div', { class: 'hbars', style: { marginTop: '10px' } });
+  var rows = TOKENS.map(function (tk) {
+    var bar = LT.h('i', { style: { width: '0%' } }), pct = LT.h('b', null, '0%');
+    var row = LT.h('div', { class: 'hb' }, LT.h('span', { class: 'mono' }, tk), bar, pct);
+    barsHost.appendChild(row);
+    return { row: row, bar: bar, pct: pct };
+  });
+  body.appendChild(barsHost);
+  var btnRow = LT.h('div', { class: 'flexrow', style: { marginTop: '8px' } });
+  btnRow.appendChild(LT.btn('Sample one token', function () { step(); }, { kind: 'primary' }));
+  btnRow.appendChild(LT.btn('Reset', function () { reset(); }));
+  body.appendChild(btnRow);
+  var outHost = LT.h('div', { style: { marginTop: '8px', minHeight: '28px' } });
+  body.appendChild(outHost);
+  var readout = LT.h('div', { class: 'small muted', style: { marginTop: '6px' } });
+  body.appendChild(readout);
+
+  function mask() {
+    if (!constrained || state >= 5) return null;
+    var m = {};
+    ALLOWED[state].forEach(function (i) { m[i] = 1; });
+    return m;
+  }
+  function render() {
+    var base = LT.softmax(LOGITS, 1), m = mask(), mx = Math.max.apply(null, base);
+    var allowedN = 0;
+    for (var i = 0; i < TOKENS.length; i++) {
+      var allowed = !m || !!m[i];
+      if (allowed) allowedN++;
+      rows[i].bar.style.width = (base[i] / mx * 100).toFixed(1) + '%';
+      rows[i].pct.textContent = allowed ? (base[i] * 100).toFixed(1) + '%' : 'masked';
+      rows[i].row.style.opacity = allowed ? '1' : '0.3';
+    }
+    outHost.innerHTML = '';
+    LT.chips(outHost, out.map(function (w) { return { text: w, cls: 'tok-word', hl: true }; }));
+    if (broken) outHost.appendChild(LT.h('span', { class: 'small', style: { color: 'var(--bad)', marginLeft: '8px' } }, '✗ Grammar broken'));
+    readout.innerHTML = 'state ' + state + ' · allowed set ' + (state >= 5 ? 'done' : (ALLOWED[state].length + ' tokens')) +
+      (constrained ? ' (illegal tokens set to −∞)' : ' (unconstrained: any token can be sampled)') +
+      '<br>target structure: <span class="mono">{"city":"Beijing"}</span> · output: <span class="mono">' + (out.join('') || '(empty)') + '</span>';
+  }
+  function step() {
+    if (state >= 5 || broken) return;
+    var base = LT.softmax(LOGITS, 1), m = mask();
+    var probs = base.map(function (v, i) { return (!m || m[i]) ? v : 0; });
+    var s = probs.reduce(function (a, b) { return a + b; }, 0);
+    var u = rnd(), acc = 0, pick = -1;
+    for (var i = 0; i < probs.length; i++) { acc += probs[i] / s; if (u <= acc) { pick = i; break; } }
+    if (pick < 0) pick = probs.length - 1;
+    out.push(TOKENS[pick]);
+    if (ALLOWED[state].indexOf(pick) < 0) { broken = true; render(); return; }
+    state++;
+    render();
+  }
+  function reset() {
+    state = 0; broken = false; out = []; rnd = LT.rng(90210); render();
+  }
+  render();
+});
+
+/* ============ Self-check ============ */
+LT.quiz('q1', { questions: [
+  { q: 'What is the core difference between top-p (nucleus sampling) and top-k?', opts: ['top-p’s candidate-set size adapts to the distribution; top-k fixes the candidate count', 'top-p only works together with temperature; top-k doesn’t', 'top-p changes the ordering of tokens; top-k doesn’t'], a: 0,
+    why: 'top-p draws the line by cumulative probability: the more certain the model, the fewer candidates are needed to reach p; top-k always keeps a fixed k. The difference shows clearly on both “peaked” and “flat” distributions, which is why top-p became the chat default.' },
+  { q: 'When evaluating, why doesn’t setting temperature to 0 always give an identical output?', opts: ['Because temperature 0 is actually equal to temperature 1', 'Because batch size, kernel implementation, and hardware floating-point accumulation order can still introduce tiny differences', 'Because temperature 0 disables softmax'], a: 1,
+    why: 'Temperature 0 reduces sampling to argmax, but different batch sizes and different GPU/kernel floating-point orders can shift the logits by a hair, changing the argmax in extreme cases. In practice you pin the engine version, batch size, and random seed, and use a deterministic kernel when needed.' },
+  { q: 'What does constrained decoding (e.g., masking illegal tokens against a JSON Schema) guarantee?', opts: ['The output is always factually correct', 'The output is syntactically/structurally legal, but field values can still be wrong', 'The model will definitely not hallucinate'], a: 1,
+    why: 'The constraint only acts on “whether the next token is allowed”; it guarantees legal syntax such as braces, quotes, and field order. Whether the numbers, facts, and citations inside the fields are correct is beyond the schema and still needs a validator or a human safety net.' },
+  { q: 'In open-ended dialogue, why is beam search often worse than “temperature + top-p” sampling?', opts: ['Beam search doesn’t compute probabilities', 'Maximizing whole-sentence likelihood favors safe, bland phrasing with little diversity; and each step costs more', 'Beam search only works for Chinese'], a: 1,
+    why: 'Beam search optimizes joint probability and tends to pick the “least likely to be wrong” generic phrasing, so stories and dialogue become templated; meanwhile each step maintains multiple paths and does several forward passes. It’s only better suited to single-answer tasks like translation.' }
+]});
+</script>
+</body>
+</html>

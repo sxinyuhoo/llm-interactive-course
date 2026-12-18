@@ -1,0 +1,247 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DPO · LLM Interactive Course</title>
+<script>try{if(localStorage.getItem('lt.theme')==='light')document.documentElement.dataset.theme='light'}catch(e){}</script>
+<link rel="stylesheet" href="../../assets/katex/katex.min.css">
+<link rel="stylesheet" href="../../assets/course.css">
+</head>
+<body data-topic="m3-04" data-module="3">
+<div class="lt-shell">
+  <aside class="lt-sidebar" id="lt-sidebar"></aside>
+  <div class="lt-sidebar-scrim" id="lt-scrim"></div>
+  <main class="lt-main">
+    <header class="lt-topbar" id="lt-topbar"></header>
+    <div class="lt-body">
+      <article class="lt-article" id="lt-article">
+
+        <div class="hero">
+          <div class="hero-band">
+            <div class="hero-kicker">Module 3 · Alignment / RLHF · Lesson 21</div>
+            <h1>DPO: Collapsing RLHF into One Supervised Training Run</h1>
+            <div class="hero-sub">No reward model, no sampling, no RL loop — a loss as stable as SFT that aligns to preferences directly.</div>
+            <div class="hero-en">Direct Preference Optimization · get the RLHF effect with the peace of mind of training a classifier</div>
+          </div>
+          <div class="hero-body">
+            <div class="co co-intuition"><span class="co-tag">In a nutshell</span><p>RLHF goes all the way around (train a reward model → sample → RL-tune the policy) just to reach some “optimal policy.” DPO notices: <strong>that optimal policy can itself be driven out directly by a loss containing only “policy and reference model”</strong> — the reward model and the RL loop can both be dropped.</p></div>
+            <div class="co co-note"><span class="co-tag">Prerequisites</span><p><a href="m3-02-rlhf.html">“RLHF: The Three-Stage Recipe”</a>’s objective and KL spring, and <a href="m3-03-ppo.html">“PPO”</a>’s complex pipeline — this lesson is basically griping about the latter, then collapsing it.</p></div>
+            <div class="co co-analogy"><span class="co-tag">Think of it like</span><p>PPO is like “first hire a referee to score, then repeatedly adjust the moves by the score.” DPO is like discovering: <strong>you don’t actually need the referee — just practice directly from the record of “which moves are better,” and what you train into is exactly the shape of the ruler in the referee’s head</strong>. That saves the referee’s salary and every trial run.</p></div>
+          </div>
+        </div>
+
+        <h2>Motivation: why PPO’s machinery gives people a headache</h2>
+        <p>RLHF-PPO aligns models, but it’s absurdly <strong>heavy</strong> engineering-wise: four models co-resident (policy, reference, reward, critic), online sampling for generation (slow), a pile of RL hyperparameters to tune (learning rate, clipping, KL coefficient, GAE λ…), and it’s especially prone to training collapses. Many teams’ real bind isn’t “the result isn’t good enough” but “it won’t run stably, it burns money, and it’s hard to reproduce.”</p>
+        <p>There’s a hidden cost on top: RLHF-PPO’s tuning space is large and coupled — the learning rate is often tuned together with the KL coefficient, the clipping window is tied to the batch size, and the critic has its own separate learning rate. A team often spends a long time twisting these knobs to a “reproducible” setting, and that experience transfers poorly across models. Much of DPO’s appeal is collapsing this pile of coupled knobs in one go.</p>
+        <p>DPO (Rafailov et al., 2023) starts from a neat observation: <strong>RLHF’s goal is really “to reach some particular optimal policy,” not “to reach it by all means via RL.”</strong> If that optimal policy can be written in closed form and learned directly in a way as stable as SFT, then the reward model, the sampling, and the RL loop are all superfluous middlemen.</p>
+
+        <h2>The key step: under a KL constraint, the optimal policy has a closed form</h2>
+        <p>Back to the RLHF objective (\( \pi_{\mathrm{ref}} \) is the frozen reference model):</p>
+        \[ \max_{\pi}\;\mathbb{E}_{y\sim\pi(\cdot\mid x)}\bigl[r(x,y)\bigr]-\beta\,\mathrm{KL}\bigl(\pi(\cdot\mid x)\,\big\|\,\pi_{\mathrm{ref}}(\cdot\mid x)\bigr) \]
+        <p>This is a constrained optimization of “score high yet don’t stray too far from the reference.” Solve it by the calculus of variations (or just completing the square) and the optimum has a <strong>closed form</strong>:</p>
+        \[ \pi^*(y\mid x)=\frac{1}{Z(x)}\,\pi_{\mathrm{ref}}(y\mid x)\,\exp\!\Bigl(\frac{r(x,y)}{\beta}\Bigr) \]
+        <p>How to read it: <strong>the optimal policy is the reference model “re-weighted” by reward</strong> — high-reward answers get their probability exponentially amplified, and \( Z(x) \) is a normalization constant (summing over all y, guaranteeing it’s a probability distribution). Intuition: the reward supplies the force, and \( \beta \) decides how much of that force gets smoothed away.</p>
+        <div class="co co-math"><span class="co-tag">The math (skippable)</span><p><strong>Invert</strong> this expression for \( r \): take logs on both sides and rearrange to get</p><p>\[ r(x,y)=\beta\log\frac{\pi^*(y\mid x)}{\pi_{\mathrm{ref}}(y\mid x)}+\beta\log Z(x) \]</p><p>That is, <strong>the reward can be expressed entirely by “the probability ratio between the optimal policy and the reference model”</strong> — the reward model’s information was hiding in the policy all along. This is the entire source of DPO’s secret.</p></div>
+
+        <p>Put plainly: the closed form above says — <strong>any policy that “wants a high score yet is tethered by KL” will ultimately grow into the shape of “the reference model re-distributing its probability by reward.”</strong> The reward doesn’t vanish here; it’s simply “hidden” inside the probability ratio between policy and reference. Since the reward can be expressed by the policy, “learning the reward” and “learning the policy” are one and the same; rather than two steps (learn the reward first, then optimize the policy), just optimize the policy directly to fit the preferences in one move.</p>
+
+        <h2>Invert the reward, plug it back into the preference objective → the DPO loss</h2>
+        <p>Now stuff this “reward expressed via probability ratios” back into the Bradley-Terry preference probability \( P(y_w\succ y_l)=\sigma(r(y_w)-r(y_l)) \). The key step: the two answers <strong>share the same \( Z(x) \)</strong> (since \( Z \) depends only on the prompt \( x \)), and it <strong>cancels exactly</strong> when subtracted. So the preference probability becomes a form containing only policy and reference:</p>
+        \[ P(y_w\succ y_l\mid x)=\sigma\!\Bigl(\beta\log\frac{\pi_\theta(y_w\mid x)}{\pi_{\mathrm{ref}}(y_w\mid x)}-\beta\log\frac{\pi_\theta(y_l\mid x)}{\pi_{\mathrm{ref}}(y_l\mid x)}\Bigr) \]
+        <p>Taking the negative log-likelihood of it gives the <strong>DPO loss</strong>:</p>
+        \[ \mathcal{L}_{\mathrm{DPO}}=-\,\mathbb{E}_{(x,\,y_w,\,y_l)}\log\sigma\!\Bigl(\beta\log\frac{\pi_\theta(y_w\mid x)}{\pi_{\mathrm{ref}}(y_w\mid x)}-\beta\log\frac{\pi_\theta(y_l\mid x)}{\pi_{\mathrm{ref}}(y_l\mid x)}\Bigr) \]
+        <p>How to read it: <strong>it looks almost exactly like SFT’s cross-entropy</strong> — except “the standard answer has one probability” is swapped for “the chosen answer’s log probability ratio must exceed the rejected answer’s log probability ratio.” The training data is the same as RLHF’s: \( (x, y_w, y_l) \) triples. No reward model, no online sampling, no RL loop.</p>
+
+        <p>In one line, what this loss wants to do: <strong>make the model, relative to the reference model, lift the chosen probability higher than the rejected one</strong>. Mind the words “relative to the reference” — if the chosen probability is already much higher than rejected, there’s nothing left to do; if it’s reversed (the model stands on the wrong side), the loss is large and the gradient fierce.</p>
+        <p>A tiny example, with \( \beta=1 \). If the current model’s log probability ratio for chosen (relative to reference) is \( +0.4 \) and for rejected is \( -0.2 \), then \( \Delta=0.4-(-0.2)=0.6 \) and the loss is \( -\log\sigma(0.6)\approx0.69 \); push the rejected ratio down to \( -1.0 \) and \( \Delta=1.4 \), dropping the loss to about 0.21. That’s what “pulling the two apart” looks like numerically.</p>
+
+        <details class="reveal">
+          <summary>Take a guess: DPO uses neither a reward model nor sampling — how can it reach the same optimum as RLHF?</summary>
+          <p>Because the closed form above is an <strong>equivalence transformation</strong>, not an approximation: RLHF’s optimal policy \( \pi^* \) is exactly the policy that minimizes the DPO loss. DPO switches to a different <strong>parameterization</strong> — rather than explicitly learning a reward function and optimizing it with RL, it <strong>treats the policy itself as the carrier of the reward</strong> (\( r=\beta\log(\pi/\pi_{\mathrm{ref}})+\text{const} \)) and then does maximum likelihood on the preference data.<br>The cost hides in the “implicit”: in RLHF you can query the reward for any answer at any time; DPO’s reward can only be computed after the fact, and it only learns “preferences that appeared in the data,” never actively exploring beyond it — exactly the root of the off-policy problem later.</p>
+        </details>
+
+        <h2>DPO loss probe: slide the logprob gap and β</h2>
+        <p>It’s clearer to break the loss apart. Write \( a_w=\log\frac{\pi_\theta(y_w)}{\pi_{\mathrm{ref}}(y_w)} \) and \( a_l \) likewise, let \( \Delta=\beta(a_w-a_l) \), then \( \mathcal{L}=-\log\sigma(\Delta) \). Drag three knobs (the two log ratios and \( \beta \)) and watch the loss value and gradient direction:</p>
+
+        <div class="widget" id="w1">
+          <div class="w-head"><span class="w-label">Interactive · DPO loss probe</span><span class="w-note">Drag a_w / a_l / β · loss and gradients recompute live</span></div>
+          <div class="w-body"></div>
+          <div class="w-foot">How to read: <b>the more positive \( \Delta \), the smaller the loss and the closer the gradient to 0 (already separated enough)</b>; a negative \( \Delta \) means the model “stands on the wrong side,” the gradient is largest. This is logistic regression’s classic shape.</div>
+        </div>
+
+        <h2>What the gradient is doing: lift chosen, press rejected</h2>
+        <p>Differentiate the loss (write \( \hat r=\beta\log(\pi_\theta/\pi_{\mathrm{ref}}) \)):</p>
+        \[ \nabla_\theta \mathcal{L}_{\mathrm{DPO}}=-\beta\,\mathbb{E}_{(x,y_w,y_l)}\Bigl[\underbrace{\sigma\bigl(\hat r_l-\hat r_w\bigr)}_{\text{weight}}\Bigl(\nabla_\theta\log\pi_\theta(y_w\mid x)-\nabla_\theta\log\pi_\theta(y_l\mid x)\Bigr)\Bigr] \]
+        <p>Look at three things:</p>
+        <ul>
+          <li><strong>Direction</strong>: \( +\nabla\log\pi_\theta(y_w) \) lifts chosen, \( -\nabla\log\pi_\theta(y_l) \) presses rejected. Semantically it’s “make the good more likely and push the bad down.”</li>
+          <li><strong>Weight</strong>: the leading \( \sigma(\hat r_l-\hat r_w) \) is “how much it’s still wrong right now.” When chosen is already clearly above rejected (\( \hat r_w\gg\hat r_l \)), this weight tends to 0 — <strong>samples that have already been separated stop pulling</strong>, automatically focusing on the still-mismatched hard samples, exactly like logistic regression.</li>
+          <li><strong>The reference’s tug</strong>: both \( a_w,a_l \) are ratios “relative to the reference model.” The model is asked to lift chosen <strong>relative to the reference</strong> — this is both flexible (it doesn’t care about absolute probabilities) and seeds the limitation of “only learning what’s in the data.”</li>
+        </ul>
+        <div class="co co-pitfall"><span class="co-tag">Common pitfall</span><p>DPO’s \( a_w,a_l \) are the <strong>sum of log probabilities over the whole answer</strong>, and long answers naturally have more negative log probability. If chosen and rejected differ greatly in length, the loss’s “score gap” gets dominated by length. Variants like SimPO add length normalization precisely for this.</p></div>
+
+        <p>Taken together, DPO’s gradient is “<strong>weighted by how badly it’s currently misclassified, lift chosen up and press rejected down</strong>.” It neither samples nor uses a reward model, yet does something very much like policy gradients — so don’t be fooled by “DPO is one-step supervised learning”: it looks like SFT, but at heart it’s still preference optimization.</p>
+
+        <h2>Only two models needed: PPO vs DPO pipeline comparison</h2>
+        <p>Set the two pipelines side by side and what DPO saves is obvious at a glance. Switch to highlight the dropped components:</p>
+
+        <div class="widget" id="w2">
+          <div class="w-head"><span class="w-label">Interactive · PPO vs DPO pipeline comparison</span><span class="w-note">Click the segments to switch · dropped components grey out and are struck through</span></div>
+          <div class="w-body"></div>
+          <div class="w-foot">How to read: <b>DPO cuts “online sampling + reward model + critic + RL loop” entirely</b>, keeping only “two models + one supervised loss.” The cost is losing online exploration and explicit reward queries.</div>
+        </div>
+        <div class="co co-warn"><span class="co-tag">Note</span><p>Two fewer models and one less sampling pass make DPO <strong>cheap, stable, easy to reproduce</strong> — which is also why it’s widely used as a drop-in RLHF replacement. But it doesn’t sample or query the reward, so it <strong>can’t learn anything beyond the data</strong> (the off-policy ceiling), and its ceiling is usually below well-tuned online RLHF.</p></div>
+
+        <h2>The variant family: IPO / KTO / SimPO / ORPO</h2>
+        <p>A large batch of variants that each tweak one thing sprang up after DPO. Flip the cards to see what each one changed:</p>
+
+        <div class="widget" id="w3">
+          <div class="w-head"><span class="w-label">Interactive · DPO variant family flip cards</span><span class="w-note">Click a card to flip</span></div>
+          <div class="w-body"></div>
+          <div class="w-foot">How to read: <b>they’re almost all fixing one known weakness of DPO</b> — uncontrollable preference strength, needing paired data, length bias, or needing a separate SFT stage.</div>
+        </div>
+
+        <h2>Where the preference pairs come from: how to make DPO’s data</h2>
+        <p>DPO’s effectiveness is 70% about the data. The standard approach: use the SFT model (or the current policy) to sample several answers per prompt, then rank them with humans, a stronger model, or a verifiable signal, and pair them off into \( (y_w, y_l) \). <strong>The key discipline is that “the sampler should be as close as possible to the policy being trained”</strong> — data produced by other models worsens the off-policy gap and shows DPO a distribution it doesn’t recognize.</p>
+        <p>A few easily overlooked details: ① among the multiple answers to the same prompt, prefer pairs with a “clear gap” (chosen obviously better than rejected) — they carry more information than a pile of “about the same” pairs; ② deliberately cover hard cases, or the model just spins on easy preferences; ③ if factually wrong or format-broken samples are mixed in, DPO will “lift or press” them right along with everything else, so clean the data before training.</p>
+
+        <h2>In production: β, learning rate, data, and online DPO</h2>
+        <table class="tbl">
+          <tr><th>Hyperparameter/stage</th><th>Common practice</th><th>Key points and pitfalls</th></tr>
+          <tr><td>β</td><td>around 0.1 (0.01-0.5)</td><td>Too large → barely moves (stuck to the reference); too small → runs off and degenerates into just raising chosen’s probability</td></tr>
+          <tr><td>Learning rate</td><td>1-2 orders of magnitude smaller than SFT</td><td>DPO also overfits easily; early-stop and watch held-out preference accuracy</td></tr>
+          <tr><td>Data</td><td>Preference pairs from the SFT model’s own sampling</td><td>The closer the data distribution is to the policy, the better; data from other models worsens off-policy</td></tr>
+          <tr><td>Length</td><td>Control/normalize length</td><td>Otherwise the loss is length-dominated and it learns to “write longer” rather than “write better”</td></tr>
+          <tr><td>Going online</td><td>Iterative/online DPO: periodically resample fresh preference pairs</td><td>Refresh the data with the current policy’s new samples to ease off-policy</td></tr>
+        </table>
+        <p>Worth noting: Zephyr, Llama 3, Tülu 3 and others have all used DPO-style preference optimization. Its greatest value isn’t “surpassing RLHF across the board” but <strong>lowering the barrier to “anyone who can train SFT can do alignment,”</strong> which makes it the first choice for the vast majority of teams.</p>
+
+        <p>One more underrated pitfall: DPO <strong>overfits too</strong>. Because it keeps pushing chosen’s log ratio upward, prolonged training degenerates into “mindlessly raising chosen’s absolute probability,” while the press on rejected and the adherence to the reference both weaken — the training loss keeps dropping while the held-out preference accuracy starts to fall. So always keep a clean preference held-out set and early-stop; when \( \beta \) is too small or the learning rate too large, this degradation comes especially fast.</p>
+        <div class="co co-idea"><span class="co-tag">How to read this comparison table</span><p>Choosing DPO or PPO is essentially a trade-off between stability and ceiling: <strong>limited budget, need it fast, need it reproducible → DPO; chasing maximal alignment, can do online sampling, can shoulder the engineering complexity → PPO/GRPO.</strong> The next lesson shows how GRPO trims PPO’s cost while <em>keeping</em> online RL.</p></div>
+
+        <div class="recap">
+          <h3>Key takeaways</h3>
+          <ul>
+            <li>RLHF’s goal is “to reach some optimal policy”; DPO drives it out directly in a supervised way, dropping the reward model and the RL loop.</li>
+            <li>Closed form: \( \pi^*(y\mid x)\propto\pi_{\mathrm{ref}}(y\mid x)e^{r(x,y)/\beta} \); inverting gives \( r=\beta\log(\pi^*/\pi_{\mathrm{ref}})+\text{const} \).</li>
+            <li>Plugged back into BT, \( Z(x) \) cancels → the loss contains only policy and reference: \( -\log\sigma\bigl(\beta\log\frac{\pi_\theta(y_w)}{\pi_{\mathrm{ref}}(y_w)}-\beta\log\frac{\pi_\theta(y_l)}{\pi_{\mathrm{ref}}(y_l)}\bigr) \).</li>
+            <li>Gradient: lift chosen, press rejected; the weight \( \sigma(\hat r_l-\hat r_w) \) lets “already-separated samples” switch off automatically.</li>
+            <li>Only two models and one supervised training run; the cost is the off-policy ceiling — it can’t learn beyond the data.</li>
+            <li>The variant family (IPO/KTO/SimPO/ORPO) each fixes one weakness; online DPO eases off-policy with resampling.</li>
+          </ul>
+        </div>
+
+        <div class="quiz" id="q1">
+          <div class="w-head"><span class="w-label">Self-check · 4 questions</span></div>
+          <div class="w-body"></div>
+        </div>
+
+      </article>
+      <aside class="lt-toc" id="lt-toc"></aside>
+    </div>
+    <nav class="lt-pager" id="lt-pager"></nav>
+  </main>
+</div>
+<script src="../../assets/katex/katex.min.js"></script>
+<script src="../../assets/katex/auto-render.min.js"></script>
+<script src="../../assets/course.js"></script>
+<script>
+/* ============ w1 DPO loss probe ============ */
+LT.widget('w1', function (root) {
+  var body = root.querySelector('.w-body');
+  var aw = 0.4, al = -0.2, beta = 0.3;
+  var sW = LT.range({ label: 'a_w = log(πθ/πref)(y_w)', min: -3, max: 3, step: 0.05, value: 0.4, fmt: function (v) { return v.toFixed(2); }, oninput: function (v) { aw = v; draw(); } });
+  var sL = LT.range({ label: 'a_l = log(πθ/πref)(y_l)', min: -3, max: 3, step: 0.05, value: -0.2, fmt: function (v) { return v.toFixed(2); }, oninput: function (v) { al = v; draw(); } });
+  var sB = LT.range({ label: 'β', min: 0.05, max: 1, step: 0.01, value: 0.3, fmt: function (v) { return v.toFixed(2); }, oninput: function (v) { beta = v; draw(); } });
+  body.appendChild(sW.el); body.appendChild(sL.el); body.appendChild(sB.el);
+  var host = LT.h('div'); body.appendChild(host);
+  var readout = LT.h('div', { class: 'small muted', style: { marginTop: '6px' } }); body.appendChild(readout);
+  var ch = LT.chart(host, { h: 230, xr: [-6, 6], yr: [0, 6.5], xlabel: 'Δ = β(a_w − a_l)', ylabel: 'Loss −log σ(Δ)' });
+  function sig(x) { return 1 / (1 + Math.exp(-x)); }
+  function loss(d) { return -Math.log(sig(d)); }
+  function draw() {
+    ch.clear(); ch.axes({ xticks: 6, yticks: 5 });
+    var pts = [];
+    for (var d = -6; d <= 6.0001; d += 0.1) pts.push([d, loss(d)]);
+    ch.line(pts, { color: LT.C.blue, width: 2.6 });
+    ch.vline(0, { color: LT.cssvar('--border'), dash: [3, 3] });
+    var D = beta * (aw - al);
+    ch.dot(D, loss(D), { color: LT.C.amber, r: 5, ring: '#fff' });
+    ch.text(5.6, loss(5.6), 'Separated enough → gradient → 0', { color: LT.C.slate, align: 'right', dy: -8 });
+    var gD = -(1 - sig(D));      // dL/dΔ
+    var gW = beta * gD;          // ∂L/∂a_w
+    var gL = -beta * gD;         // ∂L/∂a_l
+    readout.innerHTML = 'Δ = <b class="mono">' + D.toFixed(3) + '</b> ｜ loss <b style="color:var(--hue)">' + loss(D).toFixed(3) + '</b> ｜ probability the model judges chosen better σ(Δ) = ' + (sig(D) * 100).toFixed(1) + '%<br>' +
+      '∂L/∂a_w = <b style="color:var(--ok)">' + gW.toFixed(3) + '</b> (negative → raise a_w to cut the loss) ｜ ∂L/∂a_l = <b style="color:var(--bad)">' + gL.toFixed(3) + '</b> (positive → lower a_l to cut the loss)' +
+      (D < 0 ? ' ｜ <b style="color:var(--bad)">currently on the wrong side, gradient is maximal</b>' : D > 4 ? ' ｜ <b>marginal gain is tiny, basically no update</b>' : '');
+  }
+  ch.setRedraw(draw);
+});
+
+/* ============ w2 PPO vs DPO pipeline comparison ============ */
+LT.widget('w2', function (root) {
+  var body = root.querySelector('.w-body');
+  var ppo = ['Preference-pair data', 'Train reward model RM', 'Policy online rollout sampling', 'RM scores each answer', 'critic estimates advantages (GAE)', 'PPO probability-ratio clip update', 'Per-token KL penalty'];
+  var dpo = ['Preference-pair data', '(policy + reference) compute two log ratios', 'DPO logistic loss updates directly', 'KL penalty (implicit in ref)'];
+  var dropped = ['reward model RM', 'policy online sampling', 'critic advantage estimation', 'RL clipping loop'];
+  var seg = LT.seg(['PPO pipeline', 'DPO pipeline'], { onchange: function (v, i) { show(i); } });
+  body.appendChild(seg.el);
+  var host = LT.h('div', { style: { marginTop: '10px' } }); body.appendChild(host);
+  function pillRow(items, falseDim) {
+    return items.map(function (x) {
+      return LT.h('span', { class: 'pill', style: falseDim ? { opacity: '.4', textDecoration: 'line-through' } : { marginRight: '4px' } }, x);
+    });
+  }
+  function show(i) {
+    host.innerHTML = '';
+    var g = LT.h('div', { class: 'grid2' });
+    var colA = LT.h('div');
+    colA.appendChild(LT.h('div', { class: 'small', style: { marginBottom: '6px' } }, i === 0 ? 'PPO: 4 models + online sampling' : 'DPO: 2 models + one supervised training run'));
+    var flow = LT.h('div', { class: 'flexrow', style: { flexWrap: 'wrap', gap: '0' } });
+    (i === 0 ? ppo : dpo).forEach(function (x, k) {
+      if (k) flow.appendChild(LT.h('span', { class: 'muted' }, ' → '));
+      flow.appendChild(LT.h('span', { class: 'pill' }, x));
+    });
+    colA.appendChild(flow);
+    g.appendChild(colA);
+    var colB = LT.h('div');
+    if (i === 1) {
+      colB.appendChild(LT.h('div', { class: 'small', style: { marginBottom: '6px' } }, 'Dropped components:'));
+      var dr = LT.h('div', { class: 'flexrow', style: { flexWrap: 'wrap' } });
+      pillRow(dropped, true).forEach(function (p) { dr.appendChild(p); });
+      colB.appendChild(dr);
+      colB.appendChild(LT.h('p', { class: 'small', style: { marginTop: '8px' } }, 'Saves the memory of two large models plus one online sampling pass; in return you get “no exploration, only the preferences present in the data.”'));
+    } else {
+      colB.appendChild(LT.h('div', { class: 'small', style: { marginBottom: '6px' } }, 'Where the cost comes from:'));
+      colB.appendChild(LT.h('p', { class: 'small' }, 'Four models co-resident, slow online generation, many RL hyperparameters and easy to collapse — exactly the parts DPO wants to collapse away.'));
+    }
+    g.appendChild(colB);
+    host.appendChild(g);
+  }
+  show(0);
+});
+
+/* ============ w3 DPO variant family ============ */
+LT.flip('w3', [
+  { f: 'DPO (the original)', b: 'Logistic loss + β-scaled log probability ratio; paired data; needs a reference model. Stable and simple, but the preference strength is uncontrollable and it’s length-sensitive.' },
+  { f: 'IPO identity-preference', b: 'Fixes the “preference probability saturation” problem: replaces the sigmoid with an identity map, avoiding the score gap being stretched without bound and causing overfitting.' },
+  { f: 'KTO Kahneman-Tversky', b: 'Needs no paired data! Just label each answer “good/bad” and train with prospect theory’s asymmetric loss — much easier data to collect.' },
+  { f: 'SimPO simple preference', b: 'Drops the reference model, using a length-normalized reward of “average log-likelihood + target margin γ” — saving one model and easing length bias.' },
+  { f: 'ORPO odds-ratio', b: 'Merges SFT and preference alignment into one step: adds an odds-ratio penalty to the supervised loss, no longer needing a separate SFT stage or a reference model.' }
+]);
+
+/* ============ Self-check ============ */
+LT.quiz('q1', { questions: [
+  { q: 'Why doesn’t DPO need an explicit reward model?', opts: ['Because a reward model is useless', 'Because the KL-constrained optimal policy has a closed form; inverted, the reward can be expressed by the “policy/reference probability ratio”', 'Because it uses a bigger model'], a: 1,
+    why: 'The closed form π*∝π_ref·e^{r/β} inverts to r=β log(π*/π_ref)+const. Once the reward is replaced by the “policy-vs-reference probability ratio,” the preference loss contains only policy and reference — the reward model’s information is already carried by the policy, so there’s no need to learn a separate one.' },
+  { q: 'Why does the normalization constant Z(x) in the derivation disappear?', opts: ['It equals 0', 'It depends only on the prompt x; the two answers share the same Z(x), which cancels when subtracted', 'It’s removed by β'], a: 1,
+    why: 'In r=β log(π/π_ref)+β log Z(x), Z(x) depends only on the prompt. BT computes r(y_w)−r(y_l), and under the same x, Z(x) subtracts to zero, so the preference probability depends only on the two log probability ratios.' },
+  { q: 'What does the weight σ(r̂_l−r̂_w) in front of the DPO loss gradient do?', opts: ['Nothing, pure decoration', 'It drives the weight of “already-separated samples” toward 0, auto-focusing on hard samples', 'It guarantees the loss is non-negative'], a: 1,
+    why: 'When chosen’s probability ratio is already clearly above rejected (r̂_w≫r̂_l), σ(r̂_l−r̂_w)→0 and that sample contributes almost no gradient; conversely the wrongly-placed samples have the largest weight. This matches logistic regression’s adaptive shape.' },
+  { q: 'Relative to PPO-style RLHF, DPO’s main cost is?', opts: ['More expensive and less stable', 'off-policy: it doesn’t sample or query the reward, can only learn the preferences in fixed data, so its ceiling is limited', 'Needs more models'], a: 1,
+    why: 'DPO does supervised learning entirely on a fixed preference dataset, never actively exploring and never explicitly querying the reward, so it can’t learn beyond the data. “Online DPO,” which resamples to refresh the data with the current policy, exists to ease this.' }
+]});
+</script>
+</body>
+</html>

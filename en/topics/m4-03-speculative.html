@@ -1,0 +1,362 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Speculative Decoding · LLM Interactive Course</title>
+<script>try{if(localStorage.getItem('lt.theme')==='light')document.documentElement.dataset.theme='light'}catch(e){}</script>
+<link rel="stylesheet" href="../../assets/katex/katex.min.css">
+<link rel="stylesheet" href="../../assets/course.css">
+</head>
+<body data-topic="m4-03" data-module="4">
+<div class="lt-shell">
+  <aside class="lt-sidebar" id="lt-sidebar"></aside>
+  <div class="lt-sidebar-scrim" id="lt-scrim"></div>
+  <main class="lt-main">
+    <header class="lt-topbar" id="lt-topbar"></header>
+    <div class="lt-body">
+      <article class="lt-article" id="lt-article">
+
+        <div class="hero">
+          <div class="hero-band">
+            <div class="hero-kicker">Module 4 · Reasoning &amp; Inference · Lesson 29</div>
+            <h1>Speculative Decoding</h1>
+            <div class="hero-sub">A small model drafts first, the big model corrects in one pass — the output distribution is unchanged, yet the speed goes up.</div>
+            <div class="hero-en">Speculative Decoding · Draft-verify, distribution invariance &amp; speedup</div>
+          </div>
+          <div class="hero-body">
+            <div class="co co-intuition"><span class="co-tag">In a nutshell</span><p>Autoregressive decoding computes only one token at a time on the GPU, leaving most of its compute idle. Get a small model to <strong>guess several tokens in a row</strong>, then have the big model <strong>verify them all in one batched forward pass</strong>: accept the whole correctly-guessed run and let the big model fix the first wrong position. As long as the acceptance rule is designed correctly, the final distribution is exactly the same as using the big model alone.</p></div>
+            <div class="co co-note"><span class="co-tag">Prerequisites</span><p><a href="m4-01-decoding.html">Decoding &amp; Sampling</a> (temperature, truncation, sampling) + the prefill/decode bottleneck that the next lesson <a href="m4-05-quantization.html">Quantization &amp; Serving</a> will unpack. This lesson cares only about the decode phase.</p></div>
+            <div class="co co-analogy"><span class="co-tag">Think of it like</span><p>Like an editor reviewing copy: let the intern finish the next few sentences their own way (the draft); the editor doesn’t rewrite it word by word but reads the whole run at once — keep what can be kept and correct the first thing that’s wrong on the spot. As long as the correction rule is strict, the published text is as good as if the editor had written every word personally.</p></div>
+          </div>
+        </div>
+
+        <h2>Where decoding is slow: every emitted token re-reads all the weights</h2>
+        <p>To generate one token the model does a full forward pass: weights from every layer are read in from VRAM and multiplied against the current activations. The catch is that in the decode phase only one (or very few) positions need computing, so the matrix multiply degenerates into a “matrix × vector” — <strong>minuscule in compute, huge in memory traffic</strong>.</p>
+        <p>Here’s a sense of the magnitudes: a 70B model’s fp16 weights are about 140GB; even at a memory bandwidth of 3.35 TB/s, reading them once takes about 42 milliseconds. The floating-point work at this step is about \(2\times 70\times 10^9=140\) GFLOP, which on roughly 1000 TFLOPS takes only 0.14 milliseconds. That is, <strong>over 99% of the time is spent waiting on memory while the compute units sit mostly idle</strong>. A larger batch amortizes the “read the weights once” cost, but for a single request at low concurrency this bottleneck is very pronounced.</p>
+        <p>If one forward pass can verify several positions along the way, that extra “incidental” compute is nearly free. Speculative decoding exploits exactly this asymmetry: <strong>token-by-token generation is slow, batched verification is fast</strong>.</p>
+
+        <div class="widget" id="w1">
+          <div class="w-head"><span class="w-label">Interactive · Memory-bottleneck diagnosis</span><span class="w-note">Drag batch size and bandwidth · watch compute utilization</span></div>
+          <div class="w-body"></div>
+          <div class="w-foot">How to read: <b>at small batch sizes compute utilization is only a few percent</b> — nearly all the time goes to moving 14GB of weights. As the batch grows the compute time rises linearly and utilization slowly climbs; this is also why “speculative decoding pays more at low concurrency”.</div>
+        </div>
+
+        <details class="reveal">
+          <summary>Take a guess: does a larger draft length γ give a higher speedup?</summary>
+          <p>No. If the average acceptance rate is \(\alpha\), the expected number of tokens produced per round is \(\sum_{i=0}^{\gamma}\alpha^i\), which saturates quickly as \(\gamma\) grows: at \(\alpha=0.6\), \(\gamma=4\) gives about 2.3, and \(\gamma=8\) only reaches about 2.5; but the draft cost rises linearly with \(\gamma\), and the compute for one verification also grows. So there’s an optimal \(\gamma\), usually between 3 and 6, tuned smaller as the acceptance rate drops.</p>
+        </details>
+
+        <h2>The draft-verify loop: a cheap model guesses, an expensive model corrects</h2>
+        <p>Let the target model (the big one) have next-token distribution \(p\), and the draft model (a small model, or a drafter implemented as extra prediction heads) have distribution \(q\). One round of the loop looks like this:</p>
+        <ol>
+          <li><strong>Draft:</strong> the small model autoregressively generates \(\gamma\) candidate tokens \(x_1,\dots,x_\gamma\), recording its probability \(q(x_i\mid \text{prefix})\) at each step.</li>
+          <li><strong>Verify:</strong> feed the prefix plus these \(\gamma\) drafts to the big model together and compute \(p(x_i\mid \text{prefix})\) for every position in a single forward pass. This step processes \(\gamma+1\) positions in parallel, taking about the time of one ordinary decode.</li>
+          <li><strong>Accept:</strong> check from left to right. For each draft token, accept it with probability \(\min\!\bigl(1,\frac{p(x_i)}{q(x_i)}\bigr)\). Stop at the first rejection; the token at the rejected position is resampled from the residual distribution \(\mathrm{norm}\bigl(\max(0,p-q)\bigr)\), and all drafts after it are discarded. If all \(\gamma\) are accepted, sample one more token from \(p\).</li>
+        </ol>
+        <p>Note the payoff structure: one round produces at least 1 token (the correction at a rejected position, or the extra sample after a full accept) and at most \(\gamma+1\). The more drafts are accepted, the fewer big-model forward passes are amortized per token.</p>
+
+        <div class="widget" id="w2">
+          <div class="w-head"><span class="w-label">Interactive · Speculative decoding simulator</span><span class="w-note">Set acceptance rate / draft length / draft cost · run a round</span></div>
+          <div class="w-body"></div>
+          <div class="w-foot">How to read: <b>green = accepted draft, red = first rejected draft, gray = the suffix voided with it, blue = the big model’s correction / extra sample</b>. Cumulative speedup = tokens produced ÷ equivalent big-model forward passes; the acceptance rate \(\alpha\) is a simplified average acceptance probability.</div>
+        </div>
+
+        <h2>Why the output distribution is unchanged: the accept-reject math</h2>
+        <p>The thing “speedup” fears most is quietly changing the model’s behavior. The beauty of speculative decoding is that <strong>the sampling distribution is exactly equal to the target distribution \(p\)</strong>, not an approximation. The proof only needs the output probability at a single position.</p>
+        <p>For a draft token \(x\), the probability it is accepted is \(q(x)\cdot\min\!\bigl(1,\frac{p(x)}{q(x)}\bigr)=\min(p(x),q(x))\). If it’s rejected, the remaining probability mass is \(1-\sum_y\min(p(y),q(y))=\sum_y\max(0,p(y)-q(y))\); the probability of sampling \(x\) from the normalized residual is \(\max(0,p(x)-q(x))\). Adding the two paths:</p>
+        \[ P(\text{output }x)=\min\bigl(p(x),q(x)\bigr)+\max\bigl(0,p(x)-q(x)\bigr)=p(x) \]
+        <p>That proves it in one line. Intuitively: <strong>if the draft picked \(x\) more “confidently” than the target, the extra probability is clawed back by the rejection rule; the mass clawed back is exactly redistributed by the target model in the residual.</strong> Greedy decoding (temperature 0) is its degenerate special case: accept if and only if the draft token equals the target’s argmax, otherwise take the target’s argmax directly, and the result is still the target’s deterministic output.</p>
+        <p>This property also explains why <strong>speculative decoding can safely combine with sampling parameters (temperature, top-p)</strong>: as long as accept-reject runs on the same truncated distribution, the output distribution is still that truncated target distribution. Conversely, if you cut corners and “accept all drafts unconditionally”, the output becomes \(q\) instead of \(p\) — you can see the bias for yourself below.</p>
+
+        <div class="widget" id="w3">
+          <div class="w-head"><span class="w-label">Interactive · Distribution-invariance test</span><span class="w-note">Toggle acceptance rule · 20000 samples per run</span></div>
+          <div class="w-body"></div>
+          <div class="w-foot">How to read: <b>with correct accept-reject, the actual output (green) should hug the target distribution (amber)</b>, differing only by sampling noise; when all drafts are accepted unconditionally, the output hugs the draft distribution (gray) and the bias appears immediately. This uses a fixed seed, so the numbers are reproducible.</div>
+        </div>
+
+        <h2>Where the drafts come from: small models, multiple heads, lookup tables</h2>
+        <p>The draft model needn’t be a “shrunken big model”; it just has to be <strong>cheap enough, share the target’s tokenizer, and predict reasonably well</strong>. The common sources fall into four kinds:</p>
+        <ul>
+          <li><strong>Standalone small model:</strong> a small same-family model (say 1B/3B drafting for a 70B). Simplest to implement, but it occupies an extra set of weights and a KV cache.</li>
+          <li><strong>Multi-head drafting (Medusa, etc.):</strong> attach several extra prediction heads to the target model, predicting multiple future positions in a single forward pass without a separate small model. Because the heads predict independently, it’s often combined with tree attention to verify several candidate paths at once.</li>
+          <li><strong>Feature-level drafting (EAGLE, etc.):</strong> it drafts by recursing at the hidden-feature level, not just predicting tokens, so it usually hugs the target distribution more closely and gets a higher acceptance rate.</li>
+          <li><strong>Lookup table / n-gram:</strong> find repeated fragments directly in the prompt or context (summarization, RAG, and code edits reproduce source text heavily). No model needed, dirt-cheap on a hit, and it falls back to ordinary decoding on a miss.</li>
+        </ul>
+        <p>A natural question: since the draft model can generate too, why not just use the small one? Because <strong>you want the big model’s quality and are only borrowing the small model’s speed</strong>. Use the small model directly and the output distribution is the small model’s; in speculative decoding the small model is only a “proposer”, and every token finally passes the big model’s acceptance rule, so the quality ceiling is still set by the target model. This is also where it’s safer than “model cascading” — a cascade hands simple requests entirely to the small model, while speculative decoding always preserves the target distribution.</p>
+        <div class="co co-math"><span class="co-tag">Estimating the speedup</span><p>Let the average acceptance rate be \(\alpha\), the draft length \(\gamma\), and the draft cost \(c\) times the target’s per-step cost. Each round produces on average \(E=\sum_{i=0}^{\gamma}\alpha^i=\dfrac{1-\alpha^{\gamma+1}}{1-\alpha}\) tokens at an equivalent cost of about \(1+c\gamma\) target forward passes, so the theoretical speedup is about \(\dfrac{E}{1+c\gamma}\). This formula assumes the verification cost ≈ one target forward pass; with large batches and compute-bound conditions verification gets more expensive, so the real speedup falls below it.</p></div>
+
+        <h2>When it doesn’t pay: acceptance rate, batch size, and compute bottlenecks</h2>
+        <p>Speculative decoding isn’t unconditional speedup — it bets on the <strong>target model’s compute being idle</strong>. The moment that premise fails, the benefit shrinks or even turns negative:</p>
+        <ul>
+          <li><strong>Low acceptance rate:</strong> with high-temperature writing, open-ended chit-chat, or a model that’s inherently “hesitant”, the draft often gets rejected on the very first token, wasting the round. Here \(\gamma\) should be turned down, or switched off altogether.</li>
+          <li><strong>Large batches, now compute-bound:</strong> under high concurrency the GPU’s compute units are already busy, so the extra compute from drafting and verification turns directly into cost; tree-shaped drafts especially inflate the verification compute.</li>
+          <li><strong>Draft too expensive:</strong> the small model isn’t small enough, or the multi-head verification tree is too wide, and \(c\gamma\) eats the benefit. As a rule of thumb, the draft cost should be a few percent to ten-odd percent of the target’s.</li>
+          <li><strong>Long context:</strong> reading the KV cache can also become a major cost, and the draft’s extra VRAM usage squeezes concurrency.</li>
+        </ul>
+        <p>In practice, to judge “worth it or not” you can’t just look at the theoretical formula — you look at the <strong>measured acceptance length in production</strong>. For the same model, code completion might have an acceptance length of 3–4 while open-ended chat might be under 1.5; for the same request type, the batch differs between a daytime peak and a late-night trough, and the optimal γ changes too. So mature engines make the draft length and on/off state a dynamic policy that tracks load and acceptance rate, rather than hard-coding one configuration.</p>
+
+        <div class="widget" id="w4">
+          <div class="w-head"><span class="w-label">Interactive · Speedup terrain map</span><span class="w-note">Drag the draft length γ · hover a cell for its value</span></div>
+          <div class="w-body"></div>
+          <div class="w-foot">How to read: <b>the x-axis is draft cost c, the y-axis is acceptance rate α</b>; green cells speed up, red cells slow down. The top-left corner (high acceptance, low draft cost) is the sweet spot; the bottom-right (low acceptance, high draft cost) says you shouldn’t enable speculation here.</div>
+        </div>
+
+        <h2>In production: the deployment ledger for speculative decoding</h2>
+        <p>Real inference engines (vLLM, TensorRT-LLM, SGLang, and others) usually make speculative decoding an <strong>adaptively switchable</strong> feature: turn it on under light load to cut latency and switch back to ordinary decoding under heavy load to preserve throughput; the draft length adjusts dynamically to the recent acceptance rate, and it’s disabled once the rate falls below a threshold. n-gram lookup is often used as a “zero-cost draft” supplement, especially suited to summarization, rewriting, and code completion.</p>
+        <p>Deployment requires balancing three ledgers: <strong>VRAM</strong> (draft model weights + extra KV + temporary buffers for tree verification), <strong>compute</strong> (the extra positions computed during verification, the tree’s branching factor), and <strong>latency</strong> (the tail latency from the draft running a few extra steps). You must also confirm the draft and the target use the same tokenizer and the same sampling parameters, or the acceptance rule can’t even be set up.</p>
+
+        <div class="co co-prod"><span class="co-tag">In production</span><p>In production you should continuously monitor three quantities: <b>mean acceptance length</b> (how many drafts are actually accepted per round), <b>acceptance rate</b>, and <b>the share of verification overhead</b>. If the acceptance length suddenly drops, first check whether the input distribution changed (say, from code completion to chit-chat), then consider lowering γ or disabling speculation.</p></div>
+        <div class="co co-pitfall"><span class="co-tag">Common pitfall</span><p>Chasing speedup by reworking the acceptance rule into “accept whenever the probability is high” — the distribution immediately drifts from the target; it may not show on a benchmark, but long-tail generation and factuality quietly degrade. Another pitfall is ignoring the compute of tree verification: the more the draft tree branches, the more expensive one verification forward pass, and the gain in acceptance rate may not cover the cost.</p></div>
+
+        <div class="recap">
+          <h3>Key takeaways</h3>
+          <ul>
+            <li>decode is a memory bottleneck: a single-token forward reads all the weights while most compute sits idle; verifying several positions in a batch is almost “incidental”.</li>
+            <li>The draft-verify loop: the small model drafts γ tokens, the big model verifies them in one forward pass, accepting the prefix and correcting the first rejected position.</li>
+            <li>Acceptance probability \(\min(1,p/q)\); on rejection, resample from \(\max(0,p-q)\), so the output distribution is exactly the target \(p\).</li>
+            <li>The expected output per round is \((1-\alpha^{\gamma+1})/(1-\alpha)\), and the speedup is roughly that divided by \(1+c\gamma\); a larger γ is not always better.</li>
+            <li>Drafts can come from a small model, Medusa multi-head, EAGLE feature-level drafting, or an n-gram lookup; the tokenizer must match the target.</li>
+            <li>It pays most with high acceptance, small batches, and a cheap draft; under high-concurrency compute-bound conditions or high-temperature writing it may slow down, so an adaptive switch is needed.</li>
+          </ul>
+        </div>
+
+        <div class="quiz" id="q1">
+          <div class="w-head"><span class="w-label">Self-check · 4 questions</span></div>
+          <div class="w-body"></div>
+        </div>
+
+      </article>
+      <aside class="lt-toc" id="lt-toc"></aside>
+    </div>
+    <nav class="lt-pager" id="lt-pager"></nav>
+  </main>
+</div>
+<script src="../../assets/katex/katex.min.js"></script>
+<script src="../../assets/katex/auto-render.min.js"></script>
+<script src="../../assets/course.js"></script>
+<script>
+/* ============ w1 Memory-bottleneck diagnosis ============ */
+LT.widget('w1', function (root) {
+  var body = root.querySelector('.w-body');
+  var B = 1, BW = 2;
+  var sB = LT.range({ label: 'Batch size B', min: 1, max: 64, step: 1, value: B, fmt: function (v) { return String(v); }, oninput: function (v) { B = v; draw(); } });
+  var sW = LT.range({ label: 'Memory bandwidth', min: 1, max: 4, step: 0.25, value: BW, fmt: function (v) { return v.toFixed(2) + ' TB/s'; }, oninput: function (v) { BW = v; draw(); } });
+  body.appendChild(sB.el); body.appendChild(sW.el);
+  var chartHost = LT.h('div', { style: { marginTop: '8px' } });
+  body.appendChild(chartHost);
+  var barHost = LT.h('div', { style: { marginTop: '8px' } });
+  body.appendChild(barHost);
+  var readout = LT.h('div', { class: 'small', style: { marginTop: '8px' } });
+  body.appendChild(readout);
+  var WEIGHT_GB = 14, COMP_MS = 14 / 150000 * 1000; // 7B fp16; 150 TFLOPS effective compute
+  var ch = LT.chart(chartHost, { h: 230, xr: [1, 64], yr: [0, 1], xlabel: 'Batch size B', ylabel: 'Compute utilization' });
+  function memMs() { return WEIGHT_GB / BW; }
+  function compMs(b) { return b * COMP_MS; }
+  function util(b) { var m = memMs(), c = compMs(b); return Math.min(1, c / Math.max(m, c)); }
+  function draw() {
+    ch.clear();
+    ch.axes({ xticks: 4, yticks: 4, xfmt: function (v) { return String(Math.round(v)); }, yfmt: function (v) { return (v * 100).toFixed(0) + '%'; } });
+    var pts = [];
+    for (var b = 1; b <= 64; b++) pts.push([b, util(b)]);
+    ch.line(pts, { color: LT.C.cyan, width: 2.6 });
+    ch.dot(B, util(B), { color: LT.C.red, r: 5, ring: '#fff' });
+    ch.vline(B, { dash: [4, 4], color: LT.C.red });
+    var m = memMs(), c = compMs(B), step = Math.max(m, c);
+    barHost.innerHTML = '';
+    var mx = Math.max(m, c);
+    var hb = LT.h('div', { class: 'hbars' });
+    hb.appendChild(LT.h('div', { class: 'hb' }, LT.h('span', null, 'Weight-read memory time'), LT.h('i', { style: { width: (m / mx * 100).toFixed(1) + '%' } }), LT.h('b', null, m.toFixed(2) + ' ms')));
+    hb.appendChild(LT.h('div', { class: 'hb' }, LT.h('span', null, 'Compute time for B positions'), LT.h('i', { style: { width: (c / mx * 100).toFixed(1) + '%' } }), LT.h('b', null, c.toFixed(2) + ' ms')));
+    barHost.appendChild(hb);
+    readout.innerHTML = 'About <b>' + step.toFixed(2) + ' ms</b> per step → throughput ≈ <b style="color:var(--hue)">' + (B / step * 1000).toFixed(0) + ' tok/s</b> | compute utilization <b>' + (util(B) * 100).toFixed(1) + '%</b>' +
+      (B < 8 ? ' (typically memory-bound — the sweet spot for speculative decoding)' : (util(B) < 0.7 ? ' (still memory-bound)' : ' (approaching compute-bound; speculative gains get eaten by the extra compute)'));
+  }
+  ch.setRedraw(draw);
+});
+
+/* ============ w2 Speculative decoding simulator ============ */
+LT.widget('w2', function (root) {
+  var body = root.querySelector('.w-body');
+  var alpha = 0.70, gamma = 4, c = 0.08;
+  var sA = LT.range({ label: 'Mean acceptance rate α', min: 0.3, max: 0.95, step: 0.01, value: alpha, fmt: function (v) { return v.toFixed(2); }, oninput: function (v) { alpha = v; resetSim(); } });
+  var sG = LT.range({ label: 'Draft length γ', min: 1, max: 8, step: 1, value: gamma, fmt: function (v) { return String(v); }, oninput: function (v) { gamma = v; resetSim(); } });
+  var sC = LT.range({ label: 'Draft cost c (relative to target)', min: 0.02, max: 0.2, step: 0.01, value: c, fmt: function (v) { return v.toFixed(2); }, oninput: function (v) { c = v; resetSim(); } });
+  body.appendChild(sA.el); body.appendChild(sG.el); body.appendChild(sC.el);
+  var btnRow = LT.h('div', { class: 'flexrow', style: { marginTop: '8px' } });
+  var btnOne = LT.btn('Run a round', function () { runRound(); }, { kind: 'primary' });
+  var btnAuto = LT.btn('▶ Auto-run', function () { toggleAuto(); });
+  var btnReset = LT.btn('Reset', function () { resetSim(); });
+  btnRow.appendChild(btnOne); btnRow.appendChild(btnAuto); btnRow.appendChild(btnReset);
+  body.appendChild(btnRow);
+  var curHost = LT.h('div', { class: 'flexrow', style: { marginTop: '10px', minHeight: '30px', flexWrap: 'wrap' } });
+  body.appendChild(curHost);
+  var statHost = LT.h('div', { class: 'hbars', style: { marginTop: '8px' } });
+  body.appendChild(statHost);
+  var readout = LT.h('div', { class: 'small', style: { marginTop: '8px', lineHeight: '1.75' } });
+  body.appendChild(readout);
+
+  var seed = 7301, rnd = LT.rng(seed), timer = null;
+  var rounds = 0, tokens = 0, last = null;
+  function expTokens(a, g) { return (1 - Math.pow(a, g + 1)) / (1 - a); }
+  function resetSim() {
+    if (timer) { clearInterval(timer); timer = null; }
+    btnAuto.textContent = '▶ Auto-run';
+    seed = 7301; rnd = LT.rng(seed); rounds = 0; tokens = 0; last = null;
+    draw();
+  }
+  function runRound() {
+    if (rounds >= 120) return;
+    var a = 0;
+    for (var i = 0; i < gamma; i++) {
+      if (rnd() < alpha) a++; else break;
+    }
+    last = { a: a, rejected: a < gamma };
+    tokens += a + 1;
+    rounds++;
+    draw();
+  }
+  function tokenBox(txt, kind) {
+    var col = kind === 'ok' ? LT.C.green : kind === 'bad' ? LT.C.red : kind === 'bonus' ? LT.C.sky : LT.C.slate;
+    var bg = kind === 'dim' ? 'transparent' : 'color-mix(in srgb, ' + col + ' 24%, transparent)';
+    return LT.h('span', { class: 'tok', style: { color: 'var(--text)', border: '1px solid ' + col, background: bg, marginRight: '4px' } }, txt);
+  }
+  function draw() {
+    curHost.innerHTML = '';
+    if (!last) {
+      curHost.appendChild(LT.h('span', { class: 'small muted' }, 'Click “Run a round” to see how the drafts get batched-verified.'));
+    } else {
+      for (var i = 0; i < gamma; i++) {
+        var kind = i < last.a ? 'ok' : (i === last.a ? 'bad' : 'dim');
+        curHost.appendChild(tokenBox('D' + (i + 1), kind));
+      }
+      curHost.appendChild(tokenBox(last.rejected ? 'fix' : 'extra', 'bonus'));
+      curHost.appendChild(LT.h('span', { class: 'small muted', style: { marginLeft: '4px' } }, 'This round accepted ' + last.a + ', produced ' + (last.a + 1) + ' tokens'));
+    }
+    var cost = rounds * (1 + c * gamma);
+    var simSp = rounds ? tokens / cost : 0;
+    var expSp = expTokens(alpha, gamma) / (1 + c * gamma);
+    statHost.innerHTML = '';
+    var mx = Math.max(3.2, simSp, expSp);
+    var hb = LT.h('div', { class: 'hbars' });
+    hb.appendChild(LT.h('div', { class: 'hb' }, LT.h('span', null, 'Theoretical expected speedup'), LT.h('i', { style: { width: (expSp / mx * 100).toFixed(1) + '%' } }), LT.h('b', null, expSp.toFixed(2) + '×')));
+    hb.appendChild(LT.h('div', { class: 'hb' }, LT.h('span', null, 'Simulated cumulative speedup'), LT.h('i', { style: { width: (simSp / mx * 100).toFixed(1) + '%' } }), LT.h('b', null, simSp.toFixed(2) + '×')));
+    statHost.appendChild(hb);
+    readout.innerHTML = 'Ran <b>' + rounds + '</b> rounds, produced <b>' + tokens + '</b> tokens; equivalent target forwards <b>' + cost.toFixed(1) + '</b>' +
+      '<br>Expected output per round E = (1−α<sup>γ+1</sup>)/(1−α) = <b>' + expTokens(alpha, gamma).toFixed(2) + '</b>; equivalent cost per round 1 + cγ = <b>' + (1 + c * gamma).toFixed(2) + '</b> → theoretical speedup <b style="color:var(--hue)">' + expSp.toFixed(2) + '×</b>' +
+      (expSp < 1 ? ' (below 1: under these parameters it’s better not to speculate)' : '');
+  }
+  function toggleAuto() {
+    if (timer) { clearInterval(timer); timer = null; btnAuto.textContent = '▶ Auto-run'; return; }
+    btnAuto.textContent = '⏸ Pause';
+    timer = setInterval(function () { if (rounds >= 120) { clearInterval(timer); timer = null; btnAuto.textContent = '▶ Auto-run'; return; } runRound(); }, 300);
+  }
+  draw();
+});
+
+/* ============ w3 Distribution-invariance test ============ */
+LT.widget('w3', function (root) {
+  var body = root.querySelector('.w-body');
+  var TOK = ['cat', 'dog', 'fox', 'car', 'tree', 'fish', 'bird', 'cup'];
+  var P = [0.30, 0.24, 0.18, 0.12, 0.07, 0.05, 0.03, 0.01];
+  var Q = [0.20, 0.28, 0.16, 0.14, 0.10, 0.06, 0.04, 0.02];
+  var residual = P.map(function (v, i) { return Math.max(0, v - Q[i]); });
+  var resSum = residual.reduce(function (a, b) { return a + b; }, 0);
+  var R = residual.map(function (v) { return v / resSum; });
+  var mode = 0; // 0 correct, 1 accept all unconditionally
+  var seg = LT.seg(['Correct accept-reject', 'Accept all drafts unconditionally'], { onchange: function (v) { mode = v; draw(); } });
+  body.appendChild(seg.el);
+  var chartHost = LT.h('div', { style: { marginTop: '8px' } });
+  body.appendChild(chartHost);
+  var legendHost = LT.h('div'); body.appendChild(legendHost);
+  LT.legend(legendHost, [{ color: LT.C.amber, label: 'Target distribution p' }, { color: LT.C.slate, label: 'Draft distribution q' }, { color: LT.C.green, label: 'Actual output (20000 runs)' }]);
+  var readout = LT.h('div', { class: 'small', style: { marginTop: '8px' } });
+  body.appendChild(readout);
+  var ch = LT.chart(chartHost, { h: 245, xr: [0, 8], yr: [0, 0.36], xlabel: '', ylabel: 'Probability' });
+
+  function pick(probs, rnd) {
+    var u = rnd(), acc = 0;
+    for (var i = 0; i < probs.length; i++) { acc += probs[i]; if (u <= acc) return i; }
+    return probs.length - 1;
+  }
+  function simulate() {
+    var rnd = LT.rng(20260729), cnt = new Array(TOK.length).fill(0), N = 20000;
+    for (var n = 0; n < N; n++) {
+      var x = pick(Q, rnd);
+      if (mode === 1) { cnt[x]++; continue; }
+      var acceptP = Math.min(1, P[x] / Q[x]);
+      if (rnd() < acceptP) cnt[x]++;
+      else cnt[pick(R, rnd)]++;
+    }
+    return cnt.map(function (v) { return v / N; });
+  }
+  function draw() {
+    var out = simulate();
+    var maxDevP = 0, maxDevQ = 0;
+    for (var i = 0; i < 8; i++) { maxDevP = Math.max(maxDevP, Math.abs(out[i] - P[i])); maxDevQ = Math.max(maxDevQ, Math.abs(out[i] - Q[i])); }
+    ch.clear();
+    ch.axes({ xticks: 4, yticks: 3, xfmt: function (v) { return ''; }, yfmt: function (v) { return (v * 100).toFixed(0) + '%'; } });
+    var items = [];
+    for (var j = 0; j < 8; j++) {
+      items.push({ x0: j + 0.06, x1: j + 0.30, v: P[j], color: LT.C.amber, alpha: 0.9 });
+      items.push({ x0: j + 0.36, x1: j + 0.60, v: Q[j], color: LT.C.slate, alpha: 0.75 });
+      items.push({ x0: j + 0.66, x1: j + 0.90, v: out[j], color: LT.C.green, alpha: 0.9 });
+      ch.text(j + 0.5, 0, TOK[j], { dy: 18, align: 'center', size: 11, color: LT.cssvar('--text-3') });
+    }
+    ch.bars(items);
+    readout.innerHTML = (mode === 0 ? '<b>Correct rule</b>: max deviation of the output from the target p is <b style="color:var(--hue)">' + (maxDevP * 100).toFixed(2) + '</b> percentage points (sampling-noise level)' : '<b>Wrong rule</b>: accepting all drafts unconditionally, the max deviation of the output from the target p is <b style="color:var(--bad)">' + (maxDevP * 100).toFixed(1) + '</b> percentage points — the distribution has already become q') +
+      ' | max deviation from the draft q is ' + (maxDevQ * 100).toFixed(2) + ' percentage points.';
+  }
+  draw();
+});
+
+/* ============ w4 Speedup heatmap ============ */
+LT.widget('w4', function (root) {
+  var body = root.querySelector('.w-body');
+  var ALPHAS = [0.30, 0.40, 0.50, 0.60, 0.70, 0.80, 0.90, 0.95];
+  var CS = [0.02, 0.05, 0.08, 0.12, 0.16, 0.22];
+  var gamma = 4;
+  var sG = LT.range({ label: 'Draft length γ', min: 1, max: 8, step: 1, value: gamma, fmt: function (v) { return String(v); }, oninput: function (v) { gamma = v; draw(); } });
+  body.appendChild(sG.el);
+  var gridHost = LT.h('div', { style: { marginTop: '8px' } });
+  body.appendChild(gridHost);
+  var readout = LT.h('div', { class: 'small', style: { marginTop: '8px' } });
+  body.appendChild(readout);
+  var g = LT.makeGrid(gridHost, { r: ALPHAS.length, c: CS.length, rowLab: ALPHAS.map(function (a) { return a.toFixed(2); }), colLab: CS.map(function (c) { return 'c=' + c; }) });
+  function speed(a, c, gm) { var E = (1 - Math.pow(a, gm + 1)) / (1 - a); return E / (1 + c * gm); }
+  function draw() {
+    var best = { v: -1 }, worst = { v: 99 };
+    for (var i = 0; i < ALPHAS.length; i++) {
+      for (var j = 0; j < CS.length; j++) {
+        var v = speed(ALPHAS[i], CS[j], gamma), cell = g.cells[i][j];
+        var col, pct;
+        if (v >= 1) { col = LT.C.green; pct = Math.min(85, Math.round((v - 1) / 3.5 * 85) + 8); }
+        else { col = LT.C.red; pct = Math.min(70, Math.round((1 - v) / 0.6 * 70) + 8); }
+        cell.style.background = 'color-mix(in srgb, ' + col + ' ' + pct + '%, var(--panel-2))';
+        cell.style.color = v >= 1 ? 'var(--text)' : 'var(--text-2)';
+        cell.style.fontSize = '11px';
+        cell.textContent = v.toFixed(1) + '×';
+        cell.title = 'α=' + ALPHAS[i].toFixed(2) + ', c=' + CS[j].toFixed(2) + ' → ' + v.toFixed(2) + '×';
+        if (v > best.v) best = { v: v, a: ALPHAS[i], c: CS[j] };
+        if (v < worst.v) worst = { v: v, a: ALPHAS[i], c: CS[j] };
+      }
+    }
+    readout.innerHTML = 'Current γ = <b>' + gamma + '</b>: best cell α=' + best.a.toFixed(2) + ', c=' + best.c.toFixed(2) + ' → <b style="color:var(--hue)">' + best.v.toFixed(2) + '×</b>; worst cell α=' + worst.a.toFixed(2) + ', c=' + worst.c.toFixed(2) + ' → <b style="color:var(--bad)">' + worst.v.toFixed(2) + '×</b>. Theoretical values, assuming verification cost ≈ one target forward pass.';
+  }
+  draw();
+});
+
+/* ============ Self-check ============ */
+LT.quiz('q1', { questions: [
+  { q: 'Why does speculative decoding guarantee that the output distribution is unchanged?', opts: ['Because the big model regenerates the whole segment', 'A draft is accepted with min(1,p/q); when rejected it’s sampled from the normalized residual max(0,p−q); the two paths add up to exactly p', 'Because the draft model and the big model share weights'], a: 1,
+    why: 'For any token x, acceptance contributes min(p,q) and, after rejection, the residual contributes max(0,p−q); together they are exactly p. This is fundamentally different from “accepting drafts unconditionally”, where the output distribution becomes q.' },
+  { q: 'In which scenarios does speculative decoding pay off most?', opts: ['High-concurrency batch serving where the GPU is already compute-bound', 'Low batch size (memory-bound), high acceptance rate (predictable text), and a cheap draft model', 'Open-ended poetry writing at temperature 1.5'], a: 1,
+    why: 'Speculative decoding bets on the target model’s compute being idle: at low batch sizes decode is mainly reading weights, so the extra compute of batched verification is nearly free; the more predictable the text (code, summaries, repeated fragments), the higher the acceptance rate. Under high concurrency the compute is already busy, so extra drafting and verification reduce throughput; high-temperature writing has a low acceptance rate.' },
+  { q: 'With a mean acceptance rate α=0.7 and draft length γ=4, how many tokens are produced per round on average?', opts: ['About 1.4', 'About 2.77', 'Exactly 5'], a: 1,
+    why: 'The expected output is Σ_{i=0}^{4} 0.7^i = (1−0.7^5)/(1−0.7) ≈ 2.773. Note it includes “the correction at a rejection” or “the extra sample after a full accept”, so the minimum is 1 and the maximum is 5.' },
+  { q: 'Why doesn’t the speedup necessarily rise when you increase the draft length γ from 4 to 8?', opts: ['Because the benefit E saturates quickly while the draft cost 1+cγ rises linearly; the verification compute also grows with γ', 'Because the model can’t verify once γ exceeds 4', 'Because the acceptance rate automatically becomes 0'], a: 0,
+    why: 'E=(1−α^{γ+1})/(1−α) saturates exponentially with γ (for α<1) while the cost grows linearly; the optimal γ is usually 3–6. The lower the acceptance rate, the shorter the draft should be.' }
+]});
+</script>
+</body>
+</html>

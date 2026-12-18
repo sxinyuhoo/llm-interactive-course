@@ -1,0 +1,296 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Model Families: Encoder · Decoder · Enc-Dec · LLM Interactive Course</title>
+<script>try{if(localStorage.getItem('lt.theme')==='light')document.documentElement.dataset.theme='light'}catch(e){}</script>
+<link rel="stylesheet" href="../../assets/katex/katex.min.css">
+<link rel="stylesheet" href="../../assets/course.css">
+</head>
+<body data-topic="m1-04" data-module="1">
+<div class="lt-shell">
+  <aside class="lt-sidebar" id="lt-sidebar"></aside>
+  <div class="lt-sidebar-scrim" id="lt-scrim"></div>
+  <main class="lt-main">
+    <header class="lt-topbar" id="lt-topbar"></header>
+    <div class="lt-body">
+      <article class="lt-article" id="lt-article">
+
+        <div class="hero">
+          <div class="hero-band">
+            <div class="hero-kicker">Module 1 · LLM Training Pipeline · Lesson 04</div>
+            <h1>Model families: encoder · decoder · enc-dec</h1>
+            <div class="hero-sub">The same Transformer block, stacked three ways — the difference is almost entirely in that mask.</div>
+            <div class="hero-en">Model Families · encoder-only / decoder-only / encoder-decoder</div>
+          </div>
+          <div class="hero-body">
+            <div class="co co-intuition"><span class="co-tag">In a nutshell</span><p>The Transformer block is a reusable LEGO brick. The brick never changes; change how you stack it and the mask, and you get three families: the encoder <strong>reads both ways</strong> (understanding), the decoder <strong>writes causally</strong> (generation), the enc-dec <strong>reads one span and writes another</strong> (transformation). Today’s LLMs are almost all decoders, but the other two are still very much alive on the other side of the ecosystem.</p></div>
+            <div class="co co-note"><span class="co-tag">Prerequisites</span><p>The masks, cross-attention, and KV cache from <a href="m1-03-attention.html">Attention Variants</a> — this lesson assembles them into three whole architectures.</p></div>
+            <div class="co co-analogy"><span class="co-tag">Think of it like</span><p>The three families are like three jobs: a <strong>reviewer</strong> reads the whole piece and then gives a verdict (encoder, bidirectional); a <strong>narrator</strong> can only think as far as they have spoken (decoder, causal); a <strong>translator</strong> reads the whole source first, then renders it sentence by sentence (enc-dec, read one span write another).</p></div>
+          </div>
+        </div>
+
+        <h2>One block, three ways to stack it</h2>
+        <p>Start with a counterintuitive point: <strong>these three families’ blocks are almost identical inside</strong> — the same multi-head attention, FFN, residuals, normalization, the same hyperparameters. Only two switches truly fork them: the <strong>attention mask</strong> (whether information can look forward) and the <strong>number of stacks</strong> (whether there is a separate “source” encoding, and hence cross-attention). So when reading a paper, watch those two changes and you can quickly tell which family it belongs to, what it can do, and what it cannot — far more useful than memorizing scattered terms.</p>
+        <p>Three paths fork from here:</p>
+        <ul>
+          <li><strong>Encoder (encoder-only, BERT)</strong>: every token sees the whole grid bidirectionally, so each position’s representation is “fed” the entire sentence. Trained with <strong>masked language modeling (MLM, fill-in-the-blank)</strong> — knock out about 15% of tokens and predict them. Great at understanding (classification, embeddings, retrieval), but <strong>cannot generate left to right</strong>.</li>
+          <li><strong>Decoder (decoder-only, GPT / Llama)</strong>: the causal mask restricts every token to the past, trained with pure <strong>next-word prediction</strong>. One stack only, no cross-attention, and the prompt is simply the head of the same stream. Today almost every chat model belongs to this family.</li>
+          <li><strong>Enc-dec (encoder-decoder, T5 / BART / Whisper / the original Transformer)</strong>: the encoder reads the source bidirectionally, the decoder generates the target causally while using cross-attention to “look back” at the encoder. Made for sequence-to-sequence tasks that map “a complete input to another complete output.”</li>
+        </ul>
+        <p>Switch among the three families and watch how the mask and the data flow change:</p>
+        <div class="widget" id="w1">
+          <div class="w-head"><span class="w-label">Interactive · switch between the three families</span><span class="w-note">Switch family · watch the mask and data flow</span></div>
+          <div class="w-body"></div>
+          <div class="w-foot">How to read: <b>the encoder is full bidirectional, the decoder is lower-triangular, and the enc-dec’s decoder side is also lower-triangular</b> (but with an extra cross-attention link to the encoder). That row of “pills” is each family’s backbone.</div>
+        </div>
+        <div class="co co-idea"><span class="co-tag">A quick identifier</span><p>See a “bidirectional mask” and it is nine times in ten an encoder; see a “lower triangle” and it is nine times in ten a decoder; see “two stacks + cross-attention” and it is enc-dec. <strong>Mask decides direction, stack count decides whether there is cross-attention</strong> — remember that line and the families stop being scattered terms.</p></div>
+
+        <h2>Cross-attention: how the decoder reads the encoder</h2>
+        <p>What connects the two stacks is <strong>cross-attention</strong>. Same operator as ordinary attention, except the query comes from the decoder and the key/value from the encoder’s output, so every generated word can look back at the whole source sentence:</p>
+        \[ \mathrm{CrossAttn}=\mathrm{softmax}\!\Bigl(\frac{Q_{\text{dec}}K_{\text{enc}}^\top}{\sqrt{d_k}}\Bigr)V_{\text{enc}} \]
+        <p>In the original paper, the encoder reads the whole source sentence into a set of context vectors in one pass; the decoder each step first does <strong>masked self-attention</strong> (only over the already-generated target tokens), then <strong>cross-attention</strong> (query from the decoder, key/value from the encoder), and finally emits the next target word.</p>
+        <div class="co co-note"><span class="co-tag">A key simplification</span><p>A decoder-only LLM is really an enc-dec model with the encoder and cross-attention deleted: the “source” is concatenated into the same causal stream as the prompt. This single cut leaves “one model, one objective,” and that is a big reason it scales well and became mainstream.</p></div>
+
+        <h2>Training objectives: fill-in-the-blank / next word / denoising</h2>
+        <p>The mask fixes the direction, and it also hints at the training objective. The same sentence is masked completely differently under three objectives — switch them by hand and drag the masking ratio:</p>
+        <div class="widget" id="w2">
+          <div class="w-head"><span class="w-label">Interactive · training objectives demo</span><span class="w-note">Switch objective · drag the masking ratio (for MLM)</span></div>
+          <div class="w-body"></div>
+          <div class="w-foot">How to read: <b>MLM learns signal only from the masked positions</b> (mask 15% and only 15% of positions teach the model); <b>CLM teaches at every position</b> (shift by one and there is supervision everywhere); <b>denoising</b> replaces a contiguous span with sentinels and lets the decoder fill in what is missing.</div>
+        </div>
+        <table class="tbl">
+          <tr><th>Objective</th><th>Family</th><th>What is masked, what is predicted</th><th>Representative</th></tr>
+          <tr><td>Masked language modeling (MLM)</td><td>encoder</td><td>~15% of tokens masked; predict them from both sides</td><td>BERT, RoBERTa</td></tr>
+          <tr><td>Replaced-token detection</td><td>encoder</td><td>a small generator swaps some tokens; the model judges whether each position was swapped</td><td>ELECTRA</td></tr>
+          <tr><td>Span corruption</td><td>enc-dec</td><td>contiguous spans become sentinels; the decoder writes out the missing spans</td><td>T5</td></tr>
+          <tr><td>Denoising</td><td>enc-dec</td><td>the input is corrupted in several ways; the model reconstructs the original</td><td>BART</td></tr>
+          <tr><td>Causal language modeling (CLM)</td><td>decoder</td><td>predict every next word</td><td>GPT, Llama</td></tr>
+        </table>
+        <p>Why is the decoder’s objective more “cost-effective”? Because it yields a supervision signal at <strong>every position</strong>: shift the sequence right by one and it is everywhere “predict what comes next from what came before.” MLM learns only from the ~15% of masked positions — which is exactly the motivation behind methods like ELECTRA that want “a signal at every position” to improve sample efficiency.</p>
+        \[ \mathcal{L}_{\text{CLM}}=-\sum_{t}\log p_\theta(x_t\mid x_1,\dots,x_{t-1}) \]
+
+        <h2>Teacher forcing and exposure bias</h2>
+        <p>If training made the model continue from the words it just generated, it would be unbearably slow. So all decoders (enc-dec or decoder-only) use <strong>teacher forcing</strong>: feed it the <strong>true</strong> previous word and let it predict every position’s next word in a single parallel pass. The causal mask makes this one forward pass equivalent to “teaching all positions at once.”</p>
+        <p>But this hides a train/inference mismatch: at training time the model only ever sees the “correct prefix,” yet at inference it must chew on its own (sometimes wrong) output. Make one early error and the whole context downstream is dragged off course — this snowballing error is <strong>exposure bias</strong>. Inject an error by hand and watch:</p>
+        <div class="widget" id="w3">
+          <div class="w-head"><span class="w-label">Interactive · teacher forcing side by side</span><span class="w-note">Switch train/infer · inject an error</span></div>
+          <div class="w-body"></div>
+          <div class="w-foot">How to read: <b>the training column always feeds the truth</b>, so errors do not accumulate; <b>the inference column feeds its own predictions</b>, so once t2 is wrong, t3’s input is swapped out. That is why later RL post-training (letting the model learn from its own generated sequences) has value.</div>
+        </div>
+        <div class="co co-pitfall"><span class="co-tag">Common pitfall</span><p>Treating teacher forcing as merely a “training trick” is not enough — it is a <strong>distribution mismatch</strong>. However good the model is on the training distribution, if it never practiced “recovering from errors,” it can drift further and further off across a long generation. Scheduled sampling, and more importantly RL post-training, both ease this.</p></div>
+
+        <h2>The family tree, and why decoder-only won</h2>
+        <p>On the encoder branch, after BERT (2018) came RoBERTa (same structure, a recipe with longer and more data) and DeBERTa (separating content and position inside attention); on the enc-dec branch, T5 (writing every task as text-to-text) was later instruction-tuned into Flan-T5, and BART plus the speech model Whisper also use two stacks. The branch that changed most is the decoder, which swapped this module’s parts one by one for modern defaults:</p>
+        <table class="tbl">
+          <tr><th>Model</th><th>Normalization</th><th>Position</th><th>FFN</th><th>Attention</th><th>Notes</th></tr>
+          <tr><td>GPT-2</td><td>Pre-LayerNorm</td><td>learnable</td><td>GELU</td><td>MHA</td><td>byte-level BPE, 1.5B</td></tr>
+          <tr><td>GPT-3</td><td>Pre-LayerNorm</td><td>learnable</td><td>GELU</td><td>MHA (alternating sparse layers)</td><td>175B</td></tr>
+          <tr><td>LLaMA</td><td>RMSNorm</td><td>RoPE</td><td>SwiGLU</td><td>MHA</td><td>set the template for open models</td></tr>
+          <tr><td>Mistral 7B</td><td>RMSNorm</td><td>RoPE</td><td>SwiGLU</td><td>GQA + sliding window</td><td>a long-context trick for a small model</td></tr>
+          <tr><td>Llama 3</td><td>RMSNorm</td><td>RoPE (base 500k)</td><td>SwiGLU</td><td>GQA</td><td>128k vocabulary</td></tr>
+          <tr><td>DeepSeek-V3</td><td>RMSNorm</td><td>RoPE (decoupled)</td><td>SwiGLU</td><td>MLA</td><td>MoE: 671B total / 37B active</td></tr>
+        </table>
+        <p>Sweep across it and this module’s convergent conclusion appears: <strong>Pre-RMSNorm, RoPE, gated FFN, KV-sharing attention</strong> became the universal defaults, with the frontier moving further toward attention compression and mixture of experts. <strong>Why decoder-only won</strong> compresses to three points:</p>
+        <ul>
+          <li><strong>Every token teaches</strong>: the causal objective produces a loss at every position, whereas masked modeling learns only the masked part.</li>
+          <li><strong>Every task becomes a prompt</strong>: a model that “continues text” can translate, classify, or answer a question just by being asked — exactly the precondition for in-context learning (ICL).</li>
+          <li><strong>Easier to scale and serve</strong>: one stack, one objective, plus a KV cache that makes generation cheap.</li>
+        </ul>
+        <div class="widget" id="w4">
+          <div class="w-head"><span class="w-label">Interactive · pick a family for the task</span><span class="w-note">Click to flip and see why</span></div>
+          <div class="w-body"></div>
+          <div class="w-foot">How to read: <b>want “a vector”? reach for an encoder. Want “open-ended generation”? reach for a decoder. Want “whole span in, whole span out”? enc-dec is still a strong choice</b> — though today’s large decoders can do the latter two via prompting as well.</div>
+        </div>
+        <details class="reveal">
+          <summary>Take a guess: translation and speech recognition still often use enc-dec rather than a pure decoder — why?</summary>
+          <p>Because in such tasks the input and output are <strong>two separately complete sequences</strong>, and their lengths often do not align: the encoder reads the whole source into a set of context vectors first, then the decoder emits target words one by one in alignment — information is read once and drawn on demand during generation, cheap and precise (Whisper’s speech recognition and T5’s translation both take this shape). A pure decoder can of course also do it (treat the source as a prompt), but when the input is extremely long and the output must align strictly, enc-dec’s structural advantage remains.</p>
+        </details>
+
+        <h2>In production: picking a family for the task</h2>
+        <table class="tbl">
+          <tr><th>What you want to do</th><th>First-choice family</th><th>Why</th></tr>
+          <tr><td>Want a vector: retrieval, classification, clustering, dedup</td><td>Encoder (BERT-like)</td><td>bidirectional encoding, the whole sentence squeezed into one representation</td></tr>
+          <tr><td>Open-ended generation: chat, code, reasoning, continuation</td><td>Decoder (GPT/Llama)</td><td>causal + KV cache: cheap to generate, scalable</td></tr>
+          <tr><td>Map one whole input to another whole output: translation, transcription, summarization</td><td>Enc-dec (T5/Whisper)</td><td>read the whole source, write the aligned target; stable even when lengths differ</td></tr>
+        </table>
+        <div class="co co-prod"><span class="co-tag">In production</span><p>In practice teams <strong>first ask “do we want a vector?”</strong>: if yes, use an encoder (fast, specialized, cheap); if no, it is basically decoder territory. Enc-dec lands mostly in <strong>strongly aligned tasks</strong> (translation, speech, structured conversion). When picking a family, do not overlook downstream cost: an encoder produces a vector in one forward pass, extremely cheap; a decoder generates token by token, expensive in KV cache and latency — the most under-estimated bill in architecture choice.</p></div>
+
+        <div class="recap">
+          <h3>Key takeaways</h3>
+          <ul>
+            <li>The brick stays; the stacking and mask change: encoder bidirectional (understanding), decoder causal (generation), enc-dec read one span write another (transformation).</li>
+            <li>The mask decides direction, the stack count decides whether there is cross-attention.</li>
+            <li>Cross-attention: query from the decoder, key/value from the encoder, the bridge between the two stacks.</li>
+            <li>The objective follows the mask: MLM (knock out 15% and fill), CLM (shift by one, supervision everywhere), span denoising (fill the gap with sentinels).</li>
+            <li>Teacher forcing makes training parallel but brings exposure bias — at inference the model has to eat its own errors.</li>
+            <li>Decoder-only wins on three points: every token teaches, any task can be written as a prompt, one stack scales and serves well.</li>
+            <li>Choosing a family starts with “do we want a vector?”: a vector means an encoder, generation means a decoder, strong alignment means enc-dec.</li>
+          </ul>
+        </div>
+
+        <div class="quiz" id="q1">
+          <div class="w-head"><span class="w-label">Self-check · 3 questions</span></div>
+          <div class="w-body"></div>
+        </div>
+
+      </article>
+      <aside class="lt-toc" id="lt-toc"></aside>
+    </div>
+    <nav class="lt-pager" id="lt-pager"></nav>
+  </main>
+</div>
+<script src="../../assets/katex/katex.min.js"></script>
+<script src="../../assets/katex/auto-render.min.js"></script>
+<script src="../../assets/course.js"></script>
+<script>
+/* ============ w1 Switch between the three families ============ */
+LT.widget('w1', function (root) {
+  var body = root.querySelector('.w-body');
+  var N = 8;
+  var labels = []; for (var i = 0; i < N; i++) labels.push(String(i));
+  var family = 0;
+  var seg = LT.seg(['encoder', 'decoder', 'enc-dec'], { onchange: function (v, i) { family = i; draw(); } });
+  body.appendChild(LT.h('div', { class: 'flexrow', style: { marginBottom: '10px' } }, seg.el));
+  var flowHost = LT.h('div', { class: 'small', style: { lineHeight: '2.2', marginBottom: '10px' } }); body.appendChild(flowHost);
+  var gridHost = LT.h('div'); body.appendChild(gridHost);
+  var g = LT.makeGrid(gridHost, { r: N, c: N, rowLab: labels, colLab: labels, cellPx: 22 });
+  var readout = LT.h('div', { class: 'small', style: { marginTop: '8px' } }); body.appendChild(readout);
+  function pills(list) { return list.map(function (x, i) { return (i ? '<span class="muted"> → </span>' : '') + '<span class="pill">' + x + '</span>'; }).join(''); }
+  var FLOW = [
+    ['Source text', 'bidirectional encoder ×N', 'pooling / [CLS]', 'vector (classification / retrieval)'],
+    ['prompt', 'causal decoder ×N', 'LM head', 'the next word'],
+    ['Source text', 'encoder ×N', 'cross-attention', 'decoder ×N', 'Target text']
+  ];
+  var DESC = [
+    'Encoder: every token sees the whole grid (full bidirectional). After reading the whole sentence it compresses into one representation — good for understanding, cannot generate token by token.',
+    'Decoder: every token sees only the past (lower triangular). It continues within one stack — good for generation, and the prompt is the head of the stream.',
+    'Enc-dec: the decoder side is itself a causal lower triangle, then looks at the encoder via cross-attention (that side is full bidirectional).'
+  ];
+  function draw() {
+    for (var i = 0; i < N; i++) {
+      for (var j = 0; j < N; j++) {
+        var ok = (family === 0) ? true : (j <= i);
+        var cell = g.cells[i][j];
+        cell.style.background = ok ? 'color-mix(in srgb, var(--hue) 72%, var(--panel-3))' : 'var(--panel-3)';
+        cell.style.outline = (i === j) ? '1px solid var(--text-3)' : '';
+      }
+    }
+    flowHost.innerHTML = pills(FLOW[family]);
+    readout.innerHTML = '<b style="color:var(--hue)">' + ['encoder (encoder-only)', 'decoder (decoder-only)', 'enc-dec (encoder-decoder)'][family] + '</b>: ' + DESC[family];
+  }
+  draw();
+});
+
+/* ============ w2 Training objectives demo ============ */
+LT.widget('w2', function (root) {
+  var body = root.querySelector('.w-body');
+  var TOK = ['the', 'cat', 'sat', 'on', 'the', 'mat', 'and', 'then', 'it', 'slept'];
+  var obj = 0, ratio = 0.15;
+  var r = []; for (var k = 0; k < TOK.length; k++) r.push(LT.rng(2026 + k * 7)());
+  var seg = LT.seg(['MLM fill-in-the-blank', 'CLM next word', 'Span denoising'], { onchange: function (v, i) { obj = i; draw(); } });
+  body.appendChild(LT.h('div', { class: 'flexrow', style: { marginBottom: '8px' } }, seg.el));
+  var s = LT.range({ label: 'masking ratio (for MLM)', min: 0.05, max: 0.4, step: 0.05, value: 0.15, fmt: function (v) { return Math.round(v * 100) + '%'; }, oninput: function (v) { ratio = v; draw(); } });
+  body.appendChild(s.el);
+  var host = LT.h('div'); body.appendChild(host);
+  var readout = LT.h('div', { class: 'small', style: { marginTop: '8px' } }); body.appendChild(readout);
+  function row(label, toks) {
+    var wrap = LT.h('div', null, LT.h('span', { class: 'muted small', style: { marginRight: '8px' } }, label));
+    var line = LT.h('div', { class: 'flexrow', style: { gap: '0', marginTop: '4px' } });
+    LT.chips(line, toks);
+    wrap.appendChild(line);
+    return wrap;
+  }
+  function draw() {
+    host.innerHTML = '';
+    if (obj === 0) {
+      var inp = [], tgt = [], nMask = 0;
+      TOK.forEach(function (t, i) {
+        var m = r[i] < ratio;
+        if (m) { nMask++; inp.push({ text: '<mask>', cls: 'tok-spec' }); tgt.push({ text: t, cls: 'tok-word' }); }
+        else { inp.push({ text: t, cls: 'tok-word' }); tgt.push({ text: t, cls: 'tok-word', dim: true }); }
+      });
+      host.appendChild(row('Model input', inp));
+      host.appendChild(row('Targets to predict (bright = contributes to the loss)', tgt));
+      readout.innerHTML = 'MLM masked <b style="color:var(--hue)">' + nMask + ' / ' + TOK.length + '</b> tokens — only these positions produce a supervision signal. The smaller the ratio, the less it can learn; the larger, the more the input is broken. BERT’s ~15% is the compromise.';
+    } else if (obj === 1) {
+      var inp2 = TOK.slice(0, TOK.length - 1).map(function (t) { return { text: t, cls: 'tok-word' }; });
+      var tgt2 = TOK.slice(1).map(function (t, i) { return { text: t, cls: 'tok-word', hl: i === 0 }; });
+      host.appendChild(row('Input (shifted by one)', inp2));
+      host.appendChild(row('Target: every position predicts the next word', tgt2));
+      readout.innerHTML = 'CLM shifts the sequence right by one, so <b style="color:var(--hue)">' + tgt2.length + ' positions are all teaching the model</b> — sample efficiency far above MLM, one reason the decoder is so strong.';
+    } else {
+      var a = 3, len = 3, inp3 = [], tgt3 = [];
+      TOK.forEach(function (t, i) {
+        if (i === a) { inp3.push({ text: '<extra_id_0>', cls: 'tok-spec' }); }
+        else if (i > a && i < a + len) { /* skip: hidden span */ }
+        else inp3.push({ text: t, cls: 'tok-word' });
+      });
+      tgt3.push({ text: '<extra_id_0>', cls: 'tok-spec' });
+      for (var i2 = a; i2 < a + len; i2++) tgt3.push({ text: TOK[i2], cls: 'tok-word', hl: i2 === a });
+      host.appendChild(row('Input (a middle span replaced by sentinels)', inp3));
+      host.appendChild(row('Target: sentinels + the missing span', tgt3));
+      readout.innerHTML = 'Span denoising replaces one contiguous span with sentinels and lets the decoder write back what is missing — T5’s approach, turning “predict the next word” into “complete a span.”';
+    }
+  }
+  draw();
+});
+
+/* ============ w3 Teacher forcing side by side ============ */
+LT.widget('w3', function (root) {
+  var body = root.querySelector('.w-body');
+  var GOLD = ['I', 'like', 'eat', 'pizza'];
+  var WRONG = 'drink';
+  var SOS = '\u27e8sos\u27e9';
+  var err = false;
+  var seg = LT.seg(['train: teacher forcing', 'infer: free-running'], { onchange: function (v, i) { mode = i; draw(); } });
+  var mode = 0;
+  body.appendChild(LT.h('div', { class: 'flexrow', style: { marginBottom: '8px' } }, seg.el));
+  var b1 = LT.btn('Inject an error', function () { err = true; draw(); LT.toast('Injected an error at t2'); }, { kind: 'primary' });
+  var b2 = LT.btn('Clear', function () { err = false; draw(); });
+  body.appendChild(LT.h('div', { class: 'flexrow', style: { marginBottom: '10px' } }, b1, b2));
+  var host = LT.h('div'); body.appendChild(host);
+  var readout = LT.h('div', { class: 'small', style: { marginTop: '8px' } }); body.appendChild(readout);
+  function draw() {
+    var frPred = [];
+    for (var i = 0; i < 4; i++) { frPred.push((err && i === 1) ? WRONG : GOLD[i]); }
+    var frIn = [SOS]; for (var j = 1; j < 4; j++) frIn.push(frPred[j - 1]);
+    var tfIn = [SOS].concat(GOLD.slice(0, 3));
+    var html = '<table class="tbl"><tr><th>step t</th><th>target (truth)</th><th>train input (previous truth)</th><th>infer input (previous prediction)</th><th>infer prediction</th></tr>';
+    for (var t = 0; t < 4; t++) {
+      var shifted = (tfIn[t] !== frIn[t]);
+      var wrongCell = (err && t === 1);
+      html += '<tr><td>' + (t + 1) + '</td><td>' + GOLD[t] + '</td><td>' + tfIn[t] + '</td>' +
+        '<td' + (shifted ? ' style="color:var(--warn)"' : '') + '>' + frIn[t] + '</td>' +
+        '<td' + (wrongCell ? ' style="color:var(--bad);font-weight:600"' : '') + '>' + frPred[t] + '</td></tr>';
+    }
+    html += '</table>';
+    host.innerHTML = html;
+    readout.innerHTML = err
+      ? 'Look at t3: the inference input changed from “like” to “' + WRONG + '” — <b style="color:var(--warn)">one early error drags the whole downstream context off course</b>; the training column, meanwhile, always shows “like,” so errors do not accumulate. That is exposure bias.'
+      : 'Inject an error and watch the inference column get dragged off course (the training column is unaffected).';
+  }
+  draw();
+});
+
+/* ============ w4 Pick a family for the task ============ */
+LT.flip('w4', [
+  { f: 'Want a vector', b: 'Retrieval / classification / clustering / dedup → encoder (BERT-like): reads the whole sentence both ways, compresses to a fixed-length representation, one forward pass, extremely cheap.' },
+  { f: 'Open-ended generation', b: 'Chat / code / reasoning / continuation → decoder (GPT, Llama): causal + KV cache, cheap to generate, scales enormously.' },
+  { f: 'Whole span in, whole span out', b: 'Translation / speech transcription / summarization → enc-dec (T5, Whisper): read the whole source first, then write the aligned target; stable even when lengths differ.' },
+  { f: 'Why decoder-only won', b: 'Every token produces supervision; every task can be written as a prompt; one stack, one objective — easiest to scale and to serve.' }
+]);
+
+/* ============ Self-check ============ */
+LT.quiz('q1', { questions: [
+  { q: 'For sentiment classification over a batch of product reviews, which family should you pick?', opts: ['Encoder (e.g. BERT): reads the whole sentence both ways and outputs one representation to classify', 'Decoder: generates the sentiment label token by token', 'Enc-dec: reads the review then writes a conclusion'], a: 0,
+    why: 'Classification wants “a vector,” exactly the encoder’s bidirectional strength — one forward pass suffices, fast and cheap. A decoder can be prompted to do it too, but it is costly in token-by-token generation; enc-dec suits “whole span in, whole span out” transformation tasks better.' },
+  { q: 'Why does a teacher-forcing-trained model go “one error, then error upon error” at inference?', opts: ['Because the temperature is higher at inference', 'Because at training it only ever saw correct prefixes, but at inference it must eat its own (possibly wrong) output, so errors snowball (exposure bias)', 'Because it has no KV cache'], a: 1,
+    why: 'Training feeds the true previous word, so the model never saw a “wrong prefix” and never practiced recovering from errors; at inference its own output is fed back, so one early mistake drags the whole downstream context off course. This is the train/inference distribution mismatch, and it is where RL post-training earns its value.' },
+  { q: 'The decoder-only architecture is really a simplification of which model?', opts: ['A simplification of the encoder', 'An enc-dec model with the encoder and cross-attention removed — the “source” concatenated into the same causal stream as the prompt', 'Pure attention with no FFN'], a: 1,
+    why: 'Decoder-only keeps the “read one span, write one span” causal generation ability but drops the separate encoder and cross-attention, placing the source text directly into the prompt. One stack, one objective make it the easiest to scale and serve, and it became the shape of mainstream LLMs.' }
+]});
+</script>
+</body>
+</html>

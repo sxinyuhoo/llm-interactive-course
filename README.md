@@ -1,71 +1,77 @@
-# LLM 全景互动课程（本机离线版）
+# LLM Interactive Course
 
-从 Transformer 到智能体——40 个主题、7 个模块，覆盖大模型 **训练 → 对齐 → 推理 → 评测 → 应用** 的完整链路。
-每个核心概念都配一个**能上手玩的可视化实验**：拖滑块、跑训练、踩坑、看后果，全部离线可用。
+**English** | [简体中文](README.zh-CN.md)
 
-## 打开方式
+From Transformers to Agents — 40 topics across 7 modules, covering the full LLM pipeline: **pretraining → alignment → inference → evaluation → applied**. Every core concept ships with a hands-on interactive widget: drag sliders, run the loop, watch what breaks.
 
-直接双击 `index.html`（或在浏览器里打开它）。**不需要本地服务器、不需要联网**。
-所有页面通过 `file://` 协议工作：相对链接、localStorage 学习进度、KaTeX 公式全部离线。
+> 🌐 Online: **[sxinyuhoo.github.io/llm-interactive-course](https://sxinyuhoo.github.io/llm-interactive-course/)** (Chinese) · **[/en/](https://sxinyuhoo.github.io/llm-interactive-course/en/)** (English)
 
-> 建议用 Chrome / Edge / Safari 等现代浏览器打开。
+## How to open
 
-## 目录结构
+Double-click `index.html` (Chinese edition) or `en/index.html` (English edition) — or open them in any modern browser.
+**No server, no build step, no network access required.** Everything (relative links, progress tracking, KaTeX math) works offline over `file://`.
+
+## Structure
 
 ```
 llm-interactive-course/
-├── index.html            首页：课程地图 + 进度总览 + 继续上次学习
-├── topics/               40 个主题页（m1-01 … m7-05）
-├── quizzes/              7 个模块测验页（m1.html … m7.html）
-├── glossary/index.html   术语表（150+ 条，可搜索）
+├── index.html            中文首页：course map + progress + continue learning
+├── topics/               40 topic lessons (m1-01 … m7-05)
+├── quizzes/              7 module quizzes (m1.html … m7.html)
+├── glossary/index.html   Glossary, 180+ terms, searchable
+├── en/                   English edition (mirror of the above)
+│   ├── index.html
+│   ├── topics/  quizzes/  glossary/
 ├── assets/
-│   ├── course.css        全站样式（深色/浅色主题、模块色相）
-│   ├── course.js         课程外壳（侧栏/目录/进度/翻页）+ LT.* 交互组件库
-│   └── katex/            离线 KaTeX（MIT 许可，见 LICENSE）
-└── _build/               写作规范与质检工具（维护用，阅读可忽略）
-    ├── COURSE_OUTLINE.md 40 主题内容大纲
-    ├── CONVENTIONS.md    页面规范
-    ├── WIDGETS.md        交互组件开发指南
+│   ├── course.css        Design system (dark/light, module hues)
+│   ├── course.js         Course shell (sidebar / TOC / progress / i18n) + LT.* widget library
+│   └── katex/            Bundled offline KaTeX (MIT, see LICENSE)
+└── _build/               Authoring specs & QA tools (safe to ignore while reading)
+    ├── COURSE_OUTLINE.md 40-topic content outline
+    ├── CONVENTIONS.md    Page spec
+    ├── WIDGETS.md        Interactive widget guide
+    ├── I18N.md           English translation spec
     └── tools/            qc.mjs / qc_render.mjs / scan_escapes.js / check_links.mjs
 ```
 
-## 交互与学习功能
+## Features
 
-- **侧栏导航**：7 模块 × 40 主题 + 测验，支持过滤；完成项打勾。
-- **学习进度**：右上角「标记完成」；测验最佳成绩；均存本机 localStorage（不上传任何数据）。
-- **键盘操作**：← / → 切换上一节 / 下一节。
-- **主题切换**：右上角 ☀️/🌙，深色适合长时间阅读，浅色适合打印/投屏。
-- **固定种子的实验**：所有随机演示使用固定随机种子，每次打开结果一致，便于笔记复盘。
+- **Sidebar navigation**: 7 modules × 40 topics + quizzes, filterable; completed items get a check.
+- **Progress tracking**: “Mark done” button; quiz best scores; stored in localStorage (nothing leaves your device). Progress is shared between the Chinese and English editions.
+- **Bilingual**: 中文 at the root, English under `/en/`; the 🌐 button in the top bar switches editions on the same page.
+- **Keyboard**: ← / → move between lessons. Theme toggle for dark / light.
+- **Deterministic demos**: all randomized widgets use fixed seeds — results are identical on every visit, so notes stay reproducible.
 
-## 自检工具（维护用）
+## QA tools (for maintenance)
 
 ```bash
 cd llm-interactive-course
-node _build/tools/qc.mjs all          # 静态质检：脚本语法 / 结构 / 组件挂载 / 资源
-node _build/tools/qc_render.mjs all   # 动态质检：Edge 无头渲染，组件就绪数与报错
-node _build/tools/scan_escapes.js topics/*.html   # JS 字符串里 KaTeX 反斜杠抽查
-node _build/tools/check_links.mjs     # 全站链接与课程地图一致性
+node _build/tools/qc.mjs all          # static: inline-script syntax / structure / widget mounts / assets
+node _build/tools/qc_render.mjs all   # dynamic: headless-Edge render, widget-ready counts, errors
+node _build/tools/scan_escapes.js topics/*.html   # KaTeX backslash check in JS strings
+node _build/tools/check_links.mjs     # full-site links & course-map consistency (both editions)
 ```
 
-## 在线访问（GitHub Pages）
+## Deploy on GitHub Pages
 
-本仓库可直接作为静态站发布，零构建：
+This repo is a zero-build static site:
 
-1. 推送代码到 `main` 分支（根目录已备 `.nojekyll`，关闭 Jekyll 处理，保证 `_build/` 等目录原样发布）。
-2. 仓库 **Settings → Pages → Source: Deploy from a branch → Branch: `main` / `(root)` → Save**。
-3. 约 1 分钟后站点上线：`https://<账号名>.github.io/<仓库名>/`（首页即 `index.html`）。
+1. Push to `main` (the root ships `.nojekyll`, so `_build/` etc. are served as-is).
+2. Repo **Settings → Pages → Source: Deploy from a branch → `main` / `(root)` → Save**.
+3. Live in ~1 minute at `https://<user>.github.io/<repo>/`.
 
-之后每次推送 `main` 自动重新部署。也可以把 `llm-interactive-course.zip` 整包拖给 Netlify / Cloudflare Pages 等静态托管，无需任何构建命令。
+Every push to `main` redeploys automatically. The zip (`llm-interactive-course.zip`) can also be dragged into Netlify / Cloudflare Pages with no build command.
 
-## 内容来源与版权说明
+## Sources & licensing
 
-- 本课程是一份**本机自制的原创中文学习材料**：主题清单与模块划分参考了 logitspace.com 公开的课程大纲（其 Module 1 免费部分作为结构参考），但**全部正文、图示与交互组件均为原创实现**，不是该网站的复制或翻译。
-- 涉及的知识点均为公开技术文献内容（原始论文、开源模型技术报告、工程博客等）。
-- 数学渲染使用本地内置的 KaTeX（MIT License，Copyright KaTeX contributors，见 `assets/katex/LICENSE`）。
+- This is an **original, independently built bilingual study course**: its topic list and module structure follow the public curriculum outline of logitspace.com (whose free Module 1 served as the structural benchmark), but **all prose, diagrams and interactive widgets are original work** — not a copy or translation of that site.
+- Topics covered are standard public technical literature (papers, open model reports, engineering blogs).
+- Math rendering uses bundled KaTeX (MIT License, Copyright KaTeX contributors — see `assets/katex/LICENSE`).
+- Code and content are released under the MIT License (see `LICENSE`).
 
-## 建议学习路径
+## Suggested learning paths
 
-1. **系统路径**：模块 1 → 2 → 3 → 4 → 5 → 6 → 7，顺序推进（约 40 站）。
-2. **有 RL 基础**：直接跳模块 3（对齐与 RLHF）。
-3. **只关心部署**：模块 4（推理与部署）+ 模块 5（评测）。
-4. **应用开发向**：模块 7（RAG / 智能体 / 提示注入）+ 模块 4 的解码部分。
+1. **Sequential**: Module 1 → 2 → 3 → 4 → 5 → 6 → 7 (~40 stops).
+2. **RL background**: jump to Module 3 (alignment & RLHF).
+3. **Serving only**: Module 4 (inference & deployment) + Module 5 (evaluation).
+4. **App builders**: Module 7 (RAG / agents / prompt injection) + the decoding part of Module 4.

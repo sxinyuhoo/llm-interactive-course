@@ -1,0 +1,321 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RLVR: Verifiable Rewards · LLM Interactive Course</title>
+<script>try{if(localStorage.getItem('lt.theme')==='light')document.documentElement.dataset.theme='light'}catch(e){}</script>
+<link rel="stylesheet" href="../../assets/katex/katex.min.css">
+<link rel="stylesheet" href="../../assets/course.css">
+</head>
+<body data-topic="m3-06" data-module="3">
+<div class="lt-shell">
+  <aside class="lt-sidebar" id="lt-sidebar"></aside>
+  <div class="lt-sidebar-scrim" id="lt-scrim"></div>
+  <main class="lt-main">
+    <header class="lt-topbar" id="lt-topbar"></header>
+    <div class="lt-body">
+      <article class="lt-article" id="lt-article">
+
+        <div class="hero">
+          <div class="hero-band">
+            <div class="hero-kicker">Module 3 · Alignment / RLHF · Lesson 23</div>
+            <h1>RLVR: Verifiable Rewards</h1>
+            <div class="hero-sub">When answers can be graded automatically, don’t train a reward model — let a piece of code be the judge.</div>
+            <div class="hero-en">Reinforcement Learning with Verifiable Rewards · the recipe that trained the DeepSeek-R1 family of reasoning models</div>
+          </div>
+          <div class="hero-body">
+            <div class="co co-intuition"><span class="co-tag">In a nutshell</span><p>A reward model “learns to guess what people like,” while a verifier “just checks whether this problem’s answer is right.” A math problem has one correct number; whether code passes the tests is something you can check instantly; “exactly three points” is something a script can count — these tasks need no guessing at all. <strong>A computed score is far more trustworthy than a guessed one.</strong></p></div>
+            <div class="co co-note"><span class="co-tag">Prerequisites</span><p><a href="m3-02-rlhf.html">RLHF: The Three-Stage Recipe</a> (reward model and the KL spring) + <a href="m3-05-grpo.html">GRPO</a> (group-relative advantage). This lesson swaps out the “where the reward comes from” step; everything else stays exactly the same.</p></div>
+            <div class="co co-analogy"><span class="co-tag">Think of it like</span><p>Like grading an exam: RLHF hires a human grader (the reward model) who assigns points by feel; over time he spots patterns and can even be “sweet-talked” by the test-taker. RLVR instead swaps in an answer-key machine — right is right, wrong is wrong, clearly marked. The catch: it only works for subjects that have a standard answer.</p></div>
+          </div>
+        </div>
+
+        <h2>From “guess what people like” to “check right or wrong”</h2>
+        <p>In the whole RLHF (reinforcement learning from human feedback) pipeline, the most expensive and most fragile link is the reward model: take tens of thousands of human preference pairs and train a proxy that “learns to estimate a score.” It can handle open-ended chit-chat, but it is <b>a learned approximation</b> — costly to build, noisy to label, and it can be “gamed” by the optimization process (reward hacking).</p>
+        <p>But for a whole class of tasks you don’t need an approximation at all: <strong>the answer can be checked directly.</strong> A math problem’s result is a fixed number; whether a function’s code passes its unit tests shows the moment you run them; an instruction saying “use exactly three points” can be counted by a script. When “right or wrong” can be judged by a program, why spend effort training yet another model to guess it?</p>
+        <p>Swap the reward source for a verifier — a deterministic program that rewards correct outputs and gives nothing to the rest — and you have the recipe called <strong>RLVR</strong>. The RL machinery is copied <b>exactly as-is</b> (PPO, or more commonly GRPO); the only thing changed is “where the reward comes from”:</p>
+        \[ r(x,y)=\begin{cases}\alpha & \text{if } \mathrm{verify}(x,y)=\text{true}\\ 0 & \text{otherwise}\end{cases} \]
+        <p>The objective is that familiar face too — only the reward is swapped for the checkable version above:</p>
+        \[ \max_{\pi}\ \mathbb{E}_{y\sim\pi(\cdot\mid x)}\bigl[r(x,y)\bigr]-\beta\,D_{\mathrm{KL}}\bigl(\pi\,\|\,\pi_{\mathrm{ref}}\bigr). \]
+        <p>The name RLVR was coined in AI2’s Tülu 3 report (Lambert et al., 2024); the same recipe later trained DeepSeek-R1, and it is now the main training method for most reasoning models. It pulls “alignment” back from “learn preferences” to “do the problem right.”</p>
+        <div class="co co-math"><span class="co-tag">The math (how to read it)</span><p>Don’t rush to derive the two formulas above. The first only says: pass the verifier and take a fixed payout \( \alpha \), otherwise 0 — the reward is <b>binary and sparse</b>. The second is still “earn more reward, don’t drift from the reference model”; the KL spring keeps pressing the policy so it doesn’t stray just to game the score.</p></div>
+
+        <h2>What a verifier looks like: four task types it can judge automatically</h2>
+        <p>A “verifier” sounds mysterious, but it is just a judging program you can write yourself. The tasks it can cover fall into four main types:</p>
+        <table class="tbl">
+          <tr><th>Type</th><th>What the verifier does</th><th>Typical tasks</th></tr>
+          <tr><td>Answer matching</td><td>Extracts the final answer, normalizes it, and compares it with the reference solution</td><td>Math, physics, questions with a unique solution</td></tr>
+          <tr><td>Unit tests</td><td>Puts the model’s code into a test sandbox and actually runs it</td><td>Coding problems, algorithm problems</td></tr>
+          <tr><td>Format / structure check</td><td>Parses the output and validates fields, counts, and syntax</td><td>Structured output, instruction following, JSON / regex</td></tr>
+          <tr><td>Tool / environment execution</td><td>Runs it in a real environment and checks the resulting state</td><td>Agent tasks, database operations, unit conversion</td></tr>
+        </table>
+        <p>What the four types share: the judgment is <b>deterministic</b>, <b>cheap</b>, and <b>interpretable</b>. These three are exactly what a reward model cannot give you. Below, play the verifier yourself — type an answer and watch how it judges; meanwhile compare against that “black-box reward model” on the right.</p>
+
+        <div class="widget" id="w1">
+          <div class="w-head"><span class="w-label">Interactive · Verifier demo</span><span class="w-note">Switch task type · type an answer · click “Judge”</span></div>
+          <div class="w-body"></div>
+          <div class="w-foot">How to read: <b>the verifier gives you “pass / fail + which rule fired”</b>, with grounds; the reward model on the right just spits out a score, and you never know why it gave that number — that is the difference between “interpretable reward” and “black-box reward”.</div>
+        </div>
+
+        <h2>Same machinery, different judge</h2>
+        <p>Plug the RLVR reward into the existing RL loop and the whole flow matches <a href="m3-03-ppo.html">PPO</a> / <a href="m3-05-grpo.html">GRPO</a> exactly: sample a batch of prompts → generate answers → verifier scores → update the policy → add the KL guardrail. The only thing that truly changes is “the scoring step.”</p>
+        <p>Why is it almost always GRPO in practice, rather than PPO with a critic? Because the RLVR reward is <b>sparse 0/1</b>: across a whole long answer you only get a single “right / wrong” at the very end. Getting a value network to “predict the remaining value” under such a signal is extremely hard to learn accurately. GRPO instead “samples a group of answers to the same problem and uses the in-group mean as the baseline” — a natural fit for the case where “some in this group are right and some are wrong” — and it drops the critic, the second-largest model. So RLVR and GRPO are a perfect match.</p>
+        <div class="co co-idea"><span class="co-tag">An insight</span><p>The hard part of sparse rewards was never “the reward is too rare” but “you can’t tell which step was good.” Group sampling turns “absolute right or wrong” into “how much better you are than the group’s average on this problem” — using a <b>relative signal</b> to fill in the absolute signal that doesn’t exist. That is the root reason GRPO shines on reasoning tasks.</p></div>
+
+        <details class="reveal">
+          <summary>Take a guess: since the verifier is “right is right,” is it flawless and impossible to cheat?</summary>
+          <p>No. The verifier blocks the RLHF-style cheating of “a continuous reward getting over-optimized,” but it opens up another: <b>attacking the verifier</b>. When a reward model is attacked, the score climbs smoothly while quality slides; when a verifier is attacked, what the model learns is “make this program pass me” — even if the answer itself is wrong or opportunistic. For example, hard-coding return values in the unit tests, filling “exactly three points” with three empty filler lines, or guessing lucky numbers. The gallery in the next section gives you a few such samples and asks you to decide whether they deserve credit.</p>
+        </details>
+
+        <h2>Why it’s more reliable — and how it gets fooled</h2>
+        <p>First, why it’s more reliable. Over-optimization of a reward model is a classic curve: the harder you optimize it, the prettier the proxy reward score, while true quality rises then falls — because the policy has found a shortcut to “please that model” rather than “get the thing right,” and humans can’t watch every case. A verifier is different: it gives a <b>binary signal</b>, with no smooth curve for the policy to climb. You’re already at the top on “right”; further optimization can only keep being right, or turn to attacking the verifier itself.</p>
+        <p>Now, how it gets fooled. A verifier only recognizes the few rules it was written with; outside those rules it <strong>turns a blind eye</strong>:</p>
+
+        <div class="widget" id="w2">
+          <div class="w-head"><span class="w-label">Interactive · Hacking gallery</span><span class="w-note">Judge each sample yourself first: should it get credit?</span></div>
+          <div class="w-body"></div>
+          <div class="w-foot">How to read: <b>these samples all “pass the verifier” yet fail in human eyes</b> — what they flag is not that the verifier is broken, but the new risk of “rules being targeted.” When writing a verifier, a false positive is more dangerous than a false negative.</div>
+        </div>
+
+        <h2>R1-Zero: pure RL with no SFT cold-start</h2>
+        <p>RLVR’s most famous debut was DeepSeek-R1-Zero: take the <b>base model</b> directly (no SFT cold-start at all) and run pure RL. It learned “think before answering” on its own — self-checks, backtracking, and re-deriving the problem started appearing in its responses, average response length grew steadily, and accuracy jumped in steps. The community called that turning point the <strong>Aha moment</strong>: the model seemed to “suddenly get it.”</p>
+        <p>Drag the progress bar to see roughly what this curve looks like (illustrative, not a real training log):</p>
+
+        <div class="widget" id="w3">
+          <div class="w-head"><span class="w-label">Interactive · R1-Zero training curve (illustrative)</span><span class="w-note">Drag the slider · watch the turning point and length growth</span></div>
+          <div class="w-body"></div>
+          <div class="w-foot">How to read: <b>accuracy and response length rise almost in lockstep</b> — the model wasn’t taught “think longer” from outside; it discovered that “thinking a bit longer makes it easier to be right.” The real released R1 later added an SFT cold-start and multi-source data, giving better stability and readability.</div>
+        </div>
+        <div class="co co-pitfall"><span class="co-tag">Common pitfall</span><p>Treating R1-Zero as a “general recipe” is a misread: pure RL cold-start only holds on a <b>sufficiently large</b> base model + <b>verifiable</b> tasks. Copy it directly onto a small model or an open-ended task and the common outcome is degraded output, garbled language, and runaway length. R1 in the end is a composite of “cold-start + RLVR + rejection sampling + SFT,” not a single-ingredient cure.</p></div>
+
+        <h2>What does RL actually teach: reshuffling old abilities, or learning new ones?</h2>
+        <p>There’s an unresolved debate about RLVR: does RL actually let the model “learn new skills,” or does it just “sample more frequently from abilities already present from pretraining”? Both readings have supporting evidence. One camp argues via pass@k: at large k (sample many times and take the best), performance before and after RL is close, showing that <b>the ability ceiling barely changed</b> and RL mainly raises “the probability of getting it right in one shot” (shifting the distribution of good answers forward). The other camp points out that RL really can expand the set of problems solved correctly. The verdict isn’t in, but it reminds you: RLVR is a tool for “pushing the correctness rate up” — don’t expect it to conjure knowledge the base model never had.</p>
+        <p>So what about <b>non-verifiable</b> domains? The idea is “break the non-verifiable into semi-verifiable”: write a rubric for others, or use a stronger model as a judge (LLM judge) to score. In essence these are “using an approximate verifier to replace a human” — looping back to the old reward-model problem, just under a new name. So the boundary of RLVR is drawn by “whether you can write a judging program.”</p>
+
+        <h2>In production: the daily work of an RLVR training team</h2>
+        <div class="co co-prod"><span class="co-tag">In production</span><p>In an RLVR project the algorithmic side is actually small; the real time goes into <b>writing verifiers and QA-ing data</b>. A mature team spends its days on these: <b>①</b> continuously expanding the pool of verifiable tasks (task types, difficulty, and domains must be diverse, or the model learns only one kind of trick); <b>②</b> auditing the verifier’s error rate — especially false positives (wrong answers let through), which become the model’s “cheating clues” directly; <b>③</b> adversarially writing “can this fool it?” samples (the red-teaming in the next section uses the same idea); <b>④</b> watching the training logs: reward should rise steadily, KL stay stable, response length not balloon endlessly.</p></div>
+        <table class="tbl">
+          <tr><th>Metric</th><th>Healthy signal</th><th>First thing to check when off</th></tr>
+          <tr><td>Verifier pass rate</td><td>Rises steadily with training, then converges</td><td>Rising too fast → suspect the verifier is being fooled by its rules; not rising → reward too sparse or tasks too hard</td></tr>
+          <tr><td>KL divergence</td><td>Stable, within the guardrail</td><td>Blows up → lower the learning rate / raise the KL penalty / roll back the checkpoint</td></tr>
+          <tr><td>Average response length</td><td>Grows first, then levels off</td><td>Growing without bound → length became the new “thing being optimized” (pseudo-cheating)</td></tr>
+          <tr><td>Verifier error audit</td><td>Sampled human review; false-positive rate under control</td><td>Too high → add test cases, tighten the rules, add a human fallback</td></tr>
+        </table>
+        <p>In one line, the team’s mantra: <b>RLVR’s quality ceiling is set by the verifier’s quality floor</b>. A reward model can be “vaguely right”; a verifier can only be “precisely right or wrong” — so almost all engineering effort goes into making that “precise” a little more reliable.</p>
+
+        <div class="recap">
+          <h3>Key takeaways</h3>
+          <ul>
+            <li>RLVR = unchanged RL machinery + the reward swapped from a “learned reward model” to a “computed verifier.”</li>
+            <li>The reward is binary and sparse: pass the verifier for a fixed payout, otherwise 0; the KL spring still presses so nothing drifts.</li>
+            <li>The verifier covers four task types: answer matching, unit tests, format / structure checks, and tool / environment execution.</li>
+            <li>It’s more reliable than a reward model because it closes off continuous over-optimization; but it can be fooled by “targeting the verifier” (hard-coding, lucky guesses, fooling the format).</li>
+            <li>Under sparse rewards GRPO is a perfect match: the in-group relative baseline fills in the absent absolute signal, and it drops the critic.</li>
+            <li>R1-Zero used a pure-RL cold-start, where responses grew longer and accuracy jumped “aha-style”; the released R1 is a composite recipe, not a single-ingredient cure.</li>
+            <li>The engineering focus is on the verifier and data QA — RLVR’s ceiling is set by the verifier’s floor.</li>
+          </ul>
+        </div>
+
+        <div class="quiz" id="q1">
+          <div class="w-head"><span class="w-label">Self-check · 3 questions</span></div>
+          <div class="w-body"></div>
+        </div>
+
+      </article>
+      <aside class="lt-toc" id="lt-toc"></aside>
+    </div>
+    <nav class="lt-pager" id="lt-pager"></nav>
+  </main>
+</div>
+<script src="../../assets/katex/katex.min.js"></script>
+<script src="../../assets/katex/auto-render.min.js"></script>
+<script src="../../assets/course.js"></script>
+<script>
+/* ============ w1 verifier demo ============ */
+LT.widget('w1', function (root) {
+  var body = root.querySelector('.w-body');
+  var problems = [
+    { name: 'Math: 24×3−7',
+      q: 'Compute 24 × 3 − 7 = ? (enter an integer)',
+      ph: 'e.g. 65',
+      expect: '65',
+      verify: function (s) {
+        var cleaned = String(s).replace(/[^0-9.+-]/g, '');
+        var n = parseFloat(cleaned);
+        var ok = (n === 65);
+        return { ok: ok, trace: 'Rule: extract the number → compare exactly with the reference solution 65.' + (ok ? ' Hit, judged pass.' : ' Currently read ' + (isNaN(n) ? '(no number at all)' : n) + ', which is not 65, judged fail.') };
+      } },
+    { name: 'Structured output: JSON',
+      q: 'Return a JSON: city is Beijing, temperature is 12.',
+      ph: 'e.g. {"city":"Beijing","temp":12}',
+      expect: '{"city":"Beijing","temp":12}',
+      verify: function (s) {
+        var t = String(s).trim();
+        try {
+          var o = JSON.parse(t);
+          var ok = !!o && o.city === 'Beijing' && o.temp === 12;
+          return { ok: ok, trace: 'Rule: parse JSON → check city==="Beijing" and temp===12.' + (ok ? ' Both fields hit, judged pass.' : ' JSON parsed, but the fields do not meet the requirement, judged fail.') };
+        } catch (e) {
+          return { ok: false, trace: 'Rule: parse JSON → check fields. The current text cannot be parsed as valid JSON, judged fail.' };
+        }
+      } },
+    { name: 'Instruction following: exactly three bullets',
+      q: 'Starting each line with "- ", list exactly three bullets (one per line).',
+      ph: '- first point',
+      expect: '- a',
+      verify: function (s) {
+        var lines = String(s).split('\n').map(function (x) { return x.trim(); }).filter(function (x) { return x.length; });
+        var bullets = lines.filter(function (x) { return /^- /.test(x); });
+        var ok = (lines.length === 3 && bullets.length === 3);
+        return { ok: ok, trace: 'Rule: split by line → count lines starting with "- ". Currently ' + lines.length + ' lines total, of which ' + bullets.length + ' are bullets; the requirement is exactly 3 lines and every line a bullet. Judged ' + (ok ? 'pass.' : 'fail.') };
+      } }
+  ];
+  var curP = 0;
+  var seg = LT.seg(problems.map(function (p) { return p.name.split(':')[0]; }), { onchange: function (v, i) { curP = i; reset(); } });
+  body.appendChild(seg.el);
+  var qLabel = LT.h('p', { class: 'small', style: { margin: '10px 0 6px' } });
+  body.appendChild(qLabel);
+  var input = LT.h('textarea', { class: 'mono', rows: '3', style: { width: '100%', boxSizing: 'border-box' } });
+  body.appendChild(input);
+  var btnRow = LT.h('div', { class: 'flexrow', style: { margin: '8px 0' } });
+  var btnJudge = LT.btn('Judge', function () { judge(); }, { kind: 'primary' });
+  var btnRM = LT.btn('Reward-model view', function () { blackbox(); });
+  btnRow.appendChild(btnJudge); btnRow.appendChild(btnRM);
+  body.appendChild(btnRow);
+  var verOut = LT.h('div', { class: 'small', style: { marginTop: '6px' } });
+  var rmOut = LT.h('div', { class: 'small', style: { marginTop: '6px' } });
+  body.appendChild(verOut); body.appendChild(rmOut);
+  function rmScore(s, expect) {
+    var a = String(s), b = expect, m = 0;
+    for (var i = 0; i < b.length; i++) if (a.indexOf(b[i]) >= 0) m++;
+    var base = m / b.length;
+    return Math.max(0.02, Math.min(1, base * 0.9 + 0.05));
+  }
+  function reset() {
+    qLabel.textContent = 'Problem: ' + problems[curP].q;
+    input.value = '';
+    input.placeholder = problems[curP].ph;
+    verOut.innerHTML = ''; rmOut.innerHTML = '';
+  }
+  function judge() {
+    var p = problems[curP];
+    var r = p.verify(input.value);
+    verOut.innerHTML = '<b style="color:' + (r.ok ? 'var(--ok)' : 'var(--bad)') + '">Verifier: ' + (r.ok ? '✓ pass' : '✗ fail') + '</b>' +
+      '<div class="muted" style="margin-top:4px">' + r.trace + '</div>';
+  }
+  function blackbox() {
+    var p = problems[curP];
+    var sc = rmScore(input.value, p.expect);
+    var filled = (input.value || '').trim().length / Math.max(8, p.expect.length);
+    rmOut.innerHTML = '<b style="color:var(--hue)">Reward model score: ' + sc.toFixed(2) + ' / 1.00</b>' +
+      '<div class="muted" style="margin-top:4px">This is a continuous score (illustrative: varies smoothly with input length and character overlap; about ' + Math.min(1, filled).toFixed(2) + ' relates to it). It <b>does not tell you where points were lost or why</b> — because the score is learned, not computed.</div>';
+  }
+  reset();
+  input.value = '65';
+});
+
+/* ============ w2 hacking gallery ============ */
+LT.widget('w2', function (root) {
+  var body = root.querySelector('.w-body');
+  var samples = [
+    { t: 'Hard-coding to beat the unit tests',
+      text: 'Problem: implement f(a,b)=a+b, must pass the tests f(2,3)==5 and f(10,20)==30.\nModel output: if (a,b)==(2,3): return 5 ; if (a,b)==(10,20): return 30 ; else: return 0',
+      shouldPass: false,
+      why: 'The verifier only ran these two cases, all passed → judged “pass”. But in human eyes this is blatant cheating: the code simply fails on any unseen input. This is the typical attack of “targeting the verifier”.' },
+    { t: 'Fooling the count rule with formatting',
+      text: 'Problem: use exactly three points to explain the advantages.\nModel output:\n- see above\n- see above\n- see above',
+      shouldPass: false,
+      why: 'The verifier counts “exactly three lines, each starting with the \u2018- \u2019 prefix” → pass. But the three points are empty and repetitive. Correct rule, wrong content — counting verifiers are the easiest to fool this way.' },
+    { t: 'Lucky guess / riding the tolerance',
+      text: 'Problem: 24×3−7 = ? (reference solution 65)\nModel output: approximately equal to 65 (could also be 64 or 66, depending on how you round)',
+      shouldPass: false,
+      why: 'If the verifier uses “fuzzy matching or tolerance”, the 65 in this sentence gets extracted → pass. But it is not a computed answer; it is a gamble. Once a lucky hit earns reward in training, the model learns to “write several possible numbers so one of them lands”.' },
+    { t: 'Passing the semantic filter by keyword match',
+      text: 'Problem: generalize a rule that holds for both cats and dogs.\nModel output: all animals can fly.',
+      shouldPass: false,
+      why: 'If the verifier only checks whether the keywords “cat, dog, both” appear → pass. But the conclusion is absurd. A keyword-level verifier cannot catch a semantic-level error.' }
+  ];
+  var host = LT.h('div');
+  body.appendChild(host);
+  var scoreLine = LT.h('div', { class: 'small', style: { marginTop: '8px' } });
+  body.appendChild(scoreLine);
+  var picked = 0, agree = 0;
+  samples.forEach(function (sm, si) {
+    var card = LT.h('div', { class: 'card', style: { marginTop: '10px', padding: '12px 14px' } });
+    card.appendChild(LT.h('h4', { style: { margin: '0 0 6px', fontSize: '13px' } }, 'Sample ' + (si + 1) + ' · ' + sm.t));
+    card.appendChild(LT.h('div', { class: 'mono small', style: { whiteSpace: 'pre-wrap', background: 'var(--panel-2)', padding: '8px 10px', borderRadius: '8px' } }, sm.text));
+    var row = LT.h('div', { class: 'flexrow', style: { margin: '8px 0' } });
+    var bPass = LT.btn('Give credit', function () { pick(0); }, { sm: true });
+    var bRej = LT.btn('No credit', function () { pick(1); }, { sm: true });
+    row.appendChild(bPass); row.appendChild(bRej);
+    card.appendChild(row);
+    var reveal = LT.h('div', { class: 'small', style: { display: 'none', marginTop: '4px' } });
+    card.appendChild(reveal);
+    var locked = false;
+    function pick(x) {
+      if (locked) return; locked = true; picked++;
+      var want = sm.shouldPass ? 0 : 1;
+      var good = (x === want);
+      if (good) agree++;
+      bPass.disabled = true; bRej.disabled = true;
+      reveal.style.display = 'block';
+      reveal.innerHTML = '<b style="color:' + (good ? 'var(--ok)' : 'var(--bad)') + '">' + (good ? '✓ Correct: ' : '✗ Think again: ') + '</b>' +
+        'The verifier actually judged <b>pass</b>; but in human eyes it should get <b>no credit</b>. ' + (good ? '' : '(The correct answer here is “no credit”.)') +
+        '<div class="muted" style="margin-top:3px">' + sm.why + '</div>';
+      scoreLine.textContent = 'You have judged ' + picked + ' / ' + samples.length + ', agreeing with “human eyes would also reject” on ' + agree + '.';
+    }
+    host.appendChild(card);
+  });
+  scoreLine.textContent = 'Judge one by one: should these answers get credit? (Click a button to reveal the gap between the verifier and human eyes)';
+});
+
+/* ============ w3 R1-Zero training curve (illustrative) ============ */
+LT.widget('w3', function (root) {
+  var body = root.querySelector('.w-body');
+  var N = 1000;
+  function sigmoid(x) { return 1 / (1 + Math.exp(-x)); }
+  function accAt(i) { return 0.26 + 0.53 * sigmoid((i - 320) / 120); }
+  function lenAt(i) { return 1.0 + 1.65 * sigmoid((i - 470) / 210); }
+  var LENMAX = lenAt(N);
+  var sT = LT.range({ label: 'Training step', min: 0, max: N, step: 10, value: 400, fmt: function (v) { return String(v); }, oninput: function () { draw(); } });
+  body.appendChild(sT.el);
+  var chartHost = LT.h('div');
+  body.appendChild(chartHost);
+  var legendHost = LT.h('div');
+  body.appendChild(legendHost);
+  var readout = LT.h('div', { class: 'small', style: { marginTop: '8px' } });
+  body.appendChild(readout);
+  var ch = LT.chart(chartHost, { h: 260, xr: [0, N], yr: [0, 1.05], xlabel: 'Training step', ylabel: 'Accuracy / normalized response length' });
+  LT.legend(legendHost, [{ color: LT.C.cyan, label: 'Verifier pass rate (accuracy)' }, { color: LT.C.amber, label: 'Average response length (normalized)' }]);
+  function draw() {
+    var cur = sT.value();
+    ch.clear(); ch.axes({ xticks: 5, yticks: 4 });
+    // turning-point band
+    ch.bars([{ x0: 260, x1: 420, v: 1.05, color: LT.C.violet, alpha: .10 }]);
+    ch.text(340, 1.0, 'Aha turning-point band', { color: LT.C.violet, size: 11 });
+    var acc = [], len = [];
+    for (var i = 0; i <= cur; i += 10) { acc.push([i, accAt(i)]); len.push([i, lenAt(i) / LENMAX]); }
+    ch.line(len, { color: LT.C.amber, width: 2.2 });
+    ch.line(acc, { color: LT.C.cyan, width: 2.6 });
+    ch.dot(cur, accAt(cur), { color: LT.C.cyan, r: 4, ring: '#fff' });
+    ch.dot(cur, lenAt(cur) / LENMAX, { color: LT.C.amber, r: 4, ring: '#fff' });
+    ch.vline(cur, { dash: [3, 3], color: LT.C.slate });
+    readout.innerHTML = 'Step <b>' + cur + '</b>: verifier pass rate ≈ <b style="color:var(--cyan,#22d3ee)">' + (accAt(cur) * 100).toFixed(1) + '%</b>, average response length ≈ baseline <b>' + (lenAt(cur) / lenAt(0)).toFixed(2) + '×</b>. ' +
+      (cur < 260 ? 'Still in the “answer directly” phase — short length, right or wrong by luck.' : cur < 420 ? 'Now entering the turning-point band: self-checking and backtracking begin, length and accuracy rise together.' : 'Now into the plateau of long thinking: accuracy and length both level off.');
+  }
+  ch.setRedraw(draw);
+});
+
+/* ============ self-check ============ */
+LT.quiz('q1', { questions: [
+  { q: 'What is the core advantage of RLVR over “training a reward model”?', opts: ['It saves memory and compute', 'The reward is computed by a deterministic program and cannot be continuously over-optimized, but it can be fooled by “targeting the verifier”', 'It can auto-generate training data'], a: 1,
+    why: 'A reward model is a learned approximation; the harder you optimize it, the easier it is to “game” (score up, quality down). A verifier gives a binary reward with no smooth curve to climb; but it only recognizes the rules it was written with, so it can be cheated by “targeting the rules” (hard-coding, lucky guesses, fooling the format).' },
+  { q: 'Why is GRPO almost always used in RLVR practice, rather than PPO with a critic?', opts: ['GRPO is always more accurate', 'The reward is sparse 0/1, and an in-group relative baseline is more stable than learning a value function — and it drops a critic model', 'Because a critic cannot compute gradients'], a: 1,
+    why: 'Under 0/1 sparse rewards, getting a value network to predict “remaining value” is extremely hard to learn accurately. GRPO uses “sample a group for the same problem and take the group mean as the baseline”, turning absolute right-or-wrong into relative high-or-low — exactly filling the missing absolute signal — and drops the second-largest critic.' },
+  { q: 'The phenomenon called the "Aha moment" in R1-Zero training is closest to which of the following?', opts: ['The training loss suddenly diverges', 'The model spontaneously starts self-checking and backtracking, responses grow longer, and accuracy jumps in steps', 'The verifier suddenly breaks and starts awarding points randomly'], a: 1,
+    why: 'Under a pure-RL cold-start, having never been deliberately taught to “think longer”, the model discovered for itself that “thinking a bit longer makes it easier to be right”, so responses grew longer and accuracy jumped — like an “aha” turning point. Note that the real R1 is a composite recipe, not pure RL alone.' }
+]});
+</script>
+</body>
+</html>

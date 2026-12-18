@@ -1,0 +1,338 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Transformer Architecture · LLM Interactive Course</title>
+<script>try{if(localStorage.getItem('lt.theme')==='light')document.documentElement.dataset.theme='light'}catch(e){}</script>
+<link rel="stylesheet" href="../../assets/katex/katex.min.css">
+<link rel="stylesheet" href="../../assets/course.css">
+</head>
+<body data-topic="m1-02" data-module="1">
+<div class="lt-shell">
+  <aside class="lt-sidebar" id="lt-sidebar"></aside>
+  <div class="lt-sidebar-scrim" id="lt-scrim"></div>
+  <main class="lt-main">
+    <header class="lt-topbar" id="lt-topbar"></header>
+    <div class="lt-body">
+      <article class="lt-article" id="lt-article">
+
+        <div class="hero">
+          <div class="hero-band">
+            <div class="hero-kicker">Module 1 · LLM Training Pipeline · Lesson 02</div>
+            <h1>Transformer Architecture</h1>
+            <div class="hero-sub">One sentence in, the next word out — just how is that middle “building block” assembled?</div>
+            <div class="hero-en">Transformer Architecture · attention, FFN and residuals assembled into a block you can stack 100 deep</div>
+          </div>
+          <div class="hero-body">
+            <div class="co co-intuition"><span class="co-tag">In a nutshell</span><p>The core formula of a Transformer is just one sentence: <strong>each position’s token takes a “look” at every position, weights them by relevance, and mixes what it sees into its own representation</strong>. Who it looks at, and how strongly, is learned from data.</p></div>
+            <div class="co co-note"><span class="co-tag">Prerequisites</span><p>The vectors, softmax, and LayerNorm from last lesson’s <a href="m1-01-basics.html">Building Blocks</a> — we use them right away here.</p></div>
+            <div class="co co-analogy"><span class="co-tag">Think of it like</span><p>A room full of people in a meeting: each person (position) first writes down their question (query), then listens for whose topic relates to theirs (key); when a relevant person speaks they listen more carefully and jot down what they heard (value). After the meeting the notes update one round — that is “one layer.”</p></div>
+          </div>
+        </div>
+
+        <h2>First, the big picture: from a sentence to “the next word”</h2>
+        <p>A decoder-only Transformer (GPT and Llama belong to this family) has just one main road:</p>
+        <p class="mono small" style="line-height:2.2">
+          <span class="pill">Text</span> → tokenize → <span class="pill">token ids</span> → embedding lookup → <span class="pill">N × Transformer blocks</span> → LM head → <span class="pill">softmax</span> → next-word probabilities
+        </p>
+        <p>The <strong>Transformer block</strong> is the only part stacked repeatedly, and it does just two real jobs: <strong>attention</strong> (mixing other tokens’ information in) and the <strong>FFN / feed-forward network</strong> (processing the mixed-in information). All the “trim” outside those two (residuals, normalization) exists to let this channel stack deep and train stably.</p>
+        <p>Take a hands-on walk down this road first; click each step to see what it does:</p>
+
+        <div class="widget" id="w1">
+          <div class="w-head"><span class="w-label">Interactive · walk the forward pass</span><span class="w-note">Click “Next” or auto-play</span></div>
+          <div class="w-body"></div>
+          <div class="w-foot">How to read: <b>only the “block” repeats along the whole chain</b>. A 7B model is this chain ×32 layers, with almost all parameters living inside the blocks.</div>
+        </div>
+
+        <h2>Attention: this step “sees”</h2>
+        <p>Multiply each position’s vector \( \mathbf{x}_i \) by three learned matrices to get three things:</p>
+        <ul>
+          <li><strong>Query \( \mathbf{q}_i \)</strong>: what <em>my position wants to find</em>;</li>
+          <li><strong>Key \( \mathbf{k}_j \)</strong>: the tag <em>by which my position can be found</em>;</li>
+          <li><strong>Value \( \mathbf{v}_j \)</strong>: the content <em>my position hands over once it is picked</em>.</li>
+        </ul>
+        <p>Then score every pair: the larger the dot product of a query and a key, the more “what you’re after is exactly what I have.” Softmax the scores into attention weights (each row sums to 1), then use the weights for a weighted sum over all values:</p>
+        \[ \mathrm{Attention}(Q,K,V)=\mathrm{softmax}\!\left(\frac{QK^\top}{\sqrt{d_k}}\right)V \]
+        <div class="co co-math"><span class="co-tag">Why divide by √d_k</span><p>The variance of a dot product grows linearly with the dimension \( d_k \); once the scores are large, softmax “saturates” — the max approaches 1, everything else approaches 0, and gradients almost vanish. Dividing by \( \sqrt{d_k} \) pulls the variance back near 1 so softmax works in its “sensitive zone.” In the experiment below you can turn it off by hand and see the consequences.</p></div>
+        <p>One more constraint: the <strong>causal mask</strong>. When generating the t-th token the future has not happened yet, so position t can only see t and earlier — set the scores of future positions to \( -\infty \) and softmax turns them into 0 (“covering the cells on the right with a sticker”).</p>
+
+        <div class="widget" id="w2">
+          <div class="w-head"><span class="w-label">Interactive · attention-matrix lab</span><span class="w-note">Drag the slider · hover any row to see at whom it “looks”</span></div>
+          <div class="w-body"></div>
+          <div class="w-foot">How to read: <b>each row is one position’s allocation of attention “across the room”</b> — the brighter the color, the more weight; hover a row and the panel below breaks out the few positions it focuses on most.</div>
+        </div>
+
+        <details class="reveal">
+          <summary>Take a guess: if you remove the “causal mask” from the matrix above, what happens when the model generates?</summary>
+          <p>Remove the causal mask and, during training, the model can “peek” at the answer (the true next token is right in front of it), so loss drops near 0 — looks perfect. But at inference the future simply does not exist (it has not been generated), the model has no idea how to continue, and it collapses outright. That is why, beyond scaling the weights, <strong>the mask itself is the definition of the very phrase “language model”</strong>.</p>
+        </details>
+
+        <h2>Working the matrices out (small enough to do by hand)</h2>
+        <p>The formulas are full of matrices and look scary at first. But shrink the dimensions to 3 tokens of 2 dimensions each and “attention” is just a few multiplications plus one softmax. Below we walk it through by hand with the three words “I / love / you”:</p>
+
+        <div class="widget" id="w3">
+          <div class="w-head"><span class="w-label">Interactive · attention in four steps</span><span class="w-note">Step through · numbers are a simplified example</span></div>
+          <div class="w-body"></div>
+          <div class="w-foot">How to read: <b>the four steps are “score → scale → normalize → fetch content”</b>. A real model differs only in that 1 token becomes a vector thousands of dimensions wide and a dozen rows become tens of thousands.</div>
+        </div>
+
+        <h2>Multi-head: “looking” at several relations at once</h2>
+        <p>One set of Q/K/V can learn only one kind of “look” — the previous token, the sentence’s subject, a matching parenthesis… all need looking at. So split \( d_{model} \) into \( h \) parts, each learning its own Q/K/V and computing \( h \) attentions in parallel (<strong>head</strong>, each with \( d_k = d_{model}/h \)), then concatenate and pass through an output projection:</p>
+        \[ \mathrm{MHA}(X)=\bigl[\mathrm{head}_1;\dots;\mathrm{head}_h\bigr]W_O \]
+        <p>Empirically: some heads fix on the previous token (previous-token heads), some on syntactic structure, some on distant entities — nobody designed this explicitly; it all grew out of the data. Multi-head also has a neat cost balance: because each of the \( h \) heads has a smaller \( d_k \), total compute is about the same as a single head.</p>
+
+        <h2>The remaining parts in the block: FFN, residuals, normalization</h2>
+        <p>The <strong>FFN (feed-forward network)</strong> “processes” each vector independently, position by position: expand about 4× → activate → project back down. Attention handles “communication”; the FFN handles “digestion” — widely regarded as the main knowledge store.</p>
+        <p><strong>Residual connections</strong> add the sublayer input \( X \) straight back to the output \( X+Z \): “edit” rather than “rewrite” becomes the default stance, and gradients can travel along the addition path straight down to the bottom layers — the physical basis for stacking 100 layers without falling apart.</p>
+        <p><strong>Normalization</strong> recalibrates the scale of each row’s vector at every step. Modern blocks generally use the <strong>Pre-Norm</strong> layout (normalize first, then enter the sublayer), which trains far more easily than the original paper’s Post-Norm.</p>
+        <div class="co co-pitfall"><span class="co-tag">Common pitfall</span><p>“I’m citing the Transformer paper, so attention-then-FFN is all there is” — but a layout detail (where Pre/Post-Norm goes) flips the fate in the paper: in the Post-Norm era everyone needed thousands of steps of learning-rate warmup to train stably; once Pre-Norm spread, the stability bar dropped a whole notch.</p></div>
+        <p>Assemble all these parts back into one block and repeat it N times — <strong>that is everything</strong>:</p>
+        <pre><code>One Transformer block (Pre-Norm, decoder-only):
+  X = X + multi_head_attention( LayerNorm(X) · causal_mask )
+  X = X + FFN( LayerNorm(X) )
+After stacking N blocks:
+  logits = LM_head( LayerNorm(X) )
+  probs  = softmax(logits)       # probability distribution over the next word</code></pre>
+
+        <details class="reveal">
+          <summary>Take a guess: in a block like this, where do the parameters go? Attention or FFN?</summary>
+          <p>Counting with \( d_{model}=d \) and an FFN hidden layer of \( 4d \): attention’s four projections cost about \( 4d^2 \) parameters, and the FFN’s two matrices about \( 8d^2 \) — <strong>the FFN is roughly twice attention</strong>. Tune it by hand below:</p>
+        </details>
+
+        <div class="widget" id="w4">
+          <div class="w-head"><span class="w-label">Interactive · parameter-distribution calculator</span><span class="w-note">Drag the sliders to see where the parameters go</span></div>
+          <div class="w-body"></div>
+          <div class="w-foot">How to read: <b>the FFN eats about 2/3 of each layer’s parameters</b>; with a large vocabulary the embedding table is itself a big block (some models tie the output head to the embedding to save parameters).</div>
+        </div>
+
+        <h2>In production: these parts in real models</h2>
+        <p>Mapping this lesson’s parts onto the mainstream open models of 2024–2026 (the Llama/GPT family, Qwen, DeepSeek, etc.), the recipe turns out to be highly uniform:</p>
+        <table class="tbl">
+          <tr><th>Component</th><th>Mainstream approach</th><th>Why</th></tr>
+          <tr><td>Layout</td><td>Pre-Norm (normalize first, then the sublayer)</td><td>deep networks train easily; barely any need to fine-tune the warmup schedule</td></tr>
+          <tr><td>Attention</td><td>causal multi-head + RoPE positional encoding; often GQA (several queries share one set of KV)</td><td>at inference the KV cache is the memory hog, and GQA shrinks it several-fold</td></tr>
+          <tr><td>Implementation</td><td>IO-aware kernels like FlashAttention</td><td>not one word of the semantics changes; it only reorders the computation to speed up and save memory (see <a href="m1-03-attention.html">Attention Variants</a>)</td></tr>
+          <tr><td>FFN</td><td>gated variants (SwiGLU etc.): two branches multiplied</td><td>better quality at the same parameter count; already a de facto standard</td></tr>
+          <tr><td>Normalization</td><td>RMSNorm (drop the mean-subtraction step)</td><td>cheaper, with no significant loss in quality</td></tr>
+          <tr><td>Output head</td><td>weight-tied to the embedding matrix</td><td>saves a big block of parameters under a large vocabulary</td></tr>
+        </table>
+        <div class="co co-prod"><span class="co-tag">In production</span><p>In real training not a single layer changes; what changes is entirely the <b>system</b>: parallel sharding, activation recomputation, mixed precision, KV-cache management. The next lesson covers the “who can see whom” variants, and Lesson 6 covers how thousands of GPUs run this one layer all at once.</p></div>
+
+        <div class="recap">
+          <h3>Key takeaways</h3>
+          <ul>
+            <li>Backbone: embedding → N × blocks → LM head; <strong>block = attention + FFN + residual + normalization</strong>, everything else is packaging.</li>
+            <li>Attention is soft retrieval: Q asks, K answers “how well do they match,” softmax yields weights, and a weighted sum fetches V; divide by √d_k to prevent saturation.</li>
+            <li>The causal mask drives future scores to 0 — “seeing only the past” is the definition of a language model, not an option.</li>
+            <li>Multi-head is several parallel ways of “looking”; each head’s d_k is smaller, so compute barely rises.</li>
+            <li>The FFN holds about 2/3 of each layer’s parameters and is the main knowledge store; residuals make deep networks trainable, and Pre-Norm is the default.</li>
+            <li>Modern recipe: RoPE + GQA + SwiGLU + RMSNorm + FlashAttention.</li>
+          </ul>
+        </div>
+
+        <div class="quiz" id="q1">
+          <div class="w-head"><span class="w-label">Self-check · 3 questions</span></div>
+          <div class="w-body"></div>
+        </div>
+
+      </article>
+      <aside class="lt-toc" id="lt-toc"></aside>
+    </div>
+    <nav class="lt-pager" id="lt-pager"></nav>
+  </main>
+</div>
+<script src="../../assets/katex/katex.min.js"></script>
+<script src="../../assets/katex/auto-render.min.js"></script>
+<script src="../../assets/course.js"></script>
+<script>
+/* ============ w1 Walk the forward pass ============ */
+(function () {
+  function flow(list) {
+    return list.map(function (x, i) {
+      return (i ? '<span class="muted"> → </span>' : '') + '<span class="pill">' + x + '</span>';
+    }).join('');
+  }
+  LT.stepper('w1', {
+    title: '',
+    steps: [
+      { label: '① text → tokens', html: '<p>A sentence (“the cat is sleeping”) is first cut by the tokenizer into tokens, then swapped for integer ids. This step knows nothing about the model — it is pure table lookup.</p>' + '<p class="mono small">' + flow(['cat', 'is', 'sleeping']) + ' → ' + flow(['18492', '1034', '6528']) + '</p>' },
+      { label: '② id → vectors', render: function (st) { st.innerHTML = '<p>Each id pulls a row of the embedding table (say 4096 dimensions). Words of similar meaning learn similar vectors — it is a “learnable dictionary.”</p><p class="mono small">' + flow(['18492', '1034', '6528']) + ' → ' + flow(['vec₁', 'vec₂', 'vec₃']) + '</p>'; } },
+      { label: '③ enter the block: first “look”', render: function (st) { st.innerHTML = '<p>The three vectors enter layer 1’s attention: each position computes its own Q/K/V, and after the weighted mix each position now carries “the information in the context relevant to me.”</p><p class="muted small">For example, the representation of “sleeping” now has “cat” mixed into it — “who is sleeping” gets encoded.</p>'; } },
+      { label: '④ then “think”: FFN', render: function (st) { st.innerHTML = '<p>Each position’s vector goes through the FFN for independent processing: ×4 up → activate → back down. Attention communicates; the FFN digests and stores.</p>'; } },
+      { label: '⑤ repeat N layers', render: function (st) { st.innerHTML = '<p>Pack ③④ into a “block” and stack it N times (a 7B model, about 32 layers). Information abstracts layer by layer: from word form → syntax → meaning → knowledge.</p><p class="muted small">Note: every layer still keeps a residual channel — the original information can “cut straight” to any depth.</p>'; } },
+      { label: '⑥ output: the next word', render: function (st) { st.innerHTML = '<p>The last layer’s vector (only the last position is read) goes through the LM head → softmax to get a probability distribution over the whole vocabulary, and the next word is sampled. Append the new word and repeat the whole chain — that is “generation.”</p><p class="mono small">P(next word) = softmax(W·x<sub>last</sub>), e.g. <span class="pill">sleeping 0.31</span> <span class="pill">nap 0.12</span> <span class="pill">dream 0.08</span> …</p>'; } }
+    ]
+  });
+})();
+
+/* ============ w2 Attention-matrix lab ============ */
+LT.widget('w2', function (root) {
+  var body = root.querySelector('.w-body');
+  var TOKS = ['the', 'cat', 'sat', 'on', 'the', 'mat', 'and', 'then', 'it', 'slept'];
+  var N = TOKS.length, D = 8;
+  var rnd = LT.rng(20260701);
+  var V = [], i, j;
+  for (i = 0; i < N; i++) { var v = []; for (j = 0; j < D; j++) v.push(LT.gauss(rnd)); V.push(v); }
+  function attentionMatrix(scaleOn, maskOn) {
+    var sc = scaleOn ? Math.sqrt(D) : 1, W = [];
+    for (i = 0; i < N; i++) {
+      var row = [];
+      for (j = 0; j < N; j++) {
+        if (maskOn && j > i) { row.push(0); continue; }
+        var d = 0; for (var k = 0; k < D; k++) d += V[i][k] * V[j][k];
+        row.push(d / sc);
+      }
+      var m = -1 / 0, ex = row.map(function (x) { m = Math.max(m, x); return x; });
+      var s = 0, xs = row.map(function (x) { var e = Math.exp(x - m); s += e; return e; });
+      W.push(xs.map(function (e) { return e / s; }));
+    }
+    return W;
+  }
+  var maskOn = 1, scaleOn = 1;
+  var segMask = LT.seg(['causal mask: on', 'off'], { onchange: function (v) { maskOn = (v === 0) ? 1 : 0; render(); } });
+  var segScale = LT.seg(['scaling: on (÷√d)', 'off'], { onchange: function (v) { scaleOn = (v === 0) ? 1 : 0; render(); } });
+  var ctlRow = LT.h('div', { class: 'flexrow', style: { marginBottom: '10px' } }, segMask.el, segScale.el);
+  body.appendChild(ctlRow);
+  var gridHost = LT.h('div'); body.appendChild(gridHost);
+  var readout = LT.h('div', { class: 'small muted', style: { marginTop: '8px' } }); body.appendChild(readout);
+  var barsHost = LT.h('div'); body.appendChild(barsHost);
+  var g = LT.makeGrid(gridHost, { r: N, c: N, rowLab: TOKS, colLab: TOKS });
+  function hue(a) { return 'color-mix(in srgb, var(--hue) ' + Math.round(6 + a * 220) + '%, var(--panel-2))'; }
+  function render() {
+    var W = attentionMatrix(!!scaleOn, !!maskOn);
+    var maxW = 0;
+    for (i = 0; i < N; i++) for (j = 0; j < N; j++) {
+      var a = W[i][j]; maxW = Math.max(maxW, a);
+      var cell = g.cells[i][j];
+      cell.style.background = hue(a);
+      cell.title = TOKS[i] + ' → ' + TOKS[j] + ': ' + (a * 100).toFixed(1) + '%';
+    }
+    readout.innerHTML = 'Current mode: ' + (maskOn ? 'causal mask on (sees only the past)' : 'no mask (all visible)') + ' · ' + (scaleOn ? 'scaled ÷√8' : 'unscaled') +
+      ' | max weight in the grid <b style="color:var(--hue)">' + (maxW * 100).toFixed(1) + '%</b>' +
+      (scaleOn ? ' (flatter distribution, healthier gradients)' : ' (softmax saturated: the max nears 1, the rest near 0)');
+    hookRows(W);
+    showRow(4, W);
+  }
+  var cellHandlers = [];
+  function hookRows(W) {
+    for (i = 0; i < N; i++) (function (ri) {
+      for (j = 0; j < N; j++) (function (cj) {
+        var cell = g.cells[ri][cj];
+        if (cell._hooked) return; cell._hooked = true;
+        cell.addEventListener('mouseenter', function () { showRow(ri, W); });
+      })(j);
+    })(i);
+  }
+  function showRow(ri, W) {
+    var row = W[ri], order = row.map(function (a, jj) { return [a, jj]; }).sort(function (a, b) { return b[0] - a[0]; }).slice(0, 4);
+    barsHost.innerHTML = '';
+    var wrap = LT.h('div');
+    wrap.appendChild(LT.h('div', { class: 'small', style: { margin: '6px 0 2px' } }, 'Position “' + TOKS[ri] + '” looks at whom (top 4 attention weights):'));
+    var hb = LT.h('div', { class: 'hbars' });
+    order.forEach(function (o) {
+      hb.appendChild(LT.h('div', { class: 'hb' },
+        LT.h('span', null, '“' + TOKS[o[1]] + '”' + (o[1] === ri ? ' (itself)' : '')),
+        LT.h('i', { style: { width: (o[0] * 100).toFixed(1) + '%' } }),
+        LT.h('b', null, (o[0] * 100).toFixed(1) + '%')));
+    });
+    wrap.appendChild(hb);
+    barsHost.appendChild(wrap);
+    // highlight the row
+    for (var jj2 = 0; jj2 < N; jj2++) g.cells[ri][jj2].style.outline = '1px solid var(--hue)';
+    setTimeout(function () {
+      for (var jj3 = 0; jj3 < N; jj3++) g.cells[ri][jj3].style.outline = '';
+    }, 1200);
+  }
+  render();
+});
+
+/* ============ w3 Attention in four steps ============ */
+(function () {
+  var TOKS = ['I', 'love', 'you'];
+  var Q = [[1, 0], [0, 1], [1, 1]];
+  var K = [[1, 0], [0, 1], [1, 1]];
+  var Vv = [[1, 0], [0, 1], [1, 1]];
+  var dk = 2;
+  function mat(A, B) {
+    var C = [];
+    for (var i = 0; i < A.length; i++) { C.push([]); for (var j = 0; j < B[0].length; j++) { var s = 0; for (var k = 0; k < B.length; k++) s += A[i][k] * B[k][j]; C[i].push(s); } }
+    return C;
+  }
+  function transpose(A) { return A[0].map(function (_, j) { return A.map(function (r) { return r[j]; }); }); }
+  var S = mat(Q, transpose(K));                       // 3×3 raw scores
+  var Ss = S.map(function (r) { return r.map(function (x) { return x / Math.sqrt(dk); }); });
+  var P = Ss.map(function (r) { return LT.softmax(r, 1); });
+  var O = mat(P, Vv);
+  function tbl(A, fmt, colHead) {
+    var t = '<table class="tbl"><tr><th></th>' + TOKS.map(function (t2) { return '<th class="num">' + t2 + '</th>'; }).join('') + (colHead ? '<th>' + colHead + '</th>' : '') + '</tr>';
+    for (var i = 0; i < A.length; i++) {
+      t += '<tr><th class="num">' + TOKS[i] + '</th>' + A[i].map(function (x) { return '<td class="num">' + fmt(x) + '</td>'; }).join('') + '</tr>';
+    }
+    return t + '</table>';
+  }
+  var steps = [
+    { label: '① score: Q · Kᵀ', render: function (st) {
+      st.innerHTML = '<p>Each query is dotted with each key — how well “what you seek” matches “what I have.” Here we assume \\( \\mathbf{q}=\\mathbf{k}=\\mathbf{v} \\), just to keep the numbers readable.</p>' + tbl(S, function (x) { return LT.fmt(x, 0); });
+    }},
+    { label: '② scale: ÷ √d_k', render: function (st) {
+      st.innerHTML = '<p>Divide by \\( \\sqrt{d_k}=\\sqrt{2}\\approx1.41 \\) to pull the scores back into softmax’s “sensitive zone.”</p>' + tbl(Ss, function (x) { return LT.fmt(x, 2); });
+    }},
+    { label: '③ normalize: softmax per row', render: function (st) {
+      st.innerHTML = '<p>Each row goes through softmax and becomes “the weights for looking at each position,” with row-sum = 1.<br><span class="muted">(No causal mask here: all three rows can see the whole grid. In real generation rows 2 and 3 would have their right side masked off.)</span></p>' + tbl(P, function (x) { return LT.fmt(x, 2); });
+    }},
+    { label: '④ fetch: weights · V', render: function (st) {
+      st.innerHTML = '<p>Use the weights for a weighted sum over all values. Look at row 1: the new representation of “I” ≈ 0.35×v₁ + 0.27×v₂ + 0.37×v₃ — <b>each position’s new vector is a weighted mix of what the whole grid holds</b>.</p>' + tbl(O, function (x) { return LT.fmt(x, 2); });
+    }}
+  ];
+  LT.stepper('w3', { steps: steps });
+})();
+
+/* ============ w4 Parameter-distribution calculator ============ */
+LT.widget('w4', function (root) {
+  var body = root.querySelector('.w-body');
+  var dS = LT.range({ label: 'd_model (vector dimension)', min: 1024, max: 8192, step: 256, value: 4096, fmt: function (v) { return LT.fmt(v, 0); }, oninput: draw });
+  var lS = LT.range({ label: 'layers N', min: 12, max: 80, step: 2, value: 32, fmt: function (v) { return LT.fmt(v, 0); }, oninput: draw });
+  var vS = LT.range({ label: 'vocabulary size', min: 32000, max: 256000, step: 8000, value: 128000, fmt: function (v) { return (v / 1000) + 'k'; }, oninput: draw });
+  body.appendChild(dS.el); body.appendChild(lS.el); body.appendChild(vS.el);
+  var host = LT.h('div'); body.appendChild(host);
+  var readout = LT.h('div', { class: 'small muted', style: { marginTop: '6px' } }); body.appendChild(readout);
+  function draw() {
+    var d = dS.value(), L = lS.value(), vocab = vS.value();
+    var attn = 4 * d * d * L;          // QKVO
+    var ffn = 8 * d * d * L;           // 4d expansion
+    var emb = vocab * d;               // embedding (tied with the output head)
+    var total = attn + ffn + emb;
+    var items = [
+      { k: 'attention (per layer QKVO ≈ 4d²)', v: attn },
+      { k: 'FFN (per layer ≈ 8d²)', v: ffn },
+      { k: 'embedding table (vocab × d, tied with the output head)', v: emb }
+    ];
+    host.innerHTML = '';
+    var hb = LT.h('div', { class: 'hbars' });
+    items.forEach(function (it) {
+      var pctv = it.v / total * 100;
+      hb.appendChild(LT.h('div', { class: 'hb' },
+        LT.h('span', { class: 'small' }, it.k),
+        LT.h('i', { style: { width: pctv.toFixed(1) + '%' } }),
+        LT.h('b', null, (it.v / 1e9).toFixed(2) + ' B (' + pctv.toFixed(0) + '%)')));
+    });
+    host.appendChild(hb);
+    readout.innerHTML = 'Total parameters ≈ <b style="color:var(--hue)">' + (total / 1e9).toFixed(2) + ' B</b> (= ' + (total / 1e6).toFixed(0) + ' M).' +
+      ' Per layer: attention ' + (4 * d * d / 1e6).toFixed(1) + 'M, FFN ' + (8 * d * d / 1e6).toFixed(1) + 'M — the FFN is twice attention.';
+  }
+  draw();
+});
+
+/* ============ Self-check ============ */
+LT.quiz('q1', { questions: [
+  { q: 'Why divide the scores by \\( \\sqrt{d_k} \\) in attention?', opts: ['To make the matrices smaller and save memory', 'To keep the dot product from growing with dimension and saturating softmax, which kills gradients', 'So attention weights cannot be negative'], a: 1,
+    why: 'A dot product’s variance scales with the dimension d_k; oversized scores push softmax into saturation (one 1, the rest 0) and gradients vanish. Dividing by √d_k normalizes the variance back to about 1.' },
+  { q: 'What is the most common way to implement the causal mask?', opts: ['Delete the future positions’ outputs outright', 'Set the scores of future positions to −∞ before softmax', 'Use two sets of weights during training'], a: 1,
+    why: 'Setting the score to −∞ makes the weight exactly 0 after softmax — the future positions are zeroed out “gently,” while the other positions still normalize normally.' },
+  { q: 'What does the “multi” in multi-head attention mainly bring?', opts: ['More parameters and stronger expressiveness (each head has its own Q/K/V and can learn a different relation)', 'Faster inference', 'Less KV-cache memory'], a: 0,
+    why: 'Each head learns one way of “looking” in its own subspace (previous token, syntax, long range…), and the concatenation mixes into a richer representation; and because each head’s d_k shrinks, total compute is little different from a single head. Saving KV cache is GQA/MQA’s job, not multi-head’s intent.' }
+]});
+</script>
+</body>
+</html>

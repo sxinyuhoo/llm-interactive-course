@@ -12,10 +12,16 @@ const EDGE = '/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge';
 const args = process.argv.slice(2);
 let files = [];
 if (!args.length || args[0] === 'all') {
-  const walk = d => fs.readdirSync(path.join(ROOT, d)).filter(f => f.endsWith('.html')).map(f => path.join(ROOT, d, f));
-  files = [...walk('topics'), ...walk('quizzes')];
-  if (fs.existsSync(path.join(ROOT, 'glossary'))) files.push(...walk('glossary'));
+  const walk = d => fs.existsSync(path.join(ROOT, d)) ? fs.readdirSync(path.join(ROOT, d)).filter(f => f.endsWith('.html')).map(f => path.join(ROOT, d, f)) : [];
+  files = [...walk('topics'), ...walk('quizzes'), ...walk('glossary'), ...walk('en/topics'), ...walk('en/quizzes'), ...walk('en/glossary')];
   files.push(path.join(ROOT, 'index.html'));
+  if (fs.existsSync(path.join(ROOT, 'en/index.html'))) files.push(path.join(ROOT, 'en/index.html'));
+} else if (args[0] === 'zh') {
+  const walk = d => fs.existsSync(path.join(ROOT, d)) ? fs.readdirSync(path.join(ROOT, d)).filter(f => f.endsWith('.html')).map(f => path.join(ROOT, d, f)) : [];
+  files = [...walk('topics'), ...walk('quizzes'), ...walk('glossary'), path.join(ROOT, 'index.html')];
+} else if (args[0] === 'en') {
+  const walk = d => fs.existsSync(path.join(ROOT, d)) ? fs.readdirSync(path.join(ROOT, d)).filter(f => f.endsWith('.html')).map(f => path.join(ROOT, d, f)) : [];
+  files = [...walk('en/topics'), ...walk('en/quizzes'), ...walk('en/glossary'), path.join(ROOT, 'en/index.html')];
 } else files = args.map(a => path.resolve(a));
 
 let bad = 0, totalReady = 0, totalWid = 0;

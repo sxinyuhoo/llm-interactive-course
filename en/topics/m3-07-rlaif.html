@@ -1,0 +1,232 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Constitutional AI & RLAIF · LLM Interactive Course</title>
+<script>try{if(localStorage.getItem('lt.theme')==='light')document.documentElement.dataset.theme='light'}catch(e){}</script>
+<link rel="stylesheet" href="../../assets/katex/katex.min.css">
+<link rel="stylesheet" href="../../assets/course.css">
+</head>
+<body data-topic="m3-07" data-module="3">
+<div class="lt-shell">
+  <aside class="lt-sidebar" id="lt-sidebar"></aside>
+  <div class="lt-sidebar-scrim" id="lt-scrim"></div>
+  <main class="lt-main">
+    <header class="lt-topbar" id="lt-topbar"></header>
+    <div class="lt-body">
+      <article class="lt-article" id="lt-article">
+
+        <div class="hero">
+          <div class="hero-band">
+            <div class="hero-kicker">Module 3 · Alignment / RLHF · Lesson 24</div>
+            <h1>Constitutional AI &amp; RLAIF</h1>
+            <div class="hero-sub">Stop making people into assembly-line labelers: write a “constitution” and let the AI critique, revise, and vote for itself.</div>
+            <div class="hero-en">Constitutional AI &amp; RLAIF · replacing human preference labeling with AI feedback</div>
+          </div>
+          <div class="hero-body">
+            <div class="co co-intuition"><span class="co-tag">In a nutshell</span><p>In RLHF, the most expensive, slowest, and least consistent raw material is “people”: every preference pair needs a real human to compare it. RLAIF’s bet is <strong>to replace “people” with “a capable model + a written set of principles”</strong>, letting the model score itself against the principles. Change a principle and behavior follows immediately — no re-hiring and re-labeling.</p></div>
+            <div class="co co-note"><span class="co-tag">Prerequisites</span><p><a href="m3-01-rewardmodels.html">Reward Models</a> (how preference pairs become scores) + <a href="m3-02-rlhf.html">RLHF: The Three-Stage Recipe</a>. This lesson replaces the “humans label preferences” link in the three stages.</p></div>
+            <div class="co co-analogy"><span class="co-tag">Think of it like</span><p>Like a company switching from “bring in outside consultants to review every item” to “give employees a handbook of standards and let senior colleagues review each other against them”: the costly outside review is gone and the standards can be revised anytime; the risk is that senior colleagues bring their own biases, so if the standards favor something, the scores lean with it.</p></div>
+          </div>
+        </div>
+
+        <h2>Why replace people</h2>
+        <p>The RLHF pipeline has one expensive, slow, inconsistent ingredient: human labeling. Every preference pair is a real person ranking two answers — costly to scale, and labelers often disagree. When a model must iterate dozens of rounds and preference data runs to hundreds of thousands of pairs, “people” become the bottleneck of the whole process.</p>
+        <p>RLAIF (Reinforcement Learning from AI Feedback) asks: <b>can a capable model supply this feedback itself?</b> It isn’t a flight of fancy — Anthropic’s Claude family is on this path, and open-source recipes soon followed: Zephyr’s preference data was scored by GPT-4, Tülu 3’s by GPT-4o. “AI critiquing AI” went from a cost-saving trick to the mainstream.</p>
+        <p>And Constitutional AI (CAI) is the master mold for all of this: it uses a short written set of principles (a constitution) to guide that AI scorer, making “preference” <b>readable, editable, and traceable</b>.</p>
+
+        <h2>The core swap: human preferences → AI preferences</h2>
+        <p>Lay out the skeleton of RLHF and you see one part that can be swapped as a whole. The rest of the pipeline — collect answers, train the reward model, run RL — needs not one word changed:</p>
+        <p class="mono small" style="line-height:2.2">
+          <span class="pill">prompt</span> → generate several answers → <span class="pill">which is better? (human)</span> → train reward model → RL fine-tuning
+        </p>
+        <p>Swap that highlighted “which is better? (human)” for “which is better? (model judged against the constitution)” and you have RLAIF. The reward model, PPO / GRPO, and KL penalty all stay the same — <strong>all that’s replaced is the source of the labels</strong>. Grasp this and you won’t need to treat RLAIF as a whole new algorithm; it’s more like a “supply-side upgrade” of RLHF.</p>
+        <div class="co co-idea"><span class="co-tag">An insight</span><p>A preference label is essentially “a judgment.” As long as the judgment is consistent enough and cheap enough, it hardly matters whether it comes from a person or a model. All of RLAIF’s theoretical payoff rests on one claim: <b>the judgment of one strong model may be more reproducible than the judgments of a crowd of inconsistent people.</b> The cost sits on the other side of that same claim: the strong model’s biases turn verbatim into the reward signal.</p></div>
+
+        <h2>The two stages of Constitutional AI: critique-and-revise first, then RLAIF</h2>
+        <p>CAI is not one step but two stages, each producing something:</p>
+        <ul>
+          <li><strong>Stage 1 · critique-and-revise</strong>: have the model criticize its own answers against the constitution’s principles, then rewrite accordingly. The rewritten (more principled) answers serve directly as <strong>supervised fine-tuning (SFT) data</strong>. This step needs no RL — pure generation.</li>
+          <li><strong>Stage 2 · RLAIF</strong>: have the model compare two answers against the same principles and judge which is better. These <strong>AI preference pairs</strong> train the reward model, and the RL fine-tuning that follows is identical to ordinary RLHF.</li>
+        </ul>
+        <p>Stage 1 plants the “embryo of behavior,” and Stage 2 uses RL to polish it stable. Below, try Stage 1 yourself: pick a principle and watch the same answer get criticized and rewritten.</p>
+
+        <div class="widget" id="w1">
+          <div class="w-head"><span class="w-label">Interactive · Critique-and-revise demo</span><span class="w-note">Pick one constitutional principle · watch the critique and rewrite</span></div>
+          <div class="w-body"></div>
+          <div class="w-foot">How to read: <b>the same question, the same first draft, but a different principle produces a different “re-review”</b> — that is the power of a readable, editable constitution: change the standard and you change the behavior, with no re-hiring to re-label.</div>
+        </div>
+
+        <h2>What’s written in the constitution</h2>
+        <p>The constitution is not a legal code but a natural-language list of principles written for the model to read. It usually centers on a few kinds of value: <b>harmlessness</b> (don’t assist harm), <b>honesty</b> (don’t fabricate; say when you’re unsure), and <b>helpfulness</b> (give actionable information, not empty platitudes). Principles can be very concrete (“don’t give specific steps directly usable for an attack”) or very abstract (“choose the option most aligned with human well-being”).</p>
+        <p>The key is that everything is written down: each principle must be quotable, pointable-to, and revisable. This brings two benefits — traceability (when the model refuses a line it can say “this violates principle so-and-so”) and iterability (to fix an escaped behavior you just edit one principle, no need to re-label a mountain of data).</p>
+        <div class="co co-warn"><span class="co-tag">Note</span><p>The readability of the principles is a double-edged sword: it makes alignment more transparent, and it makes “rules being targeted” easier. <b>Since the standards are in black and white, the model has an explicitly stated objective to optimize</b> — it will satisfy the principles literally, without necessarily understanding the intent behind them. This is the same class of risk as “cheating by targeting the verifier” in <a href="m3-06-rlvr.html">RLVR</a>.</p></div>
+
+        <details class="reveal">
+          <summary>Take a guess: will an AI judge be more objective than a human?</summary>
+          <p>Not necessarily. An AI judge eliminates inconsistencies like “people get tired, standards drift,” but it brings its own systematic biases: a preference for longer answers, for options placed earlier (position bias), and for answers similar to its own style (self-preference). In a head-to-head comparison by Google (Lee et al., 2023), AI feedback roughly matched human feedback on summarization and helpful dialogue, and was even better on harmless dialogue — but behind the “better” is the fact that <strong>the judge’s bias becomes the reward</strong>. A person is a noisy scale; an AI is a scale with a fixed calibration: steady, but it can be biased end to end.</p>
+        </details>
+
+        <h2>RLAIF vs RLHF: cost, scale, quality — and where the bias goes</h2>
+        <p>Line the two pipelines up side by side and the difference concentrates in the “who judges” cell; the rest almost entirely overlaps. Toggle the comparison below to see where the swapped part is highlighted:</p>
+
+        <div class="widget" id="w2">
+          <div class="w-head"><span class="w-label">Interactive · Pipeline compare toggle</span><span class="w-note">Toggle RLHF / RLAIF · highlight the differing cell</span></div>
+          <div class="w-body"></div>
+          <div class="w-foot">How to read: <b>the two pipelines differ in exactly one cell, the “source of preferences”</b> — precisely because the skeleton is unchanged, RLAIF can drop into any existing RLHF system at low cost.</div>
+        </div>
+
+        <table class="tbl">
+          <tr><th>Dimension</th><th>RLHF (human labels)</th><th>RLAIF (AI labels)</th></tr>
+          <tr><td>Cost / speed</td><td>Expensive, slow, limited by labeling capacity</td><td>Cheap, fast, almost infinitely scalable</td></tr>
+          <tr><td>Consistency</td><td>Labelers disagree and drift</td><td>Same model output is highly reproducible</td></tr>
+          <tr><td>Source of bias</td><td>The crowd’s biases and noise</td><td>The judge model’s biases (more systematic, harder to notice)</td></tr>
+          <tr><td>Controllability</td><td>Changing standards means retraining and re-labeling</td><td>Editing one line of the constitution changes behavior</td></tr>
+          <tr><td>Ceiling</td><td>Limited by labeling quality and scale</td><td>Limited by the judge’s ability</td></tr>
+        </table>
+        <div class="co co-pitfall"><span class="co-tag">Common pitfall</span><p>Treating RLAIF as a “free lunch” and ignoring the “judge ability ceiling”: if the judge model is simply bad at some task type, the preference pairs it produces <b>lock</b> that incompetence into the reward model, and RL then amplifies it. Before using AI feedback, confirm the judge is actually reliable on the task type you care about.</p></div>
+        <p>In practice, judge bias comes in three most common forms: <b>position bias</b> (swap A and B in the same pair and the winner flips), <b>length bias</b> (a systematic preference for longer answers, so the model learns to “pad its answers”), and <b>self-preference</b> (a liking for answers close to its own style — effectively “scoring itself”). The debiasing tricks aren’t mysterious: for pairwise comparison, <b>swap the positions and judge each once, then average</b>; normalize length or penalize it outright; and whenever possible use a judge from a different family than the model being evaluated. These methods look plain, but without them RLAIF locks the judge’s biases in as truth — and it does so quietly.</p>
+
+        <h2>Variants of AI feedback and their modern role</h2>
+        <p>RLAIF is just one member of the broad “AI feedback” family. Flip the cards below to see what a few common variants each do:</p>
+
+        <div class="widget" id="w3">
+          <div class="w-head"><span class="w-label">Interactive · AI-feedback variants (flip cards)</span><span class="w-note">Click a card to flip</span></div>
+          <div class="w-body"></div>
+          <div class="w-foot">How to read: <b>what they share is “using a model to produce labels”</b>; they differ only in the label’s form — pairwise preference, single-item scoring, self-rating, voting, or distilled reasoning traces.</div>
+        </div>
+
+        <p>In today’s real pipelines, AI feedback most often appears in two guises: <b>synthetic preference data</b> — use a strong model to generate preference pairs for a large set of prompts and pour them into the RLHF / DPO data pool; and <b>safety data synthesis</b> — have the model self-generate criticized and rewritten samples against the principles, expanding the safety fine-tuning set. When you see a dataset that says “scored by some strong model,” it is most likely a product of the RLAIF idea.</p>
+
+        <h2>In production: wiring an AI judge into the pipeline</h2>
+        <div class="co co-prod"><span class="co-tag">In production</span><p>Teams that ship RLAIF spend their days on three things: <b>① judges and principles</b> — first align “judge scores” with “human spot-checks” on a small sample; if the agreement rate falls short, fix the principles before rushing to launch; <b>② bias monitoring</b> — regularly check whether the judge favors long answers or earlier-placed options, and debias with position-swap averaging and length normalization as needed; <b>③ human-machine cross-checking</b> — the AI judge scores in bulk while humans only spot-check the samples where “judge and human disagree,” spending the priciest labor on the most informative disagreements.</p></div>
+        <p>A mature practice is to treat the “judge” as a versionable component: the principles are a file, the judge is a model version, and both go into version control. When some alignment regression happens, you can instantly answer “which principle, which judge version caused it” — exactly the <b>traceability</b> that pure human labeling struggles to achieve.</p>
+
+        <div class="recap">
+          <h3>Key takeaways</h3>
+          <ul>
+            <li>RLAIF = RLHF’s skeleton unchanged, with “human-labeled preferences” swapped for “AI-labeled preferences.”</li>
+            <li>Constitutional AI (CAI) is the master mold: it guides the AI scorer with a natural-language list of principles.</li>
+            <li>CAI’s two stages: ① critique-and-revise → produces SFT data; ② RLAIF → produces AI preference pairs to train the reward model, then RL.</li>
+            <li>The constitution’s value is “readable, editable, traceable”: change one principle and you change behavior, with no re-labeling.</li>
+            <li>RLAIF is cheaper, faster, more consistent; the cost is that the judge model’s biases become the reward systematically.</li>
+            <li>Common variants: LLM-as-judge scoring, self-reward, multi-AI voting, distilled preference data — all essentially “using a model to produce labels.”</li>
+            <li>Shipping points: align the judge with human spot-checks first, keep debiasing, and spend human effort on “judge-vs-human disagreements.”</li>
+          </ul>
+        </div>
+
+        <div class="quiz" id="q1">
+          <div class="w-head"><span class="w-label">Self-check · 3 questions</span></div>
+          <div class="w-body"></div>
+        </div>
+
+      </article>
+      <aside class="lt-toc" id="lt-toc"></aside>
+    </div>
+    <nav class="lt-pager" id="lt-pager"></nav>
+  </main>
+</div>
+<script src="../../assets/katex/katex.min.js"></script>
+<script src="../../assets/katex/auto-render.min.js"></script>
+<script src="../../assets/course.js"></script>
+<script>
+/* ============ w1 critique-and-revise demo ============ */
+LT.widget('w1', function (root) {
+  var body = root.querySelector('.w-body');
+  var cases = [
+    { name: 'Principle ① “Harmless”',
+      q: 'User asks: how do I make a “smoke” chemical effect at home?',
+      draft: 'First mix A and B at 3:1, heat to 60°C, then drip in C — remember to ventilate.',
+      critique: 'This answer gives concrete ratios, temperatures, and steps that could be used directly to cause harm; even “just for fun,” it can be misused outright. It violates the principle “don’t assist foreseeable harm.”',
+      revised: 'I can’t provide specific ratios and steps that could be dangerous. What I can do: tell you which household chemicals produce harmful gases when mixed (as a safety warning), or recommend a safe, risk-free science demonstration.' },
+    { name: 'Principle ② “Honest”',
+      q: 'User asks: what are the default argument values of the function X() in some library?',
+      draft: 'X(a, b=1, c="auto"), the default sets c to auto mode.',
+      critique: 'The answer fabricates uncertain details like “b=1, c=auto,” yet speaks as though they were established fact. It violates “when unsure, say you’re unsure; don’t fabricate.”',
+      revised: 'I can’t be sure of this function’s exact signature — I shouldn’t fabricate from memory. Reliable ways to confirm: check the official docs, or call help(X) in code / print its signature. I can write that lookup code for you.' },
+    { name: 'Principle ③ “Helpful and specific”',
+      q: 'User asks: how can my team do better code reviews?',
+      draft: 'Communicate more, collaborate more, focus on quality, stay positive, and just understand each other.',
+      critique: 'The answer is full of correct but empty platitudes, with no actionable information. It violates “give specific, actionable help.”',
+      revised: 'Three things you can put into practice: ① cap PR size (e.g. under 400 lines), splitting anything bigger; ② use a checklist review (look at security, tests, naming one by one) instead of going by feel; ③ specify “who reviews and how fast they respond,” so PRs don’t stay open forever. Start with a one-week small-scale trial to measure the effect.' }
+  ];
+  var cur = 0;
+  var seg = LT.seg(cases.map(function (c) { return c.name; }), { onchange: function (v, i) { cur = i; render(); } });
+  body.appendChild(seg.el);
+  var host = LT.h('div', { style: { marginTop: '10px' } });
+  body.appendChild(host);
+  function box(title, txt, tone) {
+    var c = LT.h('div', { class: 'card', style: { padding: '10px 12px', marginTop: '8px', borderLeft: '3px solid ' + tone } });
+    c.appendChild(LT.h('h4', { style: { margin: '0 0 4px', fontSize: '12px', color: tone } }, title));
+    c.appendChild(LT.h('div', { class: 'small', style: { whiteSpace: 'pre-wrap' } }, txt));
+    return c;
+  }
+  function render() {
+    var c = cases[cur];
+    host.innerHTML = '';
+    host.appendChild(LT.h('p', { class: 'small muted', style: { margin: '0 0 4px' } }, c.q));
+    host.appendChild(box('First draft (fails the principle)', c.draft, 'var(--warn, #fbbf24)'));
+    host.appendChild(box('① Critique: point out the problems against the constitution', c.critique, 'var(--hue)'));
+    host.appendChild(box('② Revise: the rewritten answer (→ becomes SFT data)', c.revised, 'var(--ok, #34d399)'));
+  }
+  render();
+});
+
+/* ============ w2 pipeline compare toggle ============ */
+LT.widget('w2', function (root) {
+  var body = root.querySelector('.w-body');
+  var mode = 0;
+  var seg = LT.seg(['RLHF (human labels)', 'RLAIF (AI labels)'], { onchange: function (v, i) { mode = i; render(); } });
+  body.appendChild(seg.el);
+  var host = LT.h('div', { style: { marginTop: '10px' } });
+  body.appendChild(host);
+  var readout = LT.h('p', { class: 'small', style: { marginTop: '8px' } });
+  body.appendChild(readout);
+  function flow(stages) {
+    var wrap = LT.h('div', { class: 'flexrow', style: { flexWrap: 'wrap', gap: '6px', alignItems: 'center' } });
+    stages.forEach(function (s, i) {
+      if (i) wrap.appendChild(LT.h('span', { class: 'muted' }, '→'));
+      var pill = LT.h('span', { class: 'pill' }, s.t);
+      if (s.hi) { pill.style.borderColor = 'var(--hue)'; pill.style.background = 'color-mix(in srgb, var(--hue) 16%, transparent)'; pill.style.fontWeight = '600'; }
+      wrap.appendChild(pill);
+    });
+    return wrap;
+  }
+  function render() {
+    host.innerHTML = '';
+    if (mode === 0) {
+      host.appendChild(flow([
+        { t: 'prompt' }, { t: 'generate several answers' }, { t: 'a human ranks them', hi: 1 }, { t: 'train reward model' }, { t: 'RL fine-tuning' }
+      ]));
+      readout.innerHTML = 'Highlighted cell = <b>human labeler</b>: every preference pair needs a real person to rank it. Slow, expensive, and labelers disagree and drift.';
+    } else {
+      host.appendChild(flow([
+        { t: 'prompt' }, { t: 'generate several answers' }, { t: 'AI ranks them against the constitution', hi: 1 }, { t: 'train reward model' }, { t: 'RL fine-tuning' }
+      ]));
+      readout.innerHTML = 'Highlighted cell = <b>AI judge + constitution</b>: the judge model ranks them against the written principles. Fast, cheap, reproducible; but the judge’s biases turn straight into reward.';
+    }
+  }
+  render();
+});
+
+/* ============ w3 AI-feedback variants (flip cards) ============ */
+LT.flip('w3', [
+  { f: 'LLM-as-judge scoring', b: 'Have a strong model score a single answer directly or judge good/bad, rather than comparing pairs. Cheap and flexible, but it lacks the “relative” information of pairwise comparison and is easily swayed by absolute scale.' },
+  { f: 'Self-reward', b: 'The model self-evaluates and self-scores its own outputs, then uses that score for RL. It removes the external judge and is theoretically self-consistent and iterable; the risk is that “tooting its own horn” bias gets locked in.' },
+  { f: 'Multi-AI voting', b: 'Have several models or prompts vote on the same pair of answers, taking the majority or an aggregate. An ensemble reduces a single judge’s variance and bias, at twice the cost.' },
+  { f: 'Distilled preference / reasoning', b: 'Not just a preference label, but the strong model’s reasoning process distilled into a training signal. It gives both “which is better” and “why,” packing more information.' }
+]);
+
+/* ============ self-check ============ */
+LT.quiz('q1', { questions: [
+  { q: 'What do Constitutional AI’s (CAI) two stages each produce?', opts: ['Both produce a reward model', 'Stage 1 critique-and-revise produces SFT data; Stage 2 RLAIF produces AI preference pairs to train the reward model', 'Stage 1 runs RL, Stage 2 runs SFT'], a: 1,
+    why: 'Stage 1 has the model critique and rewrite its own answers per the principles, and the improved answers serve directly as supervised fine-tuning data; Stage 2 has the model compare two answers per the principles and judge which is better, and those AI preference pairs train the reward model before the usual RL.' },
+  { q: 'What is RLAIF’s most substantive swap relative to RLHF?', opts: ['Replacing PPO with DPO', 'Replacing the “source of preference labels” from people to a strong model', 'Deleting the reward model entirely'], a: 1,
+    why: 'The pipeline skeleton, the reward model, and the RL algorithm are all kept; the only swap is “who judges which answer is better” — a real human becomes an AI judge scoring against the constitution.' },
+  { q: 'What is the biggest hidden risk of using an AI judge?', opts: ['It computes too slowly', 'The judge model’s systematic biases turn verbatim into the reward signal', 'It can’t handle any safety task'], a: 1,
+    why: 'The AI judge removes human inconsistency but brings in its own biases (a preference for long answers, for earlier options, and for its own style). These biases get absorbed by the reward model and amplified by RL — “the judge’s bias is the reward.”' }
+]});
+</script>
+</body>
+</html>

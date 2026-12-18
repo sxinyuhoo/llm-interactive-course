@@ -1,0 +1,289 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Attention Variants · LLM Interactive Course</title>
+<script>try{if(localStorage.getItem('lt.theme')==='light')document.documentElement.dataset.theme='light'}catch(e){}</script>
+<link rel="stylesheet" href="../../assets/katex/katex.min.css">
+<link rel="stylesheet" href="../../assets/course.css">
+</head>
+<body data-topic="m1-03" data-module="1">
+<div class="lt-shell">
+  <aside class="lt-sidebar" id="lt-sidebar"></aside>
+  <div class="lt-sidebar-scrim" id="lt-scrim"></div>
+  <main class="lt-main">
+    <header class="lt-topbar" id="lt-topbar"></header>
+    <div class="lt-body">
+      <article class="lt-article" id="lt-article">
+
+        <div class="hero">
+          <div class="hero-band">
+            <div class="hero-kicker">Module 1 · LLM Training Pipeline · Lesson 03</div>
+            <h1>Attention variants: who can see whom</h1>
+            <div class="hero-sub">From “everyone sees everyone” to “save strategically” — every variant is just a knob on the same formula.</div>
+            <div class="hero-en">Attention Variants · masks / KV sharing / FlashAttention</div>
+          </div>
+          <div class="hero-body">
+            <div class="co co-intuition"><span class="co-tag">In a nutshell</span><p>Beneath every attention variant is the same operator: <strong>score → softmax → weighted sum of V</strong>. The differences come down to four knobs — <strong>who can see whom</strong> (the mask), <strong>how many K/V heads</strong> (memory savings), <strong>which long-range links to skip</strong> (sparsity), and <strong>how the math maps onto the GPU</strong> (the kernel).</p></div>
+            <div class="co co-note"><span class="co-tag">Prerequisites</span><p>The scaled dot-product attention, causal mask, and multi-head from <a href="m1-02-transformer.html">Transformer Architecture</a> — this lesson adds variants on top.</p></div>
+            <div class="co co-analogy"><span class="co-tag">Think of it like</span><p>A meeting room: <strong>the mask</strong> decides who may whisper to whom; <strong>head sharing</strong> decides how many stenographers you need (fewer saves a big pile of meeting notes); <strong>sparsity</strong> decides which distant colleagues to skip; and <strong>FlashAttention</strong> is “changing how you take notes” — the meeting content is untouched, only the note-taking gets faster and cheaper.</p></div>
+          </div>
+        </div>
+
+        <h2>In one sentence: the invariant operator underneath</h2>
+        <p>Treat the mask as a matrix \( M \) added to the scores (0 where allowed, \( -\infty \) where forbidden, so softmax turns it into 0) — all variants share one formula:</p>
+        \[ \mathrm{Attn}(Q,K,V)=\mathrm{softmax}\!\Bigl(\frac{QK^\top+M}{\sqrt{d_k}}\Bigr)V \]
+        <p>One sentence is enough to carry you through this lesson: <strong>changing the mask changes “connectivity,” changing the K/V head count changes “the memory bill,” changing the kernel changes “the access order”</strong>. The four threads unfold in turn below.</p>
+
+        <h2>Connectivity: who can see whom (the mask-matrix view)</h2>
+        <p>Draw the \( T\times T \) mask as a square: <strong>rows are the tokens that “ask” (query), columns are the tokens being “looked at” (key)</strong>, and a lit cell means attention is allowed. Changing only this matrix yields the main families:</p>
+        <ul>
+          <li><strong>Full (bidirectional)</strong>: every token sees everyone. Suits <strong>understanding</strong> a whole input — encoders (BERT-like), embedding models, classifiers, the vision encoders inside multimodal systems.</li>
+          <li><strong>Causal</strong>: position \( t \) sees only \( \le t \) (lower triangular). It keeps “predict the next word” honest and is the default for every generative LLM; it is also what makes the KV cache viable (past K/V never change and can be reused).</li>
+          <li><strong>Sliding window</strong>: sees only the last \( w \); complexity drops from \( O(T^2) \) to \( O(T\cdot w) \). A single layer is very “nearsighted,” but layers stack — layer \( \ell \) can look back \( \ell\cdot w \) tokens.</li>
+          <li><strong>Dilated / strided</strong>: sees one every \( s \) tokens, covering a long range with few links.</li>
+          <li><strong>Global + local</strong>: most tokens stay local, while a few <strong>global tokens</strong> (usually the first token / CLS / task token) are visible to and from everyone, leaving one global channel. Longformer and BigBird use exactly this recipe.</li>
+        </ul>
+        <p>Turn these knobs by hand and watch the matrix reshape live:</p>
+        <div class="widget" id="w1">
+          <div class="w-head"><span class="w-label">Interactive · mask-matrix lab</span><span class="w-note">Switch variant · adjust window / dilation / global count</span></div>
+          <div class="w-body"></div>
+          <div class="w-foot">How to read: <b>row = who asks, column = whom they see; only lit cells allow attention</b>. Switch to “sliding window / dilated / global+local” and watch the number of allowed links fall away from the full 144 — that is exactly what gets saved.</div>
+        </div>
+        <details class="reveal">
+          <summary>Take a guess: a sliding window sees only the last w tokens — so how does the model still have long-range memory?</summary>
+          <p>Two mechanisms stack up. First, <strong>information propagates layer by layer</strong>: in layer 1 each token sees only \( w \), but by layer \( \ell \) it can already “reach” about \( \ell\cdot w \) tokens indirectly — stack deep enough and the receptive field spans the whole text. Second, <strong>the global channel</strong>: Longformer / BigBird deliberately keep a few global tokens directly connected to everyone, so key information gets one-hop access. So “local + stack deep + a few global” is a working long-context scheme, at the cost of slightly worse accuracy than full connectivity.</p>
+        </details>
+
+        <h2>Self-attention vs cross-attention: where Q comes from</h2>
+        <p>So far Q, K, and V all come from <strong>the same sequence</strong> — that is <strong>self-attention</strong>. There is also <strong>cross-attention</strong>: the query comes from the target sequence, key and value from a different source sequence — so every generation step can look back at the whole source sentence. It is the bridge in encoder-decoder models (T5, translation, Whisper) and also in multimodal systems where “a text query looks at image features”:</p>
+        \[ \mathrm{CrossAttn}=\mathrm{softmax}\!\Bigl(\frac{Q_{\text{dec}}K_{\text{enc}}^\top}{\sqrt{d_k}}\Bigr)V_{\text{enc}} \]
+        <p>A decoder-only LLM simply deletes both the encoder and cross-attention: the “source” is concatenated into the same causal stream as the prompt. That simplification is the key to its scalability and centrality (covered in detail in <a href="m1-04-architectures.html">Model Families</a>).</p>
+        <div class="co co-note"><span class="co-tag">One observation</span><p>There is also the <strong>prefix-LM</strong> mask: the prompt span is bidirectional, the continuation span causal. It is a compromise that lets a single decoder “read the prompt fully, then keep writing,” used by UL2 and the T5 family.</p></div>
+
+        <h2>KV cache and head sharing: MHA → MQA → GQA → MLA</h2>
+        <p>Generation is autoregressive: to produce token \( t+1 \) it must attend again to all previous tokens. Recomputing their K/V at every step would cost on the order of the square — so they are stored, which is the <strong>KV cache</strong>. With long contexts and large batches, the cache’s memory often outweighs the model weights themselves:</p>
+        \[ \text{cache}=2\cdot b\cdot L\cdot n_{kv}\cdot d_h\cdot n_{layers}\cdot\text{bytes} \]
+        <p>Reading: the factor \( 2 \) (K and V stored separately), batch \( b \), sequence length \( L \), K/V head count \( n_{kv} \), per-head dimension \( d_h \), layer count, bytes per element. The only term that can be <strong>cut cheaply</strong> is \( n_{kv} \) — because several query heads can <strong>share</strong> one K/V head while still attending independently. That single trick gave rise to a whole family:</p>
+        <ul>
+          <li><strong>MHA</strong>: one K/V head per query head (\( n_{kv}=n_q \)). Full quality, full cache — the original Transformer approach.</li>
+          <li><strong>MQA</strong>: all query heads share one K/V head (\( n_{kv}=1 \)). Smallest cache, fastest decode, but quality may drop and training may be unstable.</li>
+          <li><strong>GQA</strong>: query heads are split into \( G \) groups, each sharing one set of K/V (\( 1&lt;G&lt;n_q \)). The pragmatic middle road: it recovers almost all of MHA’s quality while the cache shrinks to a fraction — <strong>now the default for the vast majority of open models</strong>.</li>
+          <li><strong>MLA</strong>: a different idea — not sharing but <strong>compressing</strong>: squeeze K/V into one small latent and restore on demand (the DeepSeek family). Cheaper even than GQA.</li>
+        </ul>
+        <div class="widget" id="w2">
+          <div class="w-head"><span class="w-label">Interactive · KV-cache calculator</span><span class="w-note">Switch the head-sharing scheme · drag sequence length and watch the cache balloon</span></div>
+          <div class="w-body"></div>
+          <div class="w-foot">How to read: <b>the cache grows linearly with sequence length</b> — which is where long context gets expensive, not in the weights. Switch to GQA / MQA / MLA to see how far the cache shrinks under the same conditions; note that the query-head count stays fixed across all four schemes — only the K/V heads change.</div>
+        </div>
+        <div class="co co-math"><span class="co-tag">How MLA compresses</span><p>Each token’s hidden state \( h_t \) is first projected into a small latent \( c_t \), and each head’s K/V is projected back from it: \( c_t=W^{DKV}h_t,\ k_t=W^{UK}c_t,\ v_t=W^{UV}c_t \). Only the <strong>tiny \( c_t \)</strong> needs to go into the cache. In DeepSeek’s ablations, MLA matches or even beats standard multi-head quality, at a fraction of the cache.</p></div>
+
+        <h2>FlashAttention: same result, different access order</h2>
+        <p>Standard attention’s bottleneck is often not compute but <strong>memory access</strong>: it writes the \( T\times T \) score matrix to GPU memory (HBM), reads it back to do softmax, writes again, then reads again to multiply by \( V \). GPU memory is tiered — outside is large, slow HBM (tens of GB), on-chip is a small but ten-times-faster SRAM (tens of MB). FlashAttention keeps the computation inside SRAM and <strong>never writes the whole score matrix out</strong>, via two devices:</p>
+        <ul>
+          <li><strong>Tiling</strong>: cut Q/K/V into small blocks, and the K/V for each Q block flows through SRAM like a pipeline, one block at a time.</li>
+          <li><strong>Online softmax</strong>: the hard part is that softmax needs “the whole row’s max and denominator,” but you have not seen every key yet. So maintain three <strong>running values</strong> — the current max \( m \), the current denominator \( \ell \), and the current output \( o \) — and for each new block rescale the old values by \( e^{m_{\text{old}}-m_{\text{new}}} \), then add the new block’s contribution:</li>
+        </ul>
+        \[ m_{\text{new}}=\max(m,\tilde m),\qquad \ell_{\text{new}}=e^{\,m-m_{\text{new}}}\,\ell+\sum e^{\,s-m_{\text{new}}} \]
+        <p>Walk the tiling flow by hand and watch those three running values update (both the scores and the denominator are computed on the fly):</p>
+        <div class="widget" id="w3">
+          <div class="w-head"><span class="w-label">Interactive · FlashAttention tiling flow</span><span class="w-note">Step through · four K/V blocks flow through in turn</span></div>
+          <div class="w-body"></div>
+          <div class="w-foot">How to read: <b>the full T×T score matrix never appears</b> — memory holds only the three numbers m, ℓ, o (here 8 scores are used for clarity). The table in step ③ is the heart of online softmax: old statistics get rescaled and then the new block is added on top. The result is exactly identical to a single big softmax.</div>
+        </div>
+        <div class="co co-pitfall"><span class="co-tag">Common pitfall</span><p>“FlashAttention is faster — does it compute attention more roughly?” <strong>No.</strong> It <strong>saves memory and speeds up memory access; FLOPs barely change</strong> — the output is bit-for-bit close to the naive implementation (only floating-point rounding). What truly changes the math is the sparse / approximate branch, so don’t conflate the two. During backprop it also recomputes blocks to save memory, the same idea as activation recomputation.</p></div>
+
+        <h2>Sparsity and long context: what the X-former family is betting on</h2>
+        <p>Everything above either changes connectivity or changes memory access. One more thread directly changes the <strong>magnitude of the computation</strong> — cutting \( O(T^2) \) down to near-linear, usually at the cost of <strong>giving up exactness</strong>:</p>
+        <table class="tbl">
+          <tr><th>Family</th><th>Representative</th><th>Core idea</th><th>Complexity</th><th>Exact?</th></tr>
+          <tr><td>Full</td><td>original Transformer</td><td>every token sees every token</td><td>\( O(T^2) \)</td><td>✓</td></tr>
+          <tr><td>Sparse</td><td>Longformer · BigBird</td><td>fixed local + a few global / random links</td><td>\( O(T) \)</td><td>≈</td></tr>
+          <tr><td>Low-rank</td><td>Linformer</td><td>squeeze K/V along the sequence axis to a fixed length</td><td>\( O(T) \)</td><td>≈</td></tr>
+          <tr><td>Kernel / linear</td><td>Performer</td><td>reorder the matrix multiply via a feature map \( \varphi \)</td><td>\( O(T) \)</td><td>≈</td></tr>
+          <tr><td>Hashing</td><td>Reformer</td><td>LSH-bucket similar queries/keys, then compare</td><td>\( O(T\log T) \)</td><td>≈</td></tr>
+          <tr><td>IO-aware but exact</td><td>FlashAttention</td><td>tiling + online softmax, no N×N spill</td><td>saves memory</td><td>✓</td></tr>
+        </table>
+        <p>Two techniques come up often in long context: the <strong>attention sink</strong> — the model always assigns a large share of attention to the first few tokens (softmax has to put its probability somewhere), so keeping just four leading tokens plus a sliding window lets you stream very long text stably; and <strong>ring attention</strong> — split the sequence across several GPUs and pass the K/V blocks around a “ring,” each GPU continuing to compute its own Q block, with an exact result.</p>
+        <div class="widget" id="w4">
+          <div class="w-head"><span class="w-label">Interactive · four ways to save (flip cards)</span><span class="w-note">Click to flip</span></div>
+          <div class="w-body"></div>
+          <div class="w-foot">How to read: <b>the four cards are four independent cost-cutting routes</b> — GQA/MLA save KV cache, the sliding window saves links, FlashAttention saves memory access; they stack and do not conflict.</div>
+        </div>
+        <div class="co co-warn"><span class="co-tag">While we’re at it</span><p><strong>xFormers</strong> (lowercase x, Meta’s library) is a “toolbox of efficient-attention building blocks” with FlashAttention-style kernels inside; it is not the same as the “X-former research family” above — one is a tool, the other an umbrella term for model architectures.</p></div>
+
+        <h2>In production: today’s standard recipe</h2>
+        <p>Combine the knobs above and the attention of mainstream open models in 2024–2026 looks almost identical:</p>
+        <table class="tbl">
+          <tr><th>Dimension</th><th>Mainstream choice</th><th>Why</th></tr>
+          <tr><td>Connectivity</td><td>causal mask (generative default)</td><td>keeps next-word prediction honest and makes the KV cache viable</td></tr>
+          <tr><td>Head sharing</td><td>GQA (Llama 3, Qwen, Mistral); MLA for long context</td><td>almost no quality loss, cache shrinks to a fraction</td></tr>
+          <tr><td>Kernel</td><td>FlashAttention (-2 / -3)</td><td>the default in training and serving stacks: exact and memory-saving</td></tr>
+          <tr><td>Long context</td><td>alternate sliding-window and global layers, or MLA</td><td>stretch effective context within a limited budget</td></tr>
+        </table>
+        <div class="co co-prod"><span class="co-tag">In production</span><p>What engineering watches is the <strong>memory bill</strong>: halve \( n_{kv} \) and long-context inference fits twice the batch; that is why teams accept GQA’s slight quality gap rather than burn money on KV cache. Conversely, with abundant hardware and tasks highly sensitive to long-range dependencies, frontier models still favor “exact + efficient” (FlashAttention + GQA + the occasional sliding window) rather than trading accuracy for speed — approximations tend to fail first on <strong>the hardest long-range dependencies</strong>.</p></div>
+
+        <div class="recap">
+          <h3>Key takeaways</h3>
+          <ul>
+            <li>All variants share one formula: <strong>change the mask = change connectivity, change the K/V heads = change memory, change the kernel = change access order</strong>.</li>
+            <li>Mask-matrix view: full / causal / sliding window / dilated / global+local — the only change is which cells of the square are lit.</li>
+            <li>Self-attention has Q/K/V from one source; cross-attention takes Q from the target and K/V from the source, the bridge for encoder-decoder and multimodal systems.</li>
+            <li>The KV cache grows linearly with sequence length and is the cuttable memory hog; cutting \( n_{kv} \) gave rise to MHA → MQA → GQA → MLA.</li>
+            <li>GQA = K/V shared within a group, quality near MHA and cache down to a sliver (about 1/G), now the default; MLA saves even more by compressing.</li>
+            <li>FlashAttention tiles + online softmax: same result, saves memory but not FLOPs, by accessing slow memory less.</li>
+            <li>The X-former family trades approximations for near-linear complexity, mostly sacrificing exactness; the frontier prefers “exact but efficient.”</li>
+          </ul>
+        </div>
+
+        <div class="quiz" id="q1">
+          <div class="w-head"><span class="w-label">Self-check · 3 questions</span></div>
+          <div class="w-body"></div>
+        </div>
+
+      </article>
+      <aside class="lt-toc" id="lt-toc"></aside>
+    </div>
+    <nav class="lt-pager" id="lt-pager"></nav>
+  </main>
+</div>
+<script src="../../assets/katex/katex.min.js"></script>
+<script src="../../assets/katex/auto-render.min.js"></script>
+<script src="../../assets/course.js"></script>
+<script>
+/* ============ w1 Mask-matrix lab ============ */
+LT.widget('w1', function (root) {
+  var body = root.querySelector('.w-body');
+  var N = 12;
+  var labels = []; for (var i = 0; i < N; i++) labels.push(String(i));
+  var variant = 'causal', win = 3, stride = 2, gtok = 2;
+  var g = LT.makeGrid(body, { r: N, c: N, rowLab: labels, colLab: labels, cellPx: 24 });
+  var seg = LT.seg(['full', 'causal', 'sliding window', 'dilated', 'global+local'], { onchange: function (v, i) { variant = ['full', 'causal', 'window', 'dilated', 'global'][i]; draw(); } });
+  body.appendChild(LT.h('div', { class: 'flexrow', style: { margin: '10px 0 6px' } }, seg.el));
+  var sW = LT.range({ label: 'window w (for the sliding window)', min: 2, max: 8, step: 1, value: 3, fmt: function (v) { return String(v | 0); }, oninput: function (v) { win = v; draw(); } });
+  var sS = LT.range({ label: 'dilation stride s (for dilated)', min: 1, max: 4, step: 1, value: 2, fmt: function (v) { return String(v | 0); }, oninput: function (v) { stride = v; draw(); } });
+  var sG = LT.range({ label: 'global token count g (for global+local)', min: 1, max: 4, step: 1, value: 2, fmt: function (v) { return String(v | 0); }, oninput: function (v) { gtok = v; draw(); } });
+  body.appendChild(sW.el); body.appendChild(sS.el); body.appendChild(sG.el);
+  var readout = LT.h('div', { class: 'small', style: { marginTop: '6px' } }); body.appendChild(readout);
+  function allowed(i, j) {
+    if (variant === 'full') return true;
+    if (variant === 'causal') return j <= i;
+    if (variant === 'window') return j <= i && (i - j) < win;
+    if (variant === 'dilated') return j <= i && ((i - j) % stride === 0);
+    if (variant === 'global') { if (i < gtok || j < gtok) return true; return j <= i && (i - j) < win; }
+    return j <= i;
+  }
+  function draw() {
+    var on = 0;
+    for (var i = 0; i < N; i++) {
+      for (var j = 0; j < N; j++) {
+        var ok = allowed(i, j), cell = g.cells[i][j];
+        if (ok) on++;
+        cell.style.background = ok ? 'color-mix(in srgb, var(--hue) 72%, var(--panel-3))' : 'var(--panel-3)';
+        cell.style.outline = (i === j) ? '1px solid var(--text-3)' : '';
+        cell.title = 'q' + i + ' → k' + j + (ok ? ' allow' : ' block');
+      }
+    }
+    var name = { full: 'full (bidirectional)', causal: 'causal (lower triangular)', window: 'sliding window w=' + win, dilated: 'dilated s=' + stride, global: 'global+local g=' + gtok + ' · w=' + win }[variant];
+    var cost = { full: 'O(T²)', causal: 'O(T²)', window: 'O(T·w)', dilated: 'O(T²/s)', global: 'O(T·w + T·g)' }[variant];
+    readout.innerHTML = 'Current: <b style="color:var(--hue)">' + name + '</b> · allowed links <b>' + on + '</b> / ' + (N * N) + ' · compute ≈ <b>' + cost + '</b>' +
+      (variant !== 'full' ? ' <span class="muted">(the links you save are the compute and memory you save)</span>' : '');
+  }
+  draw();
+});
+
+/* ============ w2 KV-cache calculator ============ */
+LT.widget('w2', function (root) {
+  var body = root.querySelector('.w-body');
+  var layers = 32, seq = 8192, dmodel = 4096, nh = 32, mode = 1;
+  var sL = LT.range({ label: 'layers', min: 12, max: 80, step: 2, value: 32, fmt: function (v) { return LT.fmt(v, 0); }, oninput: function (v) { layers = v; draw(); } });
+  var sS = LT.range({ label: 'sequence length L', min: 1024, max: 32768, step: 1024, value: 8192, fmt: function (v) { return (v / 1024).toFixed(0) + 'k'; }, oninput: function (v) { seq = v; draw(); } });
+  var sD = LT.range({ label: 'd_model', min: 2048, max: 8192, step: 512, value: 4096, fmt: function (v) { return LT.fmt(v, 0); }, oninput: function (v) { dmodel = v; draw(); } });
+  var sH = LT.range({ label: 'query heads n_q (fixed)', min: 8, max: 64, step: 4, value: 32, fmt: function (v) { return LT.fmt(v, 0); }, oninput: function (v) { nh = v; draw(); } });
+  body.appendChild(sL.el); body.appendChild(sS.el); body.appendChild(sD.el); body.appendChild(sH.el);
+  var seg = LT.seg(['MHA', 'GQA', 'MQA', 'MLA'], { value: 1, onchange: function (v, i) { mode = i; draw(); } });
+  body.appendChild(LT.h('div', { class: 'flexrow', style: { margin: '4px 0 8px' } }, seg.el));
+  var host = LT.h('div'); body.appendChild(host);
+  var readout = LT.h('div', { class: 'small', style: { marginTop: '8px' } }); body.appendChild(readout);
+  function nkvOf(m) {
+    if (m === 0) return nh;
+    if (m === 1) return Math.max(1, Math.round(nh / 4));
+    if (m === 2) return 1;
+    return Math.max(1, nh * 0.12);
+  }
+  function cacheGB(m) { var nkv = nkvOf(m), dh = dmodel / nh; return 2 * 1 * seq * nkv * dh * layers * 2 / 1e9; }
+  var NAMES = ['MHA', 'GQA (4 groups)', 'MQA', 'MLA (~12%, illustrative)'];
+  function draw() {
+    var base = cacheGB(0);
+    var items = [0, 1, 2, 3].map(function (m) { return { m: m, gb: cacheGB(m) }; });
+    host.innerHTML = '';
+    var hb = LT.h('div', { class: 'hbars' });
+    items.forEach(function (it) {
+      var pct = it.gb / base * 100;
+      var row = LT.h('div', { class: 'hb' },
+        LT.h('span', { class: 'small' }, NAMES[it.m] + (it.m === mode ? ' ◀' : '')),
+        LT.h('i', { style: { width: Math.max(1.5, pct).toFixed(1) + '%' } }),
+        LT.h('b', null, it.gb.toFixed(2) + ' GB'));
+      if (it.m === mode) row.querySelector('i').style.background = 'color-mix(in srgb, ' + LT.C.amber + ' 70%, transparent)';
+      hb.appendChild(row);
+    });
+    host.appendChild(hb);
+    var cur = items[mode].gb;
+    readout.innerHTML = 'Current scheme <b style="color:var(--hue)">' + NAMES[mode] + '</b>: KV cache ≈ <b>' + cur.toFixed(2) + ' GB</b> (= ' + (cur / base * 100).toFixed(1) + '% of MHA) · K/V heads n_kv = ' +
+      Math.round(nkvOf(mode)) + ' (query heads always ' + nh + '). <span class="muted">Estimated at batch=1, fp16 (2 bytes), illustrative magnitude.</span>';
+  }
+  draw();
+});
+
+/* ============ w3 FlashAttention tiling flow ============ */
+(function () {
+  var SCORES = [2.0, 1.0, 0.5, 3.0, 1.5, 0.5, 2.2, 0.8];
+  var BLOCKS = [[0, 1], [2, 3], [4, 5], [6, 7]];
+  function flow(list) { return list.map(function (x, i) { return (i ? '<span class="muted"> → </span>' : '') + '<span class="pill">' + x + '</span>'; }).join(''); }
+  function onlineTable() {
+    var rows = ['<table class="tbl"><tr><th>K/V block</th><th class="num">in-block scores</th><th class="num">in-block max</th><th class="num">m after update</th><th class="num">ℓ after update (denom.)</th></tr>'];
+    var m = -Infinity, l = 0;
+    BLOCKS.forEach(function (b, bi) {
+      var blockMax = Math.max(SCORES[b[0]], SCORES[b[1]]);
+      var mNew = Math.max(m, blockMax);
+      var add = 0;
+      if (m === -Infinity) { l = Math.exp(SCORES[b[0]] - mNew) + Math.exp(SCORES[b[1]] - mNew); }
+      else { l = l * Math.exp(m - mNew) + Math.exp(SCORES[b[0]] - mNew) + Math.exp(SCORES[b[1]] - mNew); }
+      m = mNew;
+      rows.push('<tr><td>block ' + bi + '</td><td class="num">' + SCORES[b[0]].toFixed(1) + ', ' + SCORES[b[1]].toFixed(1) + '</td><td class="num">' + blockMax.toFixed(1) + '</td><td class="num">' + m.toFixed(1) + '</td><td class="num"><b>' + l.toFixed(4) + '</b></td></tr>');
+    });
+    rows.push('</table>');
+    rows.push('<p class="small muted">Final softmax denominator ℓ = ' + l.toFixed(4) + ' — exactly the same denominator as doing one pass of softmax over all 8 scores (verifiably unbiased).</p>');
+    return rows.join('');
+  }
+  LT.stepper('w3', {
+    steps: [
+      { label: '① the problem: a T×T score matrix', html: '<p>Standard attention first computes \\( S=QK^\\top \\), <strong>writes the whole \\( T\\times T \\) score matrix to GPU memory</strong>, reads it back for softmax, writes again, then reads again to multiply by \\( V \\). For long sequences this matrix is enormous, and shuttling it back and forth is astonishingly slow.</p><p class="mono small">' + flow(['QKᵀ', 'write HBM', 'softmax', 'write back', 'multiply V']) + '</p>' },
+      { label: '② tiling: keep the data in SRAM', html: '<p>Cut Q/K/V into small blocks; the K/V for each Q block flows through on-chip SRAM like a pipeline, block by block. The large, slow score matrix <strong>never lands in memory again</strong>.</p><p class="mono small">' + flow(['Q block', 'K/V blocks flow through SRAM', 'compute a partial result']) + '</p>' },
+      { label: '③ online softmax: three running values', render: function (st) { st.innerHTML = '<p>Softmax needs the whole row’s max and denominator, but you have not seen every key yet. So maintain \\( m \\) (running max), \\( \\ell \\) (running denominator), and \\( o \\) (running output); for each new block, first <strong>rescale</strong> the old statistics by \\( e^{m_{old}-m_{new}} \\), then add the new block’s contribution:</p>' + onlineTable(); } },
+      { label: '④ same result, bandwidth saved', html: '<p>The output is bit-for-bit close to a single big softmax, differing only by floating-point rounding — <strong>the math is unchanged; only the access pattern is</strong>. Memory drops from \\( O(T^2) \\) to \\( O(T) \\), with a measured 2–4× speedup, all from touching slow memory less; FLOPs barely change.</p><p class="small muted">During backprop it recomputes blocks to save memory, the same idea as activation recomputation; FlashAttention-2/3 continue to refine the work partition and hardware features.</p>' }
+    ]
+  });
+})();
+
+/* ============ w4 Four ways to save ============ */
+LT.flip('w4', [
+  { f: 'GQA (grouped-query)', b: 'Several query heads share one set of K/V, shrinking the KV cache several-fold with almost no quality loss — the default in open models today.' },
+  { f: 'MLA (latent attention)', b: 'Squeeze K/V into one small latent and restore on demand, saving more than GQA; used by the DeepSeek family.' },
+  { f: 'Sliding window', b: 'Each token sees only the last w, cutting links to O(T·w); stacking layers multiplies the lookback range, saving cost on long text.' },
+  { f: 'FlashAttention', b: 'Tiling + online softmax, never writing T×T to GPU memory; same result, saves memory but not FLOPs.' }
+]);
+
+/* ============ Self-check ============ */
+LT.quiz('q1', { questions: [
+  { q: 'Compared with MHA, what memory does GQA mainly save?', opts: ['Model weights', 'The KV cache — several query heads share K/V, so the cache shrinks with n_kv', 'The forward activations'], a: 1,
+    why: 'In the KV-cache formula, \\( n_{kv} \\) is the only term that can be cut cheaply: the query-head count is unchanged and attention is computed as usual; several query heads just share one set of K/V, so the cache drops to about 1/G. The weights and activations are unaffected.' },
+  { q: 'Why doesn’t FlashAttention change attention’s output?', opts: ['Because it just applies the same math in a different access order: tiling + online softmax, and the rescaling gives an identical result', 'Because it freezes the attention weights during training', 'Because it uses lower precision'], a: 0,
+    why: 'Online softmax keeps running max / denominator / output, rescaling the old statistics by an exponential factor for each new block and then adding it — yielding exactly the same softmax; the T×T matrix never spills to memory, so what is saved is memory and bandwidth, not precision. That is the essential difference from “sparse / approximate” methods.' },
+  { q: 'A sliding-window attention layer sees only the last w tokens — so why can a deep model still handle long dependencies?', opts: ['Because it secretly uses full connectivity outside the window', 'Because information propagates layer by layer: layer ℓ can indirectly look back about ℓ·w tokens, and there are usually a few directly connected global tokens', 'Because it truncates the sequence'], a: 1,
+    why: 'A local attention’s receptive field grows linearly with depth, so stacking deep enough covers the long range; Longformer/BigBird etc. add a few information-rich global tokens so key details get one-hop access. The cost is slightly worse accuracy than full connectivity.' }
+]});
+</script>
+</body>
+</html>

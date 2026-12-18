@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="en" data-module="5">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Module 5 Quiz: Evaluation · LLM Interactive Course</title>
+<script>try{if(localStorage.getItem('lt.theme')==='light')document.documentElement.dataset.theme='light'}catch(e){}</script>
+<link rel="stylesheet" href="../../assets/katex/katex.min.css">
+<link rel="stylesheet" href="../../assets/course.css">
+</head>
+<body data-quiz="quiz-m5" data-module="5">
+<div class="lt-shell">
+  <aside class="lt-sidebar" id="lt-sidebar"></aside>
+  <div class="lt-sidebar-scrim" id="lt-scrim"></div>
+  <main class="lt-main">
+    <header class="lt-topbar" id="lt-topbar"></header>
+    <div class="lt-body">
+      <article class="lt-article" id="lt-article">
+
+        <div class="hero">
+          <div class="hero-band">
+            <div class="hero-kicker">Module 5 · Evaluation · Module quiz</div>
+            <h1>Module 5 Quiz: Taking “scores” apart into evidence</h1>
+            <div class="hero-sub">10 questions covering evaluation protocols, contamination, statistics, judge bias and the five metric families. Auto-scored when you finish.</div>
+            <div class="hero-en">Module 5 Quiz · Evaluation Methodology + Evaluation Metrics</div>
+          </div>
+          <div class="hero-body">
+            <div class="co co-note"><span class="co-tag">How to answer</span><p>Pick the single best answer for each question; the explanation shows right after you choose. For ones you miss, revisit the matching sections of <a href="../topics/m5-01-evalmethod.html">Evaluation Methodology</a> or <a href="../topics/m5-02-evalmetrics.html">Evaluation Metrics</a>.</p></div>
+            <div class="co co-intuition"><span class="co-tag">A reminder</span><p>A good evaluation answer is almost never “run the leaderboard again” — instead it asks first: under what protocol, sample size and contamination conditions was this piece of evidence obtained?</p></div>
+          </div>
+        </div>
+
+        <div class="cardgrid">
+          <div class="card"><h4>Evidence bundle &amp; protocol</h4><p>Blind spots of the four signal types, rerunning under one protocol, prompt / few-shot / extraction rules.</p></div>
+          <div class="card"><h4>Contamination &amp; statistics</h4><p>Paraphrase detection, private held-out set, standard error, confidence intervals, paired test.</p></div>
+          <div class="card"><h4>Judges &amp; Arena</h4><p>Position / length / self bias, order-swapped double scoring, style premium.</p></div>
+          <div class="card"><h4>Metric definitions</h4><p>The applicable bounds of perplexity, the confusion matrix, pass@k and BLEU.</p></div>
+        </div>
+
+        <h2>Start the quiz (10 questions)</h2>
+        <div class="quiz" id="q5">
+          <div class="w-head"><span class="w-label">Module 5 Quiz · 10 questions</span></div>
+          <div class="w-body"></div>
+        </div>
+
+        <h2>After the quiz</h2>
+        <p>If you missed more than 3 questions, focus your review on: <a href="../topics/m5-01-evalmethod.html">Evaluation Methodology</a>’s “Statistics: does a 1% gap count” and “Judges and Arena,” and <a href="../topics/m5-02-evalmetrics.html">Evaluation Metrics</a>’s “The accuracy family” and “the limits of BLEU.” These decide which numbers you treat as conclusions and which as noise.</p>
+
+      </article>
+      <aside class="lt-toc" id="lt-toc"></aside>
+    </div>
+    <nav class="lt-pager" id="lt-pager"></nav>
+  </main>
+</div>
+<script src="../../assets/katex/katex.min.js"></script>
+<script src="../../assets/katex/auto-render.min.js"></script>
+<script src="../../assets/course.js"></script>
+<script>
+LT.quiz('q5', { questions: [
+  { q: 'Which statement about evaluation signals holds up best?',
+    opts: ['As long as the benchmark score is high enough, no other evidence is needed', 'Any single signal has a blind spot; trustworthy conclusions come from combining several signals and reporting the uncertainty', 'Human blind eval is the most expensive, so it is surely the most accurate and needs no calibration'],
+    a: 1,
+    why: 'Automatic benchmarks saturate and get contaminated, LLM judges are biased, human eval also has annotator disagreement, and Arena has a style premium. Trustworthy evaluation is combined evidence + an error range, not a hunt for “the one true metric.”' },
+  { q: 'For the same model, paraphrasing the test items (answers unchanged) drops the score sharply. What does this most strongly indicate?',
+    opts: ['The model is bad at paraphrased sentences, but the original score was fine', 'A good part of the original score came from having seen the original or similar items — there is contamination', 'The paraphrased items are harder, so the drop is normal'],
+    a: 1,
+    why: 'Paraphrasing keeps the ability requirement and only breaks surface memorization. If the drop is close to the gap between the held-out set and the original items, the high score came mainly from memory matching; this is one of the most practical contamination checks.' },
+  { q: 'Increasing the test set from 500 to 5000 questions shrinks the minimum detectable difference by roughly how much?',
+    opts: ['10×', 'About 3.2× (√10)', 'Unchanged; it only affects speed'],
+    a: 1,
+    why: 'The standard error shrinks as 1/√n; 10× the questions improves resolution by only √10≈3.2. To double resolution you need 4× the questions. A paired design is often more effective than simply piling on questions.' },
+  { q: 'Two models score 71% and 70% on the same 1000 questions — what is the right next step?',
+    opts: ['Declare the 71% model better', 'Look at the confidence interval of the difference and use a paired test (only the discordant items) to see whether it exceeds sampling error', 'Add one more question to 1001 and look again'],
+    a: 1,
+    why: 'Near 70% with 1000 questions, a single model’s standard error is about 1.4pp; the standard error of the difference is larger, and the 95% interval usually crosses 0. A paired test looks only at items where one is right and the other wrong, sharply raising sensitivity.' },
+  { q: 'Why is directly comparing two models’ scores on the same public benchmark across papers unreliable?',
+    opts: ['Because papers fabricate results', 'Because the prompt template, few-shot count, decoding temperature, answer extraction and test-set version may all differ', 'Because benchmark scores are never useful'],
+    a: 1,
+    why: 'When protocols differ, the score gap may come from the pipeline rather than the model. Changing templates alone can swap neighboring ranks for the same model; to compare, you must rerun under one protocol.' },
+  { q: 'When comparing two models on the same set, why is the McNemar paired test more sensitive than an independent-proportions test?',
+    opts: ['Because it uses more questions', 'Because items both models got right provide no discriminating information; the informative ones are the discordant items where “one is right and the other wrong”', 'Because it needs no statistics'],
+    a: 1,
+    why: 'A paired test removes the common fluctuation in item difficulty. If the two models agree (both right or both wrong) on 90% of items, the independent view treats that common fluctuation as noise; the paired test looks only at discordant items, so the standard error is smaller.' },
+  { q: 'On data where positives are only 2%, a model labels everything negative. Its accuracy and recall are about?',
+    opts: ['accuracy 98%, recall 0%', 'accuracy 2%, recall 98%', 'both about 50%'],
+    a: 0,
+    why: 'Labeling everything negative, 98% of the negatives are classified correctly, so accuracy is high; but TP=0, so recall is 0% and F1=0. With class imbalance you should look at per-class P/R/F1 or macro averaging, not overall accuracy.' },
+  { q: 'Of n=20 samples, c=3 pass the tests. Comparing pass@1 and pass@10, which is correct?',
+    opts: ['They are equal, both 3/20', 'pass@10 is clearly higher (about 0.90), because the probability of at least one success in 10 tries is larger', 'pass@10 is necessarily 1'],
+    a: 1,
+    why: 'pass@1 = 0.15; the unbiased estimate pass@10 = 1−C(17,10)/C(20,10) ≈ 0.90. pass@k rises monotonically with k, so comparing models must align k, n, sampling temperature and the verification method.' },
+  { q: 'A translation that is completely correct in meaning can score a BLEU of 0 because every word was swapped for a synonym. Why?',
+    opts: ['BLEU requires human scoring', 'BLEU takes the geometric mean of 1–4-gram precisions; synonym rewrites break adjacent word pairs, and any order with zero hits zeroes the whole term', 'Because the translation is too long and the length penalty zeroes it'],
+    a: 1,
+    why: 'BLEU only looks at literal n-gram overlap; when p_n = 0 at some order, ln 0 zeroes the geometric mean. It is good at spotting “unlike the reference” but cannot judge “is the meaning right” — why semantic metrics and learned evaluation came later.' },
+  { q: 'About perplexity (PPL), which statement is correct?',
+    opts: ['The lower the PPL, the higher the model’s accuracy at answering, necessarily', 'PPL is the exponent of average cross-entropy, depends on the tokenizer and domain, and does not measure instruction following or correctness', 'PPLs from different tokenizers can be compared directly to judge models'],
+    a: 1,
+    why: 'PPL = exp(average negative log-likelihood), measuring the surprise of text prediction. Different vocabularies give different per-token loss and cannot be compared directly; PPL also distorts under domain mismatch; and it does not measure whether answers are useful or correct at all.' }
+]});
+</script>
+</body>
+</html>

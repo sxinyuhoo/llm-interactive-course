@@ -17,9 +17,11 @@ function expand(dir, pat) {
   return fs.readdirSync(d).filter(f => f.endsWith('.html') && pat.test(f)).map(f => path.join(d, f));
 }
 if (!args.length || args[0] === 'all') {
-  files = [...expand('topics', /\.html$/), ...expand('quizzes', /\.html$/), ...expand('glossary', /\.html$/), path.join(ROOT, 'index.html')];
+  files = [...expand('topics', /\.html$/), ...expand('quizzes', /\.html$/), ...expand('glossary', /\.html$/), path.join(ROOT, 'index.html'),
+           ...expand('en/topics', /\.html$/), ...expand('en/quizzes', /\.html$/), ...expand('en/glossary', /\.html$/), path.join(ROOT, 'en/index.html')];
 } else if (args[0] === 'topic') files = expand('topics', /\.html$/);
 else if (args[0] === 'quiz') files = expand('quizzes', /\.html$/);
+else if (args[0] === 'en') files = [...expand('en/topics', /\.html$/), ...expand('en/quizzes', /\.html$/), ...expand('en/glossary', /\.html$/), path.join(ROOT, 'en/index.html')];
 else files = args.map(a => path.resolve(a));
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'ltqc-'));
@@ -31,10 +33,10 @@ for (const file of files) {
   const rel = path.relative(ROOT, file);
   const src = fs.readFileSync(file, 'utf8');
   const issues = [];
-  const inTopics = rel.startsWith('topics/');
-  const inQuizzes = rel.startsWith('quizzes/');
-  const isHome = rel === 'index.html';
-  const isGlossary = rel.startsWith('glossary/');
+    const inTopics = /^(en\/)?topics\//.test(rel);
+    const inQuizzes = /^(en\/)?quizzes\//.test(rel);
+    const isHome = rel === 'index.html' || rel === 'en/index.html';
+    const isGlossary = /^(en\/)?glossary\//.test(rel);
 
   /* ---- 1. 内联脚本语法 ---- */
   const scriptRe = /<script(?![^>]*\bsrc=)[^>]*>([\s\S]*?)<\/script>/gi;
@@ -66,7 +68,7 @@ for (const file of files) {
     if (inTopics) {
       const h2 = (src.match(/<h2[\s>]/g) || []).length;
       if (h2 < 3) issues.push('h2 小节数不足 (=' + h2 + ', 建议≥4)');
-      const hasProd = src.includes('生产实践');
+      const hasProd = src.includes('生产实践') || /In production/i.test(src);
       const hasRecap = src.includes('要点回顾') || src.includes('class="recap"');
       const hasQuiz = /LT\.(quiz|stepper)\(/.test(src);
       if (!hasProd) issues.push('缺少「生产实践」小节');

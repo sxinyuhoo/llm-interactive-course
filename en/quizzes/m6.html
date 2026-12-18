@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="en" data-module="6">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Module 6 Quiz: Multimodal &amp; Diffusion · LLM Interactive Course</title>
+<script>try{if(localStorage.getItem('lt.theme')==='light')document.documentElement.dataset.theme='light'}catch(e){}</script>
+<link rel="stylesheet" href="../../assets/katex/katex.min.css">
+<link rel="stylesheet" href="../../assets/course.css">
+</head>
+<body data-quiz="quiz-m6" data-module="6">
+<div class="lt-shell">
+  <aside class="lt-sidebar" id="lt-sidebar"></aside>
+  <div class="lt-sidebar-scrim" id="lt-scrim"></div>
+  <main class="lt-main">
+    <header class="lt-topbar" id="lt-topbar"></header>
+    <div class="lt-body">
+      <article class="lt-article" id="lt-article">
+
+        <div class="hero">
+          <div class="hero-band">
+            <div class="hero-kicker">Module 6 · Multimodal &amp; Diffusion · Module quiz</div>
+            <h1>Module 6 Quiz: Seeing and generating</h1>
+            <div class="hero-sub">10 questions covering the VLM three-piece kit, the token budget, the diffusion training objective, sampling and CFG. Auto-scored when you finish.</div>
+            <div class="hero-en">Module 6 Quiz · Multimodal Models + Diffusion Models</div>
+          </div>
+          <div class="hero-body">
+            <div class="co co-note"><span class="co-tag">How to answer</span><p>Pick the single best answer for each question; the explanation shows after you choose. For ones you miss, revisit the matching sections of <a href="../topics/m6-01-multimodal.html">Multimodal Models</a> or <a href="../topics/m6-02-diffusion.html">Diffusion Models</a>.</p></div>
+            <div class="co co-intuition"><span class="co-tag">A reminder</span><p>The common thread of these two lessons is “turning non-text things into vector sequences”: an image into patches, noise into a denoising trajectory. Get clear on which step each token and each noise sample is handled at, and the questions aren’t hard.</p></div>
+          </div>
+        </div>
+
+        <div class="cardgrid">
+          <div class="card"><h4>Visual tokens</h4><p>Patching, the quadratic relation of resolution to token count, positional encoding.</p></div>
+          <div class="card"><h4>CLIP &amp; the connector</h4><p>Contrastive learning, shared space, MLP vs resampling, the three training stages.</p></div>
+          <div class="card"><h4>Diffusion basics</h4><p>Forward closed form, predicting noise, step count and error.</p></div>
+          <div class="card"><h4>Conditioning &amp; latent space</h4><p>CFG’s s, the compute ledger of latent compression, few-step generation.</p></div>
+        </div>
+
+        <h2>Start the quiz (10 questions)</h2>
+        <div class="quiz" id="q6">
+          <div class="w-head"><span class="w-label">Module 6 Quiz · 10 questions</span></div>
+          <div class="w-body"></div>
+        </div>
+
+        <h2>After the quiz</h2>
+        <p>If you missed more than 3 questions, review: <a href="../topics/m6-01-multimodal.html">Multimodal Models</a>’s “Resolution, tiling and the token budget” and “Evaluation and common pitfalls,” and <a href="../topics/m6-02-diffusion.html">Diffusion Models</a>’s “The reverse process” and “Conditioning.” These two spots best separate “looks understood” from “really can derive it.”</p>
+
+      </article>
+      <aside class="lt-toc" id="lt-toc"></aside>
+    </div>
+    <nav class="lt-pager" id="lt-pager"></nav>
+  </main>
+</div>
+<script src="../../assets/katex/katex.min.js"></script>
+<script src="../../assets/katex/auto-render.min.js"></script>
+<script src="../../assets/course.js"></script>
+<script>
+LT.quiz('q6', { questions: [
+  { q: 'An image goes from 224×224 to 448×448 with patches still 14 pixels. How does the visual token count change?',
+    opts: ['Unchanged — the content is still the same image', 'About 4×: the patch count grows with area (256 → 1024)', '2×: only the side length doubled'],
+    a: 1,
+    why: 'Patch count = (H/p)×(W/p); doubling the side length quadruples the area, taking tokens from 256 to 1024. Context length and attention cost both rise — the direct reason high-resolution VLMs are expensive.' },
+  { q: 'CLIP can do zero-shot classification — thanks to what?',
+    opts: ['A separate classifier head trained for each class', 'The image vector and the class-description text vector can be compared for similarity directly in the same space', 'The model memorized all test images during training'],
+    a: 1,
+    why: 'Contrastive learning pulls matched image-text pairs together and pushes unmatched ones apart. At inference, encode the class as a text sentence and compute cosine similarity with the image vector, take the highest — no new classifier head.' },
+  { q: 'What is the core role of the connector?',
+    opts: ['Upscaling the image to a higher resolution', 'Mapping the vectors the vision encoder outputs into the language model’s embedding space', 'Generating the answer on behalf of the LLM'],
+    a: 1,
+    why: 'Visual vectors and word embeddings aren’t in the same “dialect region.” MLP projection keeps the token count and preserves detail; a resampler uses learnable queries to extract a fixed number of summary tokens, saving budget but losing detail.' },
+  { q: 'A 336×336 image (14-pixel patches, 576 tokens), tiled 2×2 at high-res plus one thumbnail — roughly how many visual tokens?',
+    opts: ['576', '1152', '2880'],
+    a: 2,
+    why: '4 high-res tiles at 576 tokens each plus one thumbnail at 576 gives 5×576=2880 tokens. That is where “high-res images are expensive” comes from: the token count rises linearly with the number of tiles.' },
+  { q: 'How is a VLM’s second training stage (alignment training) usually done?',
+    opts: ['Freeze the vision encoder and LLM, train only the connector', 'Unfreeze all LLM parameters and train them together', 'Train only the vision encoder'],
+    a: 0,
+    why: 'First land the visual features in a space the LLM can understand, then unfreeze the backbone in the instruction-tuning stage. If you stop after training only the connector, the model “sees but can’t use,” and its answers rely on the language prior.' },
+  { q: 'A VLM scores well on chart QA, but with the image covered the answer barely changes. Most likely problem?',
+    opts: ['The model is strong and can answer without looking', 'It answers mainly from the language prior and question patterns; visual information never truly participates', 'Covering the image broke the model weights'],
+    a: 1,
+    why: 'Masking / swapping images is the standard way to test “does it really look.” If the answer does not change with the image, the visual tokens are not doing anything. Such models produce a lot of hallucinated description in real scenarios.' },
+  { q: 'When a diffusion model is trained, what is the network’s most common prediction target?',
+    opts: ['Every pixel of the original image', 'The added Gaussian noise ε', 'The number of the next time step'],
+    a: 1,
+    why: 'Using “predict the noise” as the regression target is scale-stable and easy to optimize, and equals estimating the score. At generation time, subtracting part of the predicted noise per the schedule is one step from noise toward data. There are also parameterizations that predict the original image or the velocity, interconvertible.' },
+  { q: 'In the forward process x_t = √ᾱ·x0 + √(1−ᾱ)·ε, what happens as t approaches T?',
+    opts: ['ᾱ approaches 1 and the image barely changes', 'ᾱ approaches 0, the signal nearly vanishes and x_t approaches pure noise', 'The noise is fully removed'],
+    a: 1,
+    why: 'ᾱ is the cumulative signal-retention ratio: 1 at t=0 and near 0 at t=T. SNR=ᾱ/(1−ᾱ) falls with t, and late in the process the original image is nearly invisible, so the network is mainly guessing the large structure.' },
+  { q: 'Raising guidance from 3 to 12 — what is most likely to happen?',
+    opts: ['Closer prompt adherence, but oversaturated color, stiff detail and lower diversity', 'The picture blurs, because the condition is weakened', 'No change; guidance only affects speed'],
+    a: 0,
+    why: 'CFG extrapolates along the “conditional − unconditional” direction. A larger s means a stronger condition, but pushes samples off the real data manifold, showing up as oversaturation, artifacts and diversity collapse. Real models commonly use 3–7.' },
+  { q: 'What is the fundamental reason latent diffusion (8× downsampling) saves compute?',
+    opts: ['It uses fewer sampling steps', 'The diffusion process runs on a 1/64-sized tensor, and a decoder restores pixels only at the end', 'It needs no denoiser network'],
+    a: 1,
+    why: 'A VAE compresses first, the elements the denoiser processes per step shrink by area to 1/f² (1/64 at 8×), and a decoder restores pixels at the end. The cost is that the detail ceiling is capped by the decoder, and text and small objects blur easily.' }
+]});
+</script>
+</body>
+</html>

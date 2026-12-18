@@ -1,0 +1,451 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Q-Learning · LLM Interactive Course</title>
+<script>try{if(localStorage.getItem('lt.theme')==='light')document.documentElement.dataset.theme='light'}catch(e){}</script>
+<link rel="stylesheet" href="../../assets/katex/katex.min.css">
+<link rel="stylesheet" href="../../assets/course.css">
+</head>
+<body data-topic="m2-04" data-module="2">
+<div class="lt-shell">
+  <aside class="lt-sidebar" id="lt-sidebar"></aside>
+  <div class="lt-sidebar-scrim" id="lt-scrim"></div>
+  <main class="lt-main">
+    <header class="lt-topbar" id="lt-topbar"></header>
+    <div class="lt-body">
+      <article class="lt-article" id="lt-article">
+
+        <div class="hero">
+          <div class="hero-band">
+            <div class="hero-kicker">Module 2 · RL Foundations · Lesson 16</div>
+            <h1>Q-Learning</h1>
+            <div class="hero-sub">Without knowing how the world works, you can still approach the expected value from one experience after another.</div>
+            <div class="hero-en">Q-Learning · temporal-difference, bootstrapping, off-policy, and a grid world</div>
+          </div>
+          <div class="hero-body">
+            <div class="co co-intuition"><span class="co-tag">In a nutshell</span><p>Q-learning replaces the “expectation” in the Bellman equation with “one real experience”: <strong>take a step, see the result, nudge the estimate toward the result</strong>. It needs no knowledge of the transition probabilities, only endless trying.</p></div>
+            <div class="co co-note"><span class="co-tag">Prerequisites</span><p>The Bellman equation and \( Q(s,a) \) from <a href="m2-02-mdp.html">“MDP”</a>, and the ε-greedy from <a href="m2-03-explore.html">“Exploration vs Exploitation”</a>. This lesson combines the two into an algorithm you can run.</p></div>
+            <div class="co co-analogy"><span class="co-tag">Think of it like</span><p>Learning to ride a bike: nobody hands you a “Mechanics of Balance”, and you do not wait until you have fallen your whole life to sum it up. Each time you tip (one step), you immediately correct your posture a little from the “almost fell” signal — <strong>using the next instant’s prediction to correct the current action</strong>.</p></div>
+          </div>
+        </div>
+
+        <h2>1. Learning without knowing P: from value iteration to sampling</h2>
+        <p>The previous lesson’s value iteration required you to know the full \( P(s'\mid s,a) \) and \( R \). In reality these two tables usually do not exist: a robot does not know the ground’s friction coefficient, a recommender does not know whether the user will click in the next second, and a language model certainly does not know “what score a human would give this sentence”. You only have one real experience after another.</p>
+        <p>Q-learning’s move is to replace “take the expectation over all possible outcomes” in the Bellman optimality equation with “the outcome that actually happened this time”:</p>
+        \[ Q(s,a)\leftarrow Q(s,a)+\alpha\Bigl[\underbrace{r+\gamma\max_{a'}Q(s',a')}_{\text{TD target}}-Q(s,a)\Bigr] \]
+        <p>Read it as: inside the brackets is the <strong>prediction error</strong> — “I used to think this action was worth \( Q(s,a) \), but the evidence I just saw says it should be worth \( r+\gamma\max_{a'}Q(s',a') \)”. Subtracting the two gives \( \delta \); multiply by the learning rate \( \alpha \) and move the old estimate one step toward the new evidence.</p>
+        <p>This update uses only four things: the current state \( s \), the action \( a \), the immediate reward \( r \), and the next state \( s' \). It <strong>needs neither \( P \) nor \( R \)</strong>, so it is called a <strong>model-free</strong> method. Store the Q-value for each \( (s,a) \) as one table, and by experiencing and updating over and over the table converges to the optimal action value \( Q^{*} \).</p>
+        <div class="co co-math"><span class="co-tag">What it is actually approximating</span><p>The Bellman optimality equation says \( Q^{*}(s,a)=\mathbb{E}[r+\gamma\max_{a'}Q^{*}(s',a')] \). Each time Q-learning samples one \( (r,s') \), it treats that sample as an unbiased estimate of the expectation and does one stochastic-approximation step. The samples are noisy, but the average direction is right — this is “value iteration in sampled form”.</p></div>
+
+        <h2>2. The TD error: the gap between prediction and reality</h2>
+        <p>The term \( \delta \) inside the brackets is the <strong>temporal difference error (TD error)</strong>:</p>
+        \[ \delta_t=r_t+\gamma\max_{a'}Q(s_{t+1},a')-Q(s_t,a_t) \]
+        <p>It is one of the most important signals in all of reinforcement learning. A positive \( \delta \) means “this went better than expected”, a negative one “worse than expected”. The advantage in policy gradients, GAE in PPO, the loss in DQN — all are built on it.</p>
+        <p>Q-learning’s most counterintuitive point is <strong>bootstrapping</strong>: the target contains \( Q(s',a') \), which is itself an estimate, and possibly a wrong one. It is “using one estimate to update another estimate”. This sounds like patching a lie with a lie, but as long as the update is contracting (\( \gamma&lt;1 \)) and each state is visited enough times, the error is pressed down step by step.</p>
+        <p>Compared with Monte Carlo: Monte Carlo waits for a whole episode to end and uses the true total return \( G_t \) as the target, which is unbiased but high-variance; TD updates after a single step, with a biased but low-variance target, and it can learn <strong>online</strong> — no need to wait for the episode to end. This is why TD is more commonly used on large-scale problems.</p>
+        <p>Below we take one update apart. Drag \( \alpha \) and \( \gamma \), click “Update once” repeatedly, and see how the Q-value approaches the TD target step by step:</p>
+
+        <div class="widget" id="w1">
+          <div class="w-head"><span class="w-label">Interactive · Anatomy of one TD update</span><span class="w-note">Drag α / γ · click update · s, a, r, s′ fixed</span></div>
+          <div class="w-body"></div>
+          <div class="w-foot">How to read: <b>α decides only “how fast to move”, not the target</b>; the target is set by r, γ, and the max Q of the next state. α=1 reaches it in one step, a small α takes many.</div>
+        </div>
+
+        <h2>3. Running it in a grid world</h2>
+        <p>Drop Q-learning into a 5×5 grid: start at the bottom-left, goal at the top-right, walls and a trap in the middle, a −0.02 cost per step. The agent picks actions with ε-greedy (80% pick the largest current Q, 20% random), and after every step updates the \( (s,a) \) it just left.</p>
+        <p>This Q-table has 25×4 cells. It starts all zeros; as experience accrues, the cells near the goal grow positive value first, the actions near the trap grow negative value first, and then value spreads outward ring by ring. Below you can single-step, batch-run, or auto-play; click any cell to see its Q-values for the four actions:</p>
+
+        <div class="widget" id="w2">
+          <div class="w-head"><span class="w-label">Interactive · Q-learning grid world</span><span class="w-note">Toggle a SARSA comparison · tune α / γ / ε</span></div>
+          <div class="w-body"></div>
+          <div class="w-foot">How to read: <b>cell colour = the state’s max Q, the arrow = the current greedy action</b>. At first the arrows point every which way; after a few hundred steps a chain of arrows from start to goal grows by itself.</div>
+        </div>
+        <p>Play through in this order: set ε to 0.5 and run 300 steps to see the Q-values spread out fast; set ε back to 0.05 and run 500 steps to see the policy refined; finally set α to 0.05 to feel the learning slow down but run smoother. Each step changes one number in one cell — no global optimization, only local correction.</p>
+
+        <h2>4. On-policy vs off-policy: how Q-learning differs from SARSA</h2>
+        <p>Q-learning’s target holds \( \max_{a'}Q(s',a') \): no matter what the behaviour policy would actually do, it assumes “in the next state I will pick the best action”. That is to say, <strong>the target policy it learns is the greedy policy, while the behaviour policy that generates the data is ε-greedy</strong>. The two differ, so it is <strong>off-policy</strong>.</p>
+        <p>SARSA changes only one letter: the target uses the Q of “the actually-chosen next action \( a' \)” rather than the max:</p>
+        \[ Q(s,a)\leftarrow Q(s,a)+\alpha\bigl[r+\gamma Q(s',a')-Q(s,a)\bigr] \]
+        <p>Here \( a' \) is the action the behaviour policy will truly execute next. The target policy and the behaviour policy are the same, so SARSA is <strong>on-policy</strong>.</p>
+        <div class="grid2">
+          <div class="card"><h4>Q-learning (off-policy)</h4><p>It learns “how good the optimal policy is”. It can reuse old data, exploratory data, even human demonstrations. The cost is that the \( \max \) is optimistic about estimation error and easily overestimates; the route learned along a cliff often hugs the edge — because it assumes it will not make a mistake on the next step.</p></div>
+          <div class="card"><h4>SARSA (on-policy)</h4><p>It learns “how well I, with exploration noise, actually walk”. It folds the risk of “a ε-chance of wandering randomly” into the value, so it is more conservative in dangerous regions and often learns a slightly longer but safer route.</p></div>
+        </div>
+        <details class="reveal">
+          <summary>Take a guess: along the same cliff-edge corridor, why does the path Q-learning learns hug the edge more, while SARSA is more willing to detour?</summary>
+          <p>Q-learning’s backup assumes the next step takes the optimal action, so “walking along the edge” looks very high-return in the short term, and it pays nothing for “may fall off while exploring”. SARSA’s backup uses the action the behaviour policy would really pick: at the cliff edge, ε-greedy has a chance to step randomly, and that includes stepping off. That risk is counted into the Q-value, so the detour turns out more worthwhile. <strong>It is not a question of who is smarter, but of what each optimizes: one optimizes an ideal policy, the other an error-prone self.</strong></p>
+        </details>
+        <p>Switch the grid above to SARSA, run the same number of steps, then click the cells near the trap to compare Q-values: Q-learning tends to give the “toward the trap” direction a higher value, while SARSA presses that cell down. That is the numerical difference between the two backups.</p>
+        <div class="co co-pitfall"><span class="co-tag">Common pitfall</span><p>Using Q-learning directly for online exploration in a safety-critical system is a dangerous combination: its policy hugs the edge, and ε-greedy will actually execute those “edge-hugging” random actions. The right approach is to learn in a simulator first, set ε tiny when it goes live, or mask the dangerous actions with a constrained action set.</p></div>
+
+        <h2>5. Convergence conditions and function approximation: why DQN is hard</h2>
+        <p>Tabular Q-learning has clear convergence conditions:</p>
+        <ul>
+          <li><strong>Sufficient coverage</strong>: every \( (s,a) \) is visited infinitely often (ε-greedy’s ε must not decay to 0 too fast);</li>
+          <li><strong>Suitable step size</strong>: \( \sum_t\alpha_t=\infty \) and \( \sum_t\alpha_t^2&lt;\infty \) (e.g. \( \alpha_t=1/t \)), which guarantees it can reach any precision without being shaken apart by noise;</li>
+          <li><strong>Discounting or termination</strong>: \( \gamma&lt;1 \), or the episode is guaranteed to end within finitely many steps.</li>
+        </ul>
+        <p>Once the states are too many and \( Q(s,a;\theta) \) must be approximated by a neural network, things get hard. DQN steadies it with three engineering devices: <strong>experience replay</strong> (decorrelating samples), a <strong>target network</strong> (temporarily freezing the TD target), and the <strong>Huber loss</strong> (resisting reward outliers). But in theory there is still the <strong>deadly triad</strong>: off-policy + bootstrapping + function approximation, and when all three appear together the update may diverge.</p>
+        <p>There is an even subtler problem: \( \max \) systematically overestimates. Suppose every action’s true value is 1 but the estimates carry noise; when you take the max you tend to pick the one lifted by positive noise. The more candidate actions, the worse the overestimation:</p>
+
+        <div class="widget" id="w3">
+          <div class="w-head"><span class="w-label">Interactive · The optimistic bias of max</span><span class="w-note">Drag the number of candidate actions K and the noise σ</span></div>
+          <div class="w-body"></div>
+          <div class="w-foot">How to read: <b>the true maximum is 1, but the “estimated maximum” climbs with K and with noise</b>. This is why DQN needs Double DQN: use the online network to pick the action and the target network to value it, so the same noise does not act as both selector and judge.</div>
+        </div>
+
+        <h2>6. Where Q-learning fits in LLM training</h2>
+        <p>Moving Q-learning directly onto a language model is unrealistic: the actions are tokens in the vocabulary, and the \( Q(s,a) \) table would be “all possible contexts × a hundred-thousand-word vocabulary” — impossible to store, impossible to compute; and with sparse rewards there is no point in walking every token’s Q-value.</p>
+        <p>But its <strong>ideas</strong> are everywhere. The critic in RLHF learns the state value \( V(s) \) — the “keep only the state, do not expand the action” version of Q-learning; GAE weight-sums the TD errors \( \delta_t=r_t+\gamma V(s_{t+1})-V(s_t) \) by \( \gamma\lambda \) to get each token’s advantage. PPO’s policy gradient uses that advantage as a weight, and the critic regresses on the TD target. The root of the whole chain is still this lesson’s bootstrapping update.</p>
+        <table class="tbl">
+          <tr><th>Q-learning concept</th><th>Counterpart in LLM RL</th><th>Difference</th></tr>
+          <tr><td>Q table</td><td>not stored; only \( V(s) \) is learned (the critic’s value head)</td><td>the action space is a hundred-thousand-sized; Q cannot be enumerated</td></tr>
+          <tr><td>TD error \( \delta \)</td><td>the \( \delta_t \) in GAE</td><td>computed per token, then discounted and summed</td></tr>
+          <tr><td>ε-greedy behaviour policy</td><td>temperature sampling / top-p</td><td>exploration happens over the vocabulary distribution</td></tr>
+          <tr><td>Experience replay</td><td>limited reuse of the rollout buffer</td><td>PPO reuses only a few epochs, to prevent distribution drift</td></tr>
+          <tr><td>Target network</td><td>π_old / the reference model</td><td>similar role: gives the update a stable reference</td></tr>
+        </table>
+        <p>Why do LLMs not use Q-learning directly? Because the policy gradient needs only “the probability of the sampled action” and “that action’s advantage” and need not take a max over the vocabulary; while Q-learning’s max over a hundred-thousand-dimensional discrete space is both expensive and prone to overestimation. Value methods are elegant in small action spaces but on a large vocabulary step back into “a critic that assists the policy gradient”.</p>
+
+        <h2>7. In production: putting Q-learning into a real system</h2>
+        <p>Q-learning is still common in industry wherever the state is controllable and the actions are limited: resource scheduling, cache eviction, recommendation ranking, game AI, parameter tuning. Landing it well hinges on a few things more important than the algorithm itself:</p>
+        <ul>
+          <li><strong>Discretize the state conservatively</strong>: bins too coarse merge different situations and learn no differences; too fine and every bin has too few samples. The usual practice is to bucket with hand-crafted features first, then refine gradually.</li>
+          <li><strong>Be careful with reward shaping</strong>: adding a “guidance reward” to intermediate steps speeds up learning, but if the guidance term disagrees with the real objective the policy optimizes the guidance instead of the goal (the classic form of reward hacking).</li>
+          <li><strong>ε must decay with training</strong>: explore more early, exploit more later; but do not decay it to 0, or once the distribution shifts you can never discover new situations again.</li>
+          <li><strong>Offline evaluation is essential</strong>: a high Q-value does not mean a good online result. Before launch, use historical logs for off-policy evaluation; after launch, run a small-traffic A/B.</li>
+        </ul>
+        <div class="co co-prod"><span class="co-tag">In production</span><p>First get Q-learning working in a <b>reproducible small environment</b>: fix the seed, plot the learning curve, and confirm the policy really moves from random to optimal. Then migrate to the real system. Tuning parameters straight on a big system usually misdiagnoses “a bad environment design” as “the algorithm not converging”.</p></div>
+
+        <div class="recap">
+          <h3>Key takeaways</h3>
+          <ul>
+            <li>Q-learning replaces the expectation in the Bellman equation with a single sample \( (s,a,r,s') \), needing no knowledge of \( P \) and \( R \).</li>
+            <li>The update target is \( r+\gamma\max_{a'}Q(s',a') \); the difference in the brackets is the TD error \( \delta \), and α controls the step size.</li>
+            <li>Bootstrapping = using the next step’s estimate to update the current estimate; it brings bias but buys low variance and online learning.</li>
+            <li>\( \max \) makes Q-learning off-policy: the behaviour policy can explore while the target policy stays greedy, so old data can be used too.</li>
+            <li>SARSA uses the Q of the actual next action and is on-policy; it pays for exploration risk, so it is more conservative in dangerous regions.</li>
+            <li>Tabular convergence needs sufficient coverage and a decaying step size; with function approximation you face the deadly triad and max overestimation (DQN’s Double DQN is the patch).</li>
+            <li>LLMs do not store a Q table, but the critic, the TD error, and GAE are direct descendants of this bootstrapping idea.</li>
+          </ul>
+        </div>
+
+        <div class="quiz" id="q1">
+          <div class="w-head"><span class="w-label">Self-check · 3 questions</span></div>
+          <div class="w-body"></div>
+        </div>
+
+      </article>
+      <aside class="lt-toc" id="lt-toc"></aside>
+    </div>
+    <nav class="lt-pager" id="lt-pager"></nav>
+  </main>
+</div>
+<script src="../../assets/katex/katex.min.js"></script>
+<script src="../../assets/katex/auto-render.min.js"></script>
+<script src="../../assets/course.js"></script>
+<script>
+/* ============ w1 Anatomy of one TD update ============ */
+LT.widget('w1', function (root) {
+  var body = root.querySelector('.w-body');
+  var alpha = 0.2, gamma = 0.9;
+  var QOLD = 0.40, R = 0.10, NEXT = 0.80;
+  var hist = [QOLD];
+  var sA = LT.range({
+    label: 'Learning rate α', min: 0.05, max: 1, step: 0.05, value: alpha,
+    fmt: function (v) { return v.toFixed(2); },
+    oninput: function (v) { alpha = v; reset(); }
+  });
+  var sG = LT.range({
+    label: 'Discount γ', min: 0.5, max: 0.99, step: 0.01, value: gamma,
+    fmt: function (v) { return v.toFixed(2); },
+    oninput: function (v) { gamma = v; reset(); }
+  });
+  body.appendChild(sA.el); body.appendChild(sG.el);
+  var ctl = LT.h('div', { class: 'flexrow' });
+  var b1 = LT.btn('Update once', function () { doUpdate(); }, { kind: 'primary' });
+  var b10 = LT.btn('Run 10 times', function () { for (var i = 0; i < 10; i++) doUpdate(); });
+  var bReset = LT.btn('↺ Reset', function () { reset(); }, { sm: true });
+  ctl.appendChild(b1); ctl.appendChild(b10); ctl.appendChild(bReset);
+  body.appendChild(ctl);
+  var host = LT.h('div'); body.appendChild(host);
+  var readout = LT.h('div', { class: 'small muted', style: { marginTop: '8px', lineHeight: '1.75' } });
+  body.appendChild(readout);
+  var ch = LT.chart(host, { h: 220, xr: [0, 20], yr: [0.3, 0.95], xlabel: 'Number of updates', ylabel: 'Q(s, a)' });
+  function target() { return R + gamma * NEXT; }
+  function doUpdate() {
+    var q = hist[hist.length - 1];
+    var t = target();
+    hist.push(q + alpha * (t - q));
+    if (hist.length > 21) hist.shift();
+    draw();
+  }
+  function reset() { hist = [QOLD]; draw(); }
+  function draw() {
+    var t = target(), q = hist[hist.length - 1], delta = t - q;
+    ch.setRange(0, 20, 0.3, 0.95);
+    ch.clear();
+    ch.axes({ xticks: 5, yticks: 4 });
+    ch.hline(t, { color: LT.C.green, dash: [5, 4], label: 'TD target ' + t.toFixed(3) });
+    ch.line(hist.map(function (v, i) { return [i, v]; }), { color: LT.C.blue, width: 2.4 });
+    ch.dot(hist.length - 1, q, { color: LT.C.amber, r: 5, ring: LT.cssvar('--panel') });
+    readout.innerHTML = 'This step’s data: r = 0.10, γ = ' + gamma.toFixed(2) + ', next-state max Q = 0.80 → <b>TD target = ' + t.toFixed(3) + '</b>.' +
+        'current Q = <b>' + q.toFixed(3) + '</b>, TD error δ = <b style="color:' + (delta >= 0 ? 'var(--ok)' : 'var(--bad)') + '">' + delta.toFixed(3) + '</b>.' +
+        '<br>Update: Q ← ' + q.toFixed(3) + ' + ' + alpha.toFixed(2) + ' × ' + delta.toFixed(3) + ' = <b>' + (q + alpha * delta).toFixed(3) + '</b>.' +
+        (Math.abs(delta) < 0.002 ? ' Basically converged to the target.' : '');
+  }
+  ch.setRedraw(draw);
+});
+
+/* ============ w2 Q-learning grid world ============ */
+LT.widget('w2', function (root) {
+  var body = root.querySelector('.w-body');
+  var COLS = 5, ROWS = 5;
+  var MAP = [
+    ['', '', '', '', 'G'],
+    ['', 'W', '', 'W', ''],
+    ['', '', '', '', ''],
+    ['T', 'W', '', 'W', ''],
+    ['S', '', '', '', '']
+  ];
+  var DIRS = [[-1, 0], [0, 1], [1, 0], [0, -1]], ARROW = ['↑', '→', '↓', '←'];
+  var alpha = 0.2, gamma = 0.95, eps = 0.2, sarsa = false;
+  var Q = [], agent = { r: 4, c: 0 }, pendA = null, ep = 0, stepCount = 0, totalSteps = 0;
+  var results = [], timer = null, sel = null, rnd = LT.rng(7);
+
+  function idx(r, c) { return r * COLS + c; }
+  function type(r, c) {
+    if (r < 0 || r >= ROWS || c < 0 || c >= COLS) return 'W';
+    return MAP[r][c];
+  }
+  function isTerm(t) { return t === 'G' || t === 'T'; }
+  function move(r, c, a) {
+    var nr = r + DIRS[a][0], nc = c + DIRS[a][1];
+    if (nr < 0 || nr >= ROWS || nc < 0 || nc >= COLS || MAP[nr][nc] === 'W') return [r, c];
+    return [nr, nc];
+  }
+  function maxQ(r, c) {
+    var q = Q[idx(r, c)];
+    return Math.max(q[0], q[1], q[2], q[3]);
+  }
+  function choose(r, c) {
+    if (rnd() < eps) return Math.floor(rnd() * 4);
+    var q = Q[idx(r, c)], b = 0;
+    for (var a = 1; a < 4; a++) if (q[a] > q[b]) b = a;
+    return b;
+  }
+  function resetQ() {
+    Q = [];
+    for (var i = 0; i < COLS * ROWS; i++) Q.push([0, 0, 0, 0]);
+    agent = { r: 4, c: 0 }; pendA = null; ep = 0; stepCount = 0; totalSteps = 0; results = []; sel = null;
+    if (timer) { clearInterval(timer); timer = null; btnAuto.textContent = '▶ Auto-run'; }
+    render();
+  }
+  function stepOnce() {
+    var oldR = agent.r, oldC = agent.c, a;
+    if (sarsa) { if (pendA == null) pendA = choose(oldR, oldC); a = pendA; }
+    else a = choose(oldR, oldC);
+    var ns = move(oldR, oldC, a), nr = ns[0], nc = ns[1], tp = MAP[nr][nc];
+    var rew = tp === 'G' ? 1 : tp === 'T' ? -1 : -0.02;
+    var term = isTerm(tp), target;
+    if (term) { target = rew; pendA = null; }
+    else if (sarsa) {
+      var a2 = choose(nr, nc);
+      target = rew + gamma * Q[idx(nr, nc)][a2];
+      pendA = a2;
+    } else {
+      target = rew + gamma * maxQ(nr, nc);
+    }
+    Q[idx(oldR, oldC)][a] += alpha * (target - Q[idx(oldR, oldC)][a]);
+    agent = { r: nr, c: nc };
+    stepCount++; totalSteps++;
+    if (term || stepCount >= 120) {
+      results.push(tp === 'G'); ep++;
+      agent = { r: 4, c: 0 }; pendA = null; stepCount = 0;
+    }
+  }
+  function runN(n) { for (var i = 0; i < n; i++) stepOnce(); render(); }
+
+  var ctl1 = LT.h('div', { class: 'flexrow', style: { marginBottom: '6px' } });
+  var seg = LT.seg(['Q-learning', 'SARSA'], { onchange: function (v, i) { sarsa = i === 1; resetQ(); } });
+  var bStep = LT.btn('Single step', function () { stepOnce(); render(); }, { kind: 'primary' });
+  var b100 = LT.btn('Run 100 steps', function () { runN(100); });
+  var bEp = LT.btn('Run 1 episode', function () {
+    var before = ep, guard = 0;
+    while (ep === before && guard++ < 200) stepOnce();
+    render();
+  });
+  var btnAuto = LT.btn('▶ Auto-run', function () {
+      if (timer) { clearInterval(timer); timer = null; btnAuto.textContent = '▶ Auto-run'; return; }
+      btnAuto.textContent = '⏸ Pause';
+    timer = setInterval(function () { stepOnce(); render(); }, 130);
+  });
+  var bReset = LT.btn('↺ Reset learning', function () { resetQ(); }, { sm: true });
+  ctl1.appendChild(seg.el); ctl1.appendChild(bStep); ctl1.appendChild(b100); ctl1.appendChild(bEp); ctl1.appendChild(btnAuto); ctl1.appendChild(bReset);
+  body.appendChild(ctl1);
+
+  var sA = LT.range({
+    label: 'Learning rate α', min: 0.02, max: 1, step: 0.02, value: alpha,
+    fmt: function (v) { return v.toFixed(2); }, oninput: function (v) { alpha = v; }
+  });
+  var sG = LT.range({
+    label: 'Discount γ', min: 0.8, max: 0.99, step: 0.01, value: gamma,
+    fmt: function (v) { return v.toFixed(2); }, oninput: function (v) { gamma = v; }
+  });
+  var sE = LT.range({
+    label: 'Exploration ε', min: 0.01, max: 0.5, step: 0.01, value: eps,
+    fmt: function (v) { return v.toFixed(2); }, oninput: function (v) { eps = v; }
+  });
+  var sliderRow = LT.h('div'); sliderRow.appendChild(sA.el); sliderRow.appendChild(sG.el); sliderRow.appendChild(sE.el);
+  body.appendChild(sliderRow);
+
+  var wrap = LT.h('div', { class: 'grid2', style: { alignItems: 'start' } });
+  var grid = LT.h('div', { style: { display: 'grid', gridTemplateColumns: 'repeat(5, 1fr)', gap: '4px' } });
+  var cells = [], valEls = [], arEls = [];
+  for (var r0 = 0; r0 < ROWS; r0++) {
+    for (var c0 = 0; c0 < COLS; c0++) {
+      var cell = LT.h('div', {
+        style: {
+          position: 'relative', aspectRatio: '1', borderRadius: '7px', border: '1px solid var(--border)',
+          display: 'flex', alignItems: 'center', justifyContent: 'center', fontFamily: 'var(--mono)',
+          fontSize: '11px', cursor: 'pointer', overflow: 'hidden', background: 'var(--panel-3)'
+        }
+      });
+      var ve = LT.h('span', { style: { fontSize: '10.5px', color: 'var(--text)' } });
+      var ae = LT.h('span', { style: { position: 'absolute', top: '1px', right: '4px', fontSize: '12px', color: 'var(--hue)' } });
+      cell.appendChild(ve); cell.appendChild(ae);
+      (function (rr, cc) { cell.addEventListener('click', function () { sel = { r: rr, c: cc }; render(); }); })(r0, c0);
+      cells.push(cell); valEls.push(ve); arEls.push(ae);
+      grid.appendChild(cell);
+    }
+  }
+  var side = LT.h('div');
+  var inspect = LT.h('div', { class: 'small', style: { lineHeight: '1.7', minHeight: '150px' } });
+  side.appendChild(LT.h('div', { class: 'small', style: { marginBottom: '4px', color: 'var(--text-2)', fontWeight: '600' } }, 'Single-cell Q table'));
+  side.appendChild(inspect);
+  wrap.appendChild(grid); wrap.appendChild(side);
+  body.appendChild(wrap);
+  var stats = LT.h('div', { class: 'small muted', style: { marginTop: '8px', lineHeight: '1.75' } });
+  body.appendChild(stats);
+
+  function render() {
+    var maxAbs = 0.05;
+    for (var i = 0; i < Q.length; i++) if (MAP[Math.floor(i / COLS)][i % COLS] !== 'W') maxAbs = Math.max(maxAbs, Math.abs(maxQ(Math.floor(i / COLS), i % COLS)));
+    for (var r = 0; r < ROWS; r++) {
+      for (var c = 0; c < COLS; c++) {
+        var k = idx(r, c), tp = MAP[r][c], cell = cells[k];
+        if (tp === 'W') {
+          cell.style.background = 'var(--panel-3)'; cell.style.borderColor = 'var(--border-soft)';
+          valEls[k].textContent = ''; arEls[k].textContent = ''; cell.title = 'Wall';
+          continue;
+        }
+        if (isTerm(tp)) {
+          cell.style.background = tp === 'G' ? 'color-mix(in srgb, var(--ok) 26%, var(--panel-3))' : 'color-mix(in srgb, var(--bad) 24%, var(--panel-3))';
+          valEls[k].textContent = tp === 'G' ? 'Goal' : 'Trap';
+          valEls[k].style.fontSize = '10px';
+          arEls[k].textContent = '';
+        } else {
+          var q = Q[k], b = 0;
+          for (var a = 1; a < 4; a++) if (q[a] > q[b]) b = a;
+          var spread = Math.max(q[0], q[1], q[2], q[3]) - Math.min(q[0], q[1], q[2], q[3]);
+          var tone = maxQ(r, c) >= 0 ? 'var(--hue)' : 'var(--bad)';
+          var alphaBg = Math.min(1, Math.abs(maxQ(r, c)) / maxAbs);
+          cell.style.background = 'color-mix(in srgb, ' + tone + ' ' + Math.round(5 + alphaBg * 36) + '%, var(--panel-3))';
+          valEls[k].textContent = maxQ(r, c).toFixed(2);
+          valEls[k].style.fontSize = '10.5px';
+          arEls[k].textContent = spread > 1e-5 ? ARROW[b] : '';
+        }
+        if (agent.r === r && agent.c === c) cell.style.boxShadow = 'inset 0 0 0 2px var(--warn)';
+        else cell.style.boxShadow = '';
+        cell.style.borderColor = (sel && sel.r === r && sel.c === c) ? 'var(--hue)' : 'var(--border)';
+      }
+    }
+    if (!sel) inspect.innerHTML = '<span class="muted">Click a cell on the left to see that state’s Q-values for the four actions. Click again after a few hundred steps and the differences are clear.</span>';
+    else {
+      var t2 = MAP[sel.r][sel.c];
+      if (t2 === 'W') inspect.innerHTML = 'Wall: impassable.';
+      else if (isTerm(t2)) inspect.innerHTML = (t2 === 'G' ? 'Goal' : 'Trap') + ': an episode-ending state, with no further action.';
+      else {
+        var qq = Q[idx(sel.r, sel.c)], bb = 0;
+        for (var a2 = 1; a2 < 4; a2++) if (qq[a2] > qq[bb]) bb = a2;
+        var rows = '';
+        for (var a3 = 0; a3 < 4; a3++) rows += '<tr><td>' + ARROW[a3] + '</td><td class="num">' + qq[a3].toFixed(3) + '</td><td>' + (a3 === bb ? '<span style="color:var(--hue)">max</span>' : '') + '</td></tr>';
+        inspect.innerHTML = 'Cell (' + sel.c + ',' + sel.r + ')' + (MAP[sel.r][sel.c] === 'S' ? ' · start' : '') +
+            '<table class="tbl" style="margin:6px 0"><tr><th>Action</th><th class="num">Q</th><th></th></tr>' + rows + '</table>' +
+            'greedy action: <b>' + ARROW[bb] + '</b>';
+      }
+    }
+    var last10 = results.slice(-10);
+    var succ = last10.filter(function (x) { return x; }).length;
+    stats.innerHTML = 'Episode <b>' + ep + '</b> · cumulative steps <b>' + totalSteps + '</b> · last ' + last10.length + ' episodes succeeded <b>' + succ + '/' + last10.length + '</b>' +
+        ' · current ε = ' + eps.toFixed(2) + ', α = ' + alpha.toFixed(2) + ', γ = ' + gamma.toFixed(2) +
+        '<br><span style="color:var(--text-3)">' + (sarsa ? 'SARSA: target uses the Q of the actual next action (on-policy)' : 'Q-learning: target uses the max Q of the next state (off-policy)') + '</span>';
+  }
+  resetQ();
+});
+
+/* ============ w3 The optimistic bias of max ============ */
+LT.widget('w3', function (root) {
+  var body = root.querySelector('.w-body');
+  var KMAX = 20, M = 400;
+  var rnd = LT.rng(4242), Z = [];
+  for (var m = 0; m < M; m++) {
+    var row = [];
+    for (var k = 0; k < KMAX; k++) row.push(LT.gauss(rnd));
+    Z.push(row);
+  }
+  var K = 10, sigma = 0.25;
+  var sK = LT.range({
+    label: 'Number of candidate actions K', min: 2, max: 20, step: 1, value: K,
+    fmt: function (v) { return String(v); }, oninput: function (v) { K = v; draw(); }
+  });
+  var sS = LT.range({
+    label: 'Estimation noise σ', min: 0, max: 0.6, step: 0.02, value: sigma,
+    fmt: function (v) { return v.toFixed(2); }, oninput: function (v) { sigma = v; draw(); }
+  });
+  body.appendChild(sK.el); body.appendChild(sS.el);
+  var host = LT.h('div'); body.appendChild(host);
+  var readout = LT.h('div', { class: 'small muted', style: { marginTop: '8px', lineHeight: '1.75' } });
+  body.appendChild(readout);
+  var ch = LT.chart(host, { h: 220, xr: [1, 20], yr: [0.8, 2.2], xlabel: 'Number of candidate actions K', ylabel: 'Estimated max Q' });
+  function avgMax(K, sigma) {
+    var sum = 0;
+    for (var m2 = 0; m2 < M; m2++) {
+      var mx = -1e9;
+      for (var k2 = 0; k2 < K; k2++) { var v = 1 + sigma * Z[m2][k2]; if (v > mx) mx = v; }
+      sum += mx;
+    }
+    return sum / M;
+  }
+  function draw() {
+    var pts = [];
+    for (var k = 2; k <= KMAX; k++) pts.push([k, avgMax(k, sigma)]);
+    var cur = avgMax(K, sigma);
+    ch.clear(); ch.axes({ xticks: 6, yticks: 4, xfmt: function (v) { return String(Math.round(v)); }, yfmt: function (v) { return v.toFixed(1); } });
+    ch.hline(1, { color: LT.C.slate, dash: [5, 4], label: 'true maximum = 1' });
+    ch.line(pts, { color: LT.C.amber, width: 2.2 });
+    ch.dot(K, cur, { color: LT.C.amber, r: 5, ring: LT.cssvar('--panel') });
+    ch.vline(K, { color: LT.C.amber, dash: [3, 3], alpha: 0.5 });
+    readout.innerHTML = 'K = <b>' + K + '</b>, σ = <b>' + sigma.toFixed(2) + '</b>: every action’s true Q is 1, but after taking the max the average comes out <b style="color:var(--warn)">' + cur.toFixed(3) + '</b>, ' +
+        'an overestimate of <b>' + (cur - 1).toFixed(3) + '</b>.' +
+        '<br>The larger the noise and the more candidates, the easier it is for the max to “pick up” a raised estimate. DQN’s max target is therefore systematically optimistic; Double DQN splits “pick the action” and “value it” across two networks precisely to shave off this bias.';
+  }
+  ch.setRedraw(draw);
+});
+
+/* ============ Self-check ============ */
+LT.quiz('q1', {
+  questions: [
+    { q: 'What does “bootstrapping” mean in the Q-learning update?', opts: ['using the true total return as the target', 'using the current Q estimate of the next state to construct this step’s target', 're-initializing the Q table on every update'], a: 1,
+        why: 'The Q(s′,a′) inside the TD target r+γmaxQ(s′,a′) is itself still an estimate. Using one estimate to correct another estimate is bootstrapping. It brings bias, but you need not wait for the episode to end and the variance is lower.' },
+    { q: 'What is the fundamental reason Q-learning is off-policy?', opts: ['because it uses ε-greedy to collect data', 'because its target takes a max, so the greedy policy it learns can differ from the behaviour policy that produced the data', 'because it does not need a reward'], a: 1,
+        why: 'Whether something is off-policy depends on whether the “target policy” and the “behaviour policy” are the same. Q-learning’s target is always the greedy policy (the max), while the behaviour policy can be ε-greedy, an older version, or even human data, so it is off-policy. SARSA uses the actual next action, the two are the same, so it is on-policy.' },
+    { q: 'What is the main bias introduced by the max operation in DQN?', opts: ['it systematically underestimates the Q-value', 'it systematically overestimates the Q-value, because taking the max picks the estimate with positive noise', 'it makes the Q-value negative'], a: 1,
+        why: 'Every action’s estimate carries noise; taking the max amounts to picking the largest of “true value + noise”, and the one whose noise is positive is more likely to be chosen, so the target runs high. The more candidate actions and the larger the noise, the more obvious the overestimation. Double DQN eases it by using the online network to pick actions and the target network to value them.' }
+  ]
+});
+</script>
+</body>
+</html>

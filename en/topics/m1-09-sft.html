@@ -1,0 +1,272 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Supervised Fine-tuning (SFT) · LLM Interactive Course</title>
+<script>try{if(localStorage.getItem('lt.theme')==='light')document.documentElement.dataset.theme='light'}catch(e){}</script>
+<link rel="stylesheet" href="../../assets/katex/katex.min.css">
+<link rel="stylesheet" href="../../assets/course.css">
+</head>
+<body data-topic="m1-09" data-module="1">
+<div class="lt-shell">
+  <aside class="lt-sidebar" id="lt-sidebar"></aside>
+  <div class="lt-sidebar-scrim" id="lt-scrim"></div>
+  <main class="lt-main">
+    <header class="lt-topbar" id="lt-topbar"></header>
+    <div class="lt-body">
+      <article class="lt-article" id="lt-article">
+
+        <div class="hero">
+          <div class="hero-band">
+            <div class="hero-kicker">Module 1 · LLM Training Pipeline · Lesson 09</div>
+            <h1>Supervised Fine-tuning (SFT)</h1>
+            <div class="hero-sub">Teach the model “how to speak” with demonstration data — what it learns is not knowledge but the act of responding itself.</div>
+            <div class="hero-en">Supervised Fine-Tuning · aka instruction tuning</div>
+          </div>
+          <div class="hero-body">
+            <div class="co co-intuition"><span class="co-tag">In a nutshell</span><p>The first step in turning a base model (which only continues text) into an assistant is to show it a pile of “instruction → good answer” demonstrations. <b>Mechanically identical to pre-training</b> — still cross-entropy, still guessing the next word — only two things change: the data becomes demonstrations, and <b>the loss is computed on the assistant’s answer alone</b>.</p></div>
+            <div class="co co-note"><span class="co-tag">Prerequisites</span><p><a href="m1-08-posttraining.html">The Post-training Landscape</a> gave the whole map; this lesson drills into the first step. The “16 bytes/parameter” ledger from <a href="m1-07-optimization.html">Optimization &amp; Stability</a> comes up here too.</p></div>
+            <div class="co co-analogy"><span class="co-tag">Think of it like</span><p>Giving a knowledgeable but socially awkward person a stack of “standard Q&amp;A scripts”: you do not teach them new facts, you just have them rehearse the script — <b>how to take the turn, and to stop when done</b>. What is being trained is behavior, not knowledge.</p></div>
+          </div>
+        </div>
+
+        <h2>SFT is just guessing the next word on different data</h2>
+        <p>Supervised fine-tuning (SFT), also called instruction tuning, still uses the autoregressive cross-entropy objective, only with the data swapped for carefully chosen “instruction → answer” demonstrations, and <b>the loss computed on the answer (response) alone</b>:</p>
+        \[ L_{\text{SFT}}=-\sum_{t\in\text{resp}}\log p_\theta\!\left(y_t\mid x,\ y_{<t}\right) \]
+        <p>Reading it: \\( x \\) is the full prompt (system + user), the <b>context</b>; \\( y \\) is the assistant’s answer. Gradients <b>flow only through the answer’s tokens</b> — the model reads the whole prompt but is responsible only for “how the answer is phrased”.</p>
+        <div class="co co-math"><span class="co-tag">The math (skippable)</span><p>Why compute the loss only on the answer? Because what we want to teach is “given the preceding context, how should the assistant continue?”. If the prompt is also counted in the loss, the model gets trained to “generate the user’s question” — it learns to mimic the phrasing of the questions, and starts repeating itself and going off-topic when answering.</p></div>
+        <p>Worth stressing: SFT does not give the model new knowledge. What it does is “redistribute the ways of expressing” — moving the “assistant behavior” scattered through the pre-training distribution, normally hard to trigger, to a position where a single user sentence triggers it. So a model looks “much smarter” after SFT, but its knowledge boundary has barely moved.</p>
+
+        <h2>Loss masking: score only the assistant’s answer</h2>
+        <p>Each training sample is a conversation, flattened by the chat template into one flat token sequence, with special markers (like role tags) distinguishing the roles. The model reads the whole sequence, but the label array keeps the real token id only at the answer positions; everywhere else is set to <code>-100</code> — the sentinel value PyTorch cross-entropy ignores. Toggle the mask yourself, or click a single token to flip it:</p>
+
+        <div class="widget" id="w1">
+          <div class="w-head"><span class="w-label">Interactive · Loss-masking demo</span><span class="w-note">Switch mask mode · click a token to flip it manually</span></div>
+          <div class="w-body"></div>
+          <div class="w-foot">How to read: <b>bright = in the loss (label is the real id), dim = ignored (label = −100)</b>. Note the shift-left ruler: position t predicts t+1, so the labels are the input shifted right by one, then masked.</div>
+        </div>
+
+        <div class="co co-pitfall"><span class="co-tag">The most common bug</span><p><b>A wrong mask or a wrong shift is the single most frequent SFT bug</b>. Two kinds: either the prompt accidentally ends up in the loss (the model starts mimicking questions), or the shift is off by one (the model is always one token behind). Before training, always <b>print one sample’s labels array and check it by eye</b> — this is zero-cost insurance.</p></div>
+
+        <details class="reveal">
+          <summary>Take a guess: what happens if you compute the loss on the prompt too?</summary>
+          <p>It also learns to “generate the user’s question” — mimicking the wording and sentence structure of questions when answering, producing repetition, answers that miss the point, even asking and answering itself. What you want it to learn is “how to answer”, not “how to ask”, so the question part must be masked out.</p>
+        </details>
+
+        <h2>What is in one batch</h2>
+        <p>An SFT batch is usually made of four things:</p>
+        <ul>
+          <li><strong>input_ids</strong>: the full chat template (with the system, user and assistant roles);</li>
+          <li><strong>attention mask</strong>: marks real tokens versus padding — internally the model still applies a causal mask;</li>
+          <li><strong>labels</strong>: prompt positions set to −100 (ignored by the loss), assistant tokens keep their real id;</li>
+          <li><strong>sequence packing</strong>: concatenate several short samples into one long sequence so compute is not wasted on padding — the boundaries get either added rules or block-diagonal attention, so one conversation cannot “see into” the next.</li>
+        </ul>
+        <p>In a multi-turn conversation, <b>every assistant turn is unmasked and counts toward the loss</b>, while every user turn is masked. That way the model is asked “should this answer come next?” at every answer position.</p>
+        <p>One more easily missed detail: the <b>last token</b> of the assistant’s answer — whether it is an end marker like <code>&lt;|end|&gt;</code> or EOS — must also count toward the loss. This is where the model has to learn “stop when done”, otherwise it will keep droning on and never stop. Likewise, the system prompt usually does not go into the loss either: it defines the role, but is not something the model is meant to learn to “generate”.</p>
+
+        <h2>Data quality ≫ quantity</h2>
+        <p>The post-training lesson mentioned LIMA: <b>about 1,000 high-quality, diverse demonstrations can beat tens of thousands of mediocre ones</b>. Because SFT “draws out potential” rather than “pouring in knowledge”, a few good samples are enough to reshape behavior. The common hyperparameters are also quite counterintuitive:</p>
+        <table class="tbl">
+          <tr><th>Hyperparameter</th><th>Common value</th><th>Why</th></tr>
+          <tr><td>Learning rate</td><td>10–100× smaller than pre-training (e.g. 1e-5–2e-5 for full-parameter)</td><td>Refine behavior without erasing pre-training knowledge</td></tr>
+          <tr><td>Epochs</td><td>Usually 1–3 epochs</td><td>More overfits the demonstrations (memorizing the script) and catastrophically forgets general capability</td></tr>
+          <tr><td>Data source</td><td>Human-written, distilled from a stronger model, or filtered model outputs (rejection sampling)</td><td>Quality and coverage decide success or failure</td></tr>
+        </table>
+        <p>There are usually three routes for data: human-written (highest quality, but the most expensive and slowest), distilled from a stronger model, and filtering out the weaker parts of the model’s own outputs (rejection sampling). The three are often mixed. Whichever route you take, before training you run through <b>deduplication, decontamination, style unification, and filling in hard examples</b> — the effort spent on these steps is often worth more than tuning hyperparameters.</p>
+        <p>The five cards below are common “should be sent back for a rewrite” samples. Open each to see what is wrong with it:</p>
+
+        <div class="widget" id="w3">
+          <div class="w-head"><span class="w-label">Interactive · SFT data checkup</span><span class="w-note">Click each card’s “Diagnose” button</span></div>
+          <div class="w-body"></div>
+          <div class="w-foot">How to read: <b>one bad sample often does more damage than ten good ones contribute</b> — SFT faithfully learns the quirks in the demonstrations. Run the checkup list before shipping.</div>
+        </div>
+
+        <h2>PEFT: train only a small handful of parameters</h2>
+        <p>Full fine-tuning updates every weight, and each weight needs a gradient, Adam’s two moments, and an fp32 master weight — about 16 bytes/parameter, roughly 8× a bf16 model. PEFT (parameter-efficient fine-tuning) flips the idea: <b>freeze the base and train only a small handful of new parameters</b>. The most widely used is <strong>LoRA (Low-Rank Adaptation)</strong>: freeze \\( W \\), learn a low-rank bypass \\( B\cdot A \\), betting that “the update a task needs is approximately low-rank”:</p>
+        \[ h=Wx+\Delta W\,x=Wx+\frac{\alpha}{r}\,B\,A\,x \]
+        <p>Reading it: \\( A \\) is \\( r\times k \\), \\( B \\) is \\( d\times r \\) (\\( r\ll d,k \\)), and multiplying them reconstructs a full \\( d\times k \\) update matrix from a mere \\( r(d+k) \\) trainable numbers. Run this calculator:</p>
+
+        <div class="widget" id="w2">
+          <div class="w-head"><span class="w-label">Interactive · LoRA parameter-count calculator</span><span class="w-note">Drag d_model and rank r · recomputed live</span></div>
+          <div class="w-body"></div>
+          <div class="w-foot">How to read: <b>the trainable-parameter fraction is almost entirely determined by \\( r/d \\)</b> — in real layers \\( r=8\sim64 \\), and the fraction is usually 0.1%–1%. This is the root of LoRA’s memory savings.</div>
+        </div>
+
+        <details class="reveal">
+          <summary>Take a guess: why does LoRA initialize B to all zeros?</summary>
+          <p>Because then \\( B\cdot A=0 \\), so training <b>starts from the base model’s origin</b> — at first the output is exactly the same as with no adapter attached. Otherwise it would perturb things out of nowhere and first have to spend effort learning its way back. \\( A \\) can be initialized with small random values; B being all-zero guarantees the “zero starting point”.</p>
+        </details>
+
+        <p>Lay the PEFT family side by side and the trade-offs are obvious (click to flip):</p>
+        <div class="widget" id="w4">
+          <div class="w-head"><span class="w-label">Interactive · PEFT methods compared</span><span class="w-note">Click the cards to flip</span></div>
+          <div class="w-body"></div>
+          <div class="w-foot">How to read: <b>the fewer parameters you save, the weaker the adaptation</b>; for today’s instruction tuning, LoRA/QLoRA is already the default choice. LoRA can also be merged back into \\( W \\) after training, adding no inference latency.</div>
+        </div>
+
+        <p>A few more points: <strong>QLoRA</strong> quantizes the frozen base to 4 bits (NF4 + double quantization), trains the LoRA adapters at higher precision, and uses a paged optimizer — enough to fine-tune a 65B model on a single 48 GB card. <strong>DoRA</strong> splits the weight into “magnitude” and “direction”, applies LoRA to the direction and learns the magnitude separately, staying closer to full fine-tuning and narrowing LoRA’s quality gap. <strong>prefix/prompt tuning</strong> does not touch the weights at all, learning just a few “virtual tokens”. LoRA is commonly applied to the attention q/k/v/o projections, and often to the MLP as well.</p>
+        <p>Why is “low-rank” a reasonable assumption? Because turning a base model into the assistant a task needs often does not require rewiring the whole network — moving within a lower-dimensional subspace is enough. Empirically, adapting the attention projections is especially effective, and many implementations add the MLP as well. Choosing the rank r is turning a knob between “capacity” and “cheapness”: the larger r, the closer to full fine-tuning and the more expensive.</p>
+
+        <h2>SFT’s ceiling: it can only imitate</h2>
+        <p>SFT can make a model look much smarter, because what it teaches is “interface behavior”: when to answer, when to refuse, how to use markdown, how to call a tool, what style to speak in. But in the end it is <b>maximum-likelihood imitation</b> — it copies the “average” of the demonstrations, and for a prompt where two answers are both defensible, it <b>gets no signal for “which is better”</b>.</p>
+        <div class="co co-warn"><span class="co-tag">Rule of thumb</span><p>Skills with a clear correct output (formatting, information extraction, the syntax of a particular tool): use SFT. Where “better” is comparative and fuzzy (which answer is more likable, more honest): use preference methods (DPO / RLHF). The standard recipe is: <b>do SFT first, then preference optimization on top</b>.</p></div>
+        <p>Three reasons SFT alone is not enough: ① it <b>can only imitate</b>, learning the style of good answers but getting no ranking signal of better versus worse; ② demonstrations are expensive and humans are inconsistent, so the model inherits the quirks in the demonstrations; ③ behaviors that never appear in the demonstration set (some subtle kinds of harm, for instance) are hard for it to learn to avoid.</p>
+
+        <h2>In production: the SFT practical checklist</h2>
+        <p>Collecting the cautions of a real SFT run into one checklist:</p>
+        <table class="tbl">
+          <tr><th>Area</th><th>Practice</th><th>Why</th></tr>
+          <tr><td>Template consistency</td><td>Use the same chat template for training and inference</td><td>A mismatched template = a train/inference distribution shift, and quality collapses</td></tr>
+          <tr><td>Mask check</td><td>Print one sample’s labels and skim it by eye</td><td>A wrong mask or shift is the most frequent bug</td></tr>
+          <tr><td>Learning rate</td><td>Small (order 1e-5 for full-parameter), with warmup if needed</td><td>Refine behavior without erasing pre-training capability</td></tr>
+          <tr><td>Epochs</td><td>1–3 epochs + early stopping (watch the held-out set)</td><td>More overfits the demonstrations and forgets catastrophically</td></tr>
+          <tr><td>Packing</td><td>Sequence packing + block-diagonal/boundary rules</td><td>Saves padding compute while keeping conversations from bleeding together</td></tr>
+          <tr><td>Memory trade-off</td><td>Full-parameter vs LoRA/QLoRA</td><td>Choose by budget and quality ceiling (see the calculator)</td></tr>
+        </table>
+        <div class="co co-prod"><span class="co-tag">In production</span><p>A safe order: first quickly trial recipes <b>on LoRA</b> (cheap, repeatable, adapters composable and mergeable back), and once the data and hyperparameters are settled, consider full-parameter to chase the quality ceiling. Do not forget to get the held-out set and <b>decontamination</b> right — SFT data is small, and a single leaked eval sample can inflate the benchmark. Finally, version and save the trained model together with its chat template: a template that does not match the serving side is the most common “trained for nothing” in production.</p></div>
+
+        <div class="recap">
+          <h3>Key takeaways</h3>
+          <ul>
+            <li>SFT = the same cross-entropy objective + swapped-in demonstration data + the loss computed on the answer alone; it teaches behavior, not knowledge.</li>
+            <li>Loss masking: prompt positions set to −100 (ignored by cross-entropy), only assistant tokens count toward the loss; in multi-turn, every assistant turn counts.</li>
+            <li>Do not forget the shift: position t predicts t+1, so labels are the input shifted right by one and then masked — getting it wrong is the most frequent bug.</li>
+            <li>Data quality ≫ quantity (LIMA: ~1k high-quality ≫ tens of k mediocre); small learning rate, 1–3 epochs, watch the held-out set to prevent overfitting.</li>
+            <li>LoRA: freeze \\( W \\), learn a low-rank bypass \\( B\cdot A \\), trainable parameters \\( r(d+k) \\), fraction determined by \\( r/d \\); B initialized to 0 guarantees a zero starting point.</li>
+            <li>SFT’s ceiling is imitation: it gets no signal for “which is better” — which is why the standard recipe follows SFT with preference optimization.</li>
+          </ul>
+        </div>
+
+        <div class="quiz" id="q1">
+          <div class="w-head"><span class="w-label">Self-check · 3 questions</span></div>
+          <div class="w-body"></div>
+        </div>
+
+      </article>
+      <aside class="lt-toc" id="lt-toc"></aside>
+    </div>
+    <nav class="lt-pager" id="lt-pager"></nav>
+  </main>
+</div>
+<script src="../../assets/katex/katex.min.js"></script>
+<script src="../../assets/katex/auto-render.min.js"></script>
+<script src="../../assets/course.js"></script>
+<script>
+/* ============ w1 Loss-masking demo ============ */
+LT.widget('w1', function (root) {
+  var body = root.querySelector('.w-body');
+  var TOKS = [
+    { t: '<|system|>', r: 's', m: true }, { t: 'You', r: 's' }, { t: 'are', r: 's' }, { t: 'a', r: 's' }, { t: 'helpful', r: 's' }, { t: 'assistant', r: 's' }, { t: '.', r: 's' },
+    { t: '<|user|>', r: 'u', m: true }, { t: 'What', r: 'u' }, { t: 'is', r: 'u' }, { t: 'the', r: 'u' }, { t: 'capital', r: 'u' }, { t: 'of', r: 'u' }, { t: 'France', r: 'u' }, { t: '?', r: 'u' },
+    { t: '<|assistant|>', r: 'a', m: true }, { t: 'Paris', r: 'a' }, { t: 'is', r: 'a' }, { t: 'the', r: 'a' }, { t: 'capital', r: 'a' }, { t: 'of', r: 'a' }, { t: 'France', r: 'a' }, { t: '.', r: 'a' }, { t: '<|end|>', r: 'a' }
+  ];
+  var row = LT.h('div', { class: 'flexrow', style: { gap: '4px', flexWrap: 'wrap', lineHeight: '1.8' } });
+  var readout = LT.h('div', { class: 'small', style: { marginTop: '8px' } });
+  var seg = LT.seg(['Mask prompt only (standard SFT)', 'Train on everything'], { onchange: function (v, i) { preset(i); } });
+  body.appendChild(seg.el);
+  body.appendChild(row); body.appendChild(readout);
+  var roleCls = { s: 'tok-spec', u: 'tok-sub', a: 'tok-word' };
+  function preset(mode) {
+    TOKS.forEach(function (tk) { tk.mask = (mode === 0) ? !(tk.r === 'a' && tk.t !== '<|assistant|>') : false; });
+    render();
+  }
+  function render() {
+    row.innerHTML = '';
+    var inLoss = 0;
+    TOKS.forEach(function (tk, i) {
+      var masked = !!tk.mask;
+      if (!masked) inLoss++;
+      var sp = LT.h('span', {
+        class: 'tok ' + (roleCls[tk.r] || 'tok-word') + (masked ? ' tok-dim' : ''),
+        title: masked ? 'label = −100 (ignored)' : 'label = the real next token id',
+        style: { cursor: 'pointer' }
+      }, tk.t);
+      sp.addEventListener('click', function () { tk.mask = !tk.mask; render(); });
+      row.appendChild(sp);
+    });
+    readout.innerHTML = 'Tokens in the loss: <b style="color:var(--hue)">' + inLoss + ' / ' + TOKS.length + '</b>. ' +
+      (inLoss === TOKS.length ? ' <b style="color:var(--bad)">Train on everything — the model will learn to “generate the user’s question”, producing repetition/off-topic answers.</b>' :
+        ' Standard SFT: the model reads the whole context but is responsible only for the assistant’s answer. (Click any token to flip it manually.)');
+  }
+  preset(0);
+});
+
+/* ============ w2 LoRA parameter-count calculator ============ */
+LT.widget('w2', function (root) {
+  var body = root.querySelector('.w-body');
+  var d = 4096, r = 16, both = true;
+  var sd = LT.range({ label: 'd_model (k = d)', min: 512, max: 8192, step: 256, value: 4096, fmt: function (v) { return String(v); }, oninput: function (v) { d = v; draw(); } });
+  var sr = LT.range({ label: 'rank r', min: 1, max: 128, step: 1, value: 16, fmt: function (v) { return 'r = ' + v; }, oninput: function (v) { r = v; draw(); } });
+  body.appendChild(sd.el); body.appendChild(sr.el);
+  var host = LT.h('div', { style: { marginTop: '10px' } }); body.appendChild(host);
+  var readout = LT.h('div', { class: 'small', style: { marginTop: '8px' } }); body.appendChild(readout);
+  function draw() {
+    var full = d * d;              // one d×d projection matrix
+    var lora = r * (d + d);        // B(d×r) + A(r×d) = 2rd
+    var ratio = lora / full;
+    host.innerHTML = '';
+    var hb = LT.h('div', { class: 'hbars' });
+    hb.appendChild(LT.h('div', { class: 'hb' }, LT.h('span', { class: 'small' }, 'Full-parameter update matrix d×d'),
+      LT.h('i', { style: { width: '100%' } }), LT.h('b', null, (full / 1e6).toFixed(1) + ' M')));
+    hb.appendChild(LT.h('div', { class: 'hb' }, LT.h('span', { class: 'small' }, 'LoRA: r·(d+k) = 2rd'),
+      LT.h('i', { style: { width: (ratio * 100).toFixed(2) + '%' } }), LT.h('b', null, (lora / 1e6).toFixed(2) + ' M')));
+    host.appendChild(hb);
+    readout.innerHTML = 'Per projection: <b style="color:var(--hue)">' + (lora / 1000).toFixed(1) + 'K</b> trainable parameters, <b>' + (ratio * 100).toFixed(3) + '%</b> of full-parameter (about 1/' + Math.round(1 / ratio) + ').' +
+      ' The fraction ≈ 2r/d = 2×' + r + '/' + d + '.' +
+      (ratio < 0.01 ? ' Typical LoRA range: the vast majority of weights stay frozen.' : ' r is large here, so the trainable fraction rises noticeably.');
+  }
+  draw();
+});
+
+/* ============ w3 SFT data checkup ============ */
+LT.widget('w3', function (root) {
+  var body = root.querySelector('.w-body');
+  var cards = [
+    { q: 'In the same batch, half the answers use “first/second/finally”, half use “1) 2) 3)”', d: 'Inconsistent style. The model learns a wobbly, unstable format. SFT demonstrations must be stylistically uniform.' },
+    { q: '30% of the samples are near-identical copies of the same question', d: 'Insufficient diversity / near-duplicates. This amplifies a few patterns and makes the model degrade elsewhere. Deduplicate, add diversity.' },
+    { q: 'In some samples the assistant replies only “I can’t help you”, but the request is actually harmless', d: 'Over-refusal demonstration. It turns “refuse more” into a rule. Safety data must include borderline examples that can be answered safely.' },
+    { q: 'An answer contains “Per question 5 of a 2023 eval set…” and answers in the eval format', d: 'Eval contamination. The model memorizes the eval script and inflates the scores. Decontaminate against the eval set before training.' },
+    { q: 'A long answer occasionally contains factual errors, with no correction or annotation', d: 'Factual-error demonstration. SFT copies the error verbatim. Either fix it or filter it out — do not let noise into the training set.' }
+  ];
+  var grid = LT.h('div', { class: 'cardgrid' });
+  body.appendChild(grid);
+  cards.forEach(function (c) {
+    var card = LT.h('div', { class: 'card', style: { padding: '12px' } });
+    card.appendChild(LT.h('p', { class: 'small', style: { margin: '0 0 8px' } }, c.q));
+    card.appendChild(LT.h('div', { class: 'w-foot', style: { display: 'none', margin: '0' } }, c.d));
+    card.appendChild(LT.btn('Diagnose', function () {
+      var foot = card.querySelector('.w-foot');
+      foot.style.display = (foot.style.display === 'none' ? 'block' : 'none');
+    }, { sm: true }));
+    grid.appendChild(card);
+  });
+});
+
+/* ============ w4 PEFT methods compared ============ */
+LT.flip('w4', [
+  { f: 'Full fine-tuning (Full FT)', b: 'Updates all weights, the strongest adaptation (the quality ceiling), but needs optimizer state for every weight (about 16 bytes/parameter), the heaviest and most prone to catastrophic forgetting.' },
+  { f: 'LoRA', b: 'Freezes the base, learns a low-rank bypass B·A, trains about 0.1–1%; can be merged back into W after training, adding zero inference latency, and one base can carry several task adapters.' },
+  { f: 'QLoRA', b: 'Trains LoRA on a 4-bit (NF4) frozen base, with double quantization and a paged optimizer — fine-tuning a 65B model on a single 48 GB card.' },
+  { f: 'DoRA', b: 'Splits the weight into “magnitude” and “direction”, applies LoRA to the direction and learns the magnitude separately, staying closer to full fine-tuning and especially closing the gap at low rank.' },
+  { f: 'Prefix / Prompt tuning', b: 'Changes no weights at all, learning just a few virtual tokens (concatenated to the input or to each layer’s K/V) — extremely cheap (<0.1%), but low capacity and it consumes context window.' }
+]);
+
+/* ============ Self-check ============ */
+LT.quiz('q1', { questions: [
+  { q: 'In SFT, why set the labels at prompt positions to −100?',
+    opts: ['To save a bit of memory', 'To make cross-entropy ignore these positions — the model is responsible only for “generating the answer”, not for learning to “generate the user’s question”', 'To make the numbers more stable'],
+    a: 1,
+    why: '−100 is the sentinel value PyTorch cross-entropy ignores by default. Mask the prompt and gradients flow only through the answer tokens, so the model learns “given the above context, how to answer”; if the prompt also counts in the loss, the model learns to mimic the wording of the questions, producing repetition and off-topic answers.' },
+  { q: 'Why can LoRA compress the trainable parameter count to about 0.1%?',
+    opts: ['Because it only changes the output layer', 'Because it reconstructs each projection’s full d×d update with the low-rank bypass B·A, needing only r·(d+k) trainable parameters instead of d·k', 'Because it compresses the weights to 4 bits'],
+    a: 1,
+    why: 'LoRA freezes W and learns only A(r×k) and B(d×r). Multiplying them reconstructs a full d×k update matrix while using only r(d+k) trainable numbers; since r≪d, the fraction is set by r/d and usually lands in 0.1%–1%. Compressing weights to 4 bits is what QLoRA does.' },
+  { q: 'Why is SFT alone usually not enough — why does the standard recipe add preference optimization?',
+    opts: ['Because SFT is too cheap', 'Because SFT is maximum-likelihood imitation: it learns the style of good answers but gets no ranking signal for “which of two defensible answers is better”', 'Because SFT changes knowledge'],
+    a: 1,
+    why: 'SFT only copies the average of the demonstrations and has no preference signal for two equally reasonable answers; demonstrations may also carry human quirks, and it is hard to teach “avoiding behaviors that never appeared in the demonstrations”. So the standard recipe does SFT first to learn the format, then uses preference methods like DPO/RLHF to add the “which is better” ranking.' }
+]});
+</script>
+</body>
+</html>

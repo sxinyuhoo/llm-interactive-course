@@ -1,0 +1,113 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Module 1 Quiz: LLM Training Pipeline · LLM Interactive Course</title>
+<script>try{if(localStorage.getItem('lt.theme')==='light')document.documentElement.dataset.theme='light'}catch(e){}</script>
+<link rel="stylesheet" href="../../assets/katex/katex.min.css">
+<link rel="stylesheet" href="../../assets/course.css">
+</head>
+<body data-quiz="quiz-m1" data-module="1">
+<div class="lt-shell">
+  <aside class="lt-sidebar" id="lt-sidebar"></aside>
+  <div class="lt-sidebar-scrim" id="lt-scrim"></div>
+  <main class="lt-main">
+    <header class="lt-topbar" id="lt-topbar"></header>
+    <div class="lt-body">
+      <article class="lt-article" id="lt-article">
+
+        <div class="hero">
+          <div class="hero-band">
+            <div class="hero-kicker">Module 1 · Quiz</div>
+            <h1>Module 1 Quiz: LLM Training Pipeline</h1>
+            <div class="hero-sub">Pull all 12 topics together in one self-check — tokenization, attention, data, pretraining, post-training, MoE, SSM, long context.</div>
+            <div class="hero-en">Module 1 Quiz · 15 questions, single choice, each with an explanation; scores stay on this device</div>
+          </div>
+          <div class="hero-body">
+            <div class="co co-note"><span class="co-tag">How to use it</span><p>Covers the <strong>12 topics</strong> of Module 1. Pick one answer per question and see the explanation right away; your score (personal best) is <strong>stored only in this device’s browser</strong> and won’t follow you to another device. It’s best to finish the topics first — the questions here lean toward “why / what happens”, not memorized definitions.</p></div>
+            <div class="co co-idea"><span class="co-tag">A small tip</span><p>Don’t panic if you get one wrong — the misses are exactly the signposts for review. Scroll to the very bottom for “How to review your misses”, and jump to the matching topic page to re-read that section; it’s far more efficient than grinding through everything from the top again.</p></div>
+          </div>
+        </div>
+
+        <h2>What this quiz covers</h2>
+        <p>The 15 questions spread across the whole backbone of Module 1: <strong>tokenization / normalization / positional encoding (m1-01)</strong>, <strong>attention and masking (m1-02)</strong>, <strong>KV sharing GQA/MQA (m1-03)</strong>, <strong>model families (m1-04)</strong>, <strong>data curation and dedup (m1-05)</strong>, <strong>pretraining 6ND and scaling laws (m1-06)</strong>, <strong>optimization &amp; stability (m1-07)</strong>, <strong>post-training and rejection sampling (m1-08)</strong>, <strong>SFT loss masking and LoRA (m1-09)</strong>, <strong>mixture of experts MoE (m1-10)</strong>, <strong>state-space models (m1-11)</strong>, <strong>long context (m1-12)</strong>. Split into two groups, each auto-scored once you’ve answered it.</p>
+
+        <div class="quiz" id="q1">
+          <div class="w-head"><span class="w-label">Group 1 · Build → Attention → Data (7 questions)</span></div>
+          <div class="w-body"></div>
+        </div>
+
+        <div class="quiz" id="q2">
+          <div class="w-head"><span class="w-label">Group 2 · Pretraining → Post-training → Architecture (8 questions)</span></div>
+          <div class="w-body"></div>
+        </div>
+
+        <h2>How to review your misses</h2>
+        <p>For whatever you got wrong or hesitated on, go back to the matching topic page and re-read that section. All the relative paths are below — click to jump straight there:</p>
+        <ul>
+          <li>Tokenization / BPE, RMSNorm, RoPE → <a href="../topics/m1-01-basics.html">Building Blocks: Tokenization · Normalization · Positions · Loss</a></li>
+          <li>attention divided by √d_k, causal mask → <a href="../topics/m1-02-transformer.html">Transformer Architecture</a></li>
+          <li>MQA / GQA, KV cache → <a href="../topics/m1-03-attention.html">Attention Variants</a></li>
+          <li>encoder / decoder / enc-dec choice → <a href="../topics/m1-04-architectures.html">Model Families</a></li>
+          <li>data curation, near-duplicate dedup → <a href="../topics/m1-05-data.html">Data: Curation, Dedup &amp; Synthetic</a></li>
+          <li>C ≈ 6ND, Chinchilla scaling laws → <a href="../topics/m1-06-pretraining.html">Pre-training at Scale</a></li>
+          <li>learning-rate warmup, handling a loss spike → <a href="../topics/m1-07-optimization.html">Optimization &amp; Stability</a></li>
+          <li>the post-training pipeline, rejection sampling → <a href="../topics/m1-08-posttraining.html">The Post-training Landscape</a></li>
+          <li>SFT’s −100 loss mask, LoRA saving memory → <a href="../topics/m1-09-sft.html">Supervised Fine-tuning (SFT)</a></li>
+          <li>MoE routing, expert load balancing → <a href="../topics/m1-10-moe.html">Mixture of Experts (MoE)</a></li>
+          <li>SSM / Mamba, linear complexity → <a href="../topics/m1-11-ssm.html">State-Space Models (Mamba)</a></li>
+          <li>RoPE remapping PI / NTK / YaRN, needle-in-a-haystack → <a href="../topics/m1-12-longcontext.html">Long-Context Scaling</a></li>
+        </ul>
+        <div class="co co-prod"><span class="co-tag">One last thing</span><p>Module 1 is about “how a model is trained from scratch”. Once you’re done here, <a href="../topics/m2-01-rl.html">Module 2</a> turns to “how to learn when there’s no answer key” (RL foundations), then to Module 3’s RLHF alignment. You can open Module 2’s first lesson from the sidebar anytime.</p></div>
+
+      </article>
+      <aside class="lt-toc" id="lt-toc"></aside>
+    </div>
+    <nav class="lt-pager" id="lt-pager"></nav>
+  </main>
+</div>
+<script src="../../assets/katex/katex.min.js"></script>
+<script src="../../assets/katex/auto-render.min.js"></script>
+<script src="../../assets/course.js"></script>
+<script>
+/* ============ Group 1: Build → Attention → Data ============ */
+LT.quiz('q1', { questions: [
+  { q: 'Why does a byte-level BPE tokenizer essentially never run into OOV (out-of-vocabulary) tokens?', opts: ['Because its vocabulary is infinitely large', 'Because any character can be broken into a UTF-8 byte sequence, and the byte vocabulary is closed — falling back to bytes always yields tokens', 'Because it treats the whole sentence as a single token', 'Because it simply skips over unknown words'], a: 1,
+    why: 'Byte-level BPE first encodes text into UTF-8 bytes, then runs BPE merges over the byte sequence. Any character (even emoji, rare Han characters, or newly invented symbols) can ultimately be composed from the 256 bytes, so the vocabulary is closed and there’s always a token available — you never hit the “this word isn’t in the dictionary” OOV case.' },
+  { q: 'Relative to LayerNorm, what is RMSNorm’s most fundamental simplification?', opts: ['It doesn’t subtract the mean — it only scales by the root mean square, with fewer parameters and faster compute', 'It moves normalization to after the sublayer', 'It removes the learnable scaling parameter γ', 'It moves normalization outside the whole model instead of doing it per layer'], a: 0,
+    why: 'LayerNorm does “subtract the mean + divide by the standard deviation”; RMSNorm drops the subtract-mean step and only divides by the vector’s root mean square (RMS). That dropped step barely affects results in practice, yet removes one mean statistic, uses fewer parameters, and is faster — which is why modern models (Llama and others) default to RMSNorm.' },
+  { q: 'How does RoPE inject positional information into attention?', opts: ['It adds a position vector to the embedding', 'It rotates the Q/K vectors by position, so that their dot product depends only on the relative distance between the two tokens', 'It uses a learnable position lookup table', 'It encodes position into the loss function, independent of attention'], a: 1,
+    why: 'RoPE no longer “adds” position, it “rotates”: it rotates the Q/K vectors at position m by angle m·θ, so the Q·K dot product of two tokens naturally carries their relative angle (i.e. relative position). The advantage is that relative position is built in and extrapolates better — every remapping trick in the long-context lesson rests on this rotational view.' },
+  { q: 'Why divide by √d_k in attention?', opts: ['To make the matrix smaller and save memory', 'To keep the dot product from growing with dimension, which would saturate the softmax and kill the gradient', 'To keep attention weights from being negative', 'To keep samples in different batches from interfering with each other'], a: 1,
+    why: 'The variance of a dot product grows linearly with dimension d_k. Without scaling, scores tend to be large, the softmax gets pushed into saturation (one value near 1, the rest near 0), and the gradient nearly vanishes. Dividing by √d_k pulls the variance back to around 1, so the softmax works in its “sensitive” region.' },
+  { q: 'What is the most common way to implement a causal mask?', opts: ['Delete the outputs at future positions outright', 'Set the scores at future positions to −∞ before the softmax', 'Use two sets of weights during training', 'Physically remove future tokens from the input'], a: 1,
+    why: 'Set the scores at future positions to −∞, and after the softmax their weights are exactly 0 — the future is “gently” zeroed out while the other positions still normalize normally. This is the standard implementation of “position t can only see ≤t”.' },
+  { q: 'What does GQA (grouped-query attention) mainly save you?', opts: ['Compute — it cuts the quadratic term of attention', 'KV-cache memory — several query heads share one set of K/V heads', 'Parameters — it removes the output projection', 'Vocabulary size — it merges low-frequency words'], a: 1,
+    why: 'GQA lets several query heads share one set of K/V (between “every head independent” (MHA) and “all share one set” (MQA)). The KV cache is proportional to the number of KV heads, so sharing shrinks it by a factor directly — which is why long-context serving defaults to GQA/MLA. What it saves is cache memory, not FLOPs.' },
+  { q: 'The task is “decide whether two pieces of text contradict each other” — it needs bidirectional understanding of the whole sentence. Which model family fits best?', opts: ['decoder-only (causal, like GPT)', 'encoder-only (bidirectional, like BERT)', 'None of them — you must use an RNN', 'encoder-decoder (like T5)'], a: 1,
+    why: '“Decide whether two texts contradict” is a classic understanding/classification task, with no generation. encoder-only uses bidirectional attention, so each position sees both left and right context at once, making it the best fit for this kind of whole-sentence understanding; decoder-only’s causal mask only lets it look backward, which is less convenient for such tasks (though a large enough model can still do it). Generation tasks are where decoder-only shines.' }
+]});
+
+/* ============ Group 2: Pretraining → Post-training → Architecture ============ */
+LT.quiz('q2', { questions: [
+  { q: 'Why is near-duplicate detection (like MinHash/LSH) a must-do in pretraining data processing?', opts: ['Because duplicate data takes up disk space', 'Duplicate content makes the model “rote-memorize”, wastes compute, and contaminates evaluation (test-set items the model has already seen)', 'Because dedup speeds up tokenization', 'Because dedup shortens the token sequence and speeds up attention'], a: 1,
+    why: 'In a huge web crawl, the same passage gets copied around constantly. Duplication causes three kinds of harm: the model “memorizes” repeated fragments instead of learning to generalize, the same data is trained on over and over wasting compute, and — most insidious — if an evaluation item has appeared in the training data, the score is inflated. So dedup (especially near-duplicate detection) is a mandatory subtraction in the data pipeline.' },
+  { q: 'Regarding the pretraining compute estimate C ≈ 6ND and the Chinchilla scaling laws, which of the following is correct?', opts: ['N is the number of layers, D is the vocabulary size', 'N is the model’s parameter count, D the number of training tokens; Chinchilla says that with fixed compute, parameters and data should grow roughly in proportion, with an optimum of about 20 tokens/parameter', 'The 6 in C ≈ 6ND means you must train for 6 epochs', 'N is the batch size, D the number of training steps'], a: 1,
+    why: 'C ≈ 6ND: N is the parameter count, D the number of tokens consumed in training, and the coefficient 6 roughly comes from “each token’s forward + backward is about 2× the parameter count in multiply-adds each”. Chinchilla’s conclusion is that with fixed compute, parameters and data should grow in proportion, with an optimum of about 20 tokens/parameter — it corrected the earlier bias of “just pile on a bigger model and under-feed the data (undertraining)” (for exact constants, go by the paper).' },
+  { q: 'In a learning-rate schedule, what does warmup (starting from a small learning rate and ramping to the peak) mainly prevent?', opts: ['It keeps training from diverging right at the start', 'It prevents overfitting', 'It makes the loss drop faster', 'It decays the learning rate all the way to 0'], a: 0,
+    why: 'In the first few steps of training, the model parameters and the optimizer’s first- and second-order moment estimates are still “green”. A large learning rate then easily takes one step too far and blows the loss up outright. Warmup starts from a small step size and ramps linearly to the peak over a few thousand steps, giving the optimizer state time to settle — it’s a guardrail against early divergence, not an accelerator.' },
+  { q: 'What does “rejection sampling” do in post-training?', opts: ['It throws away every low-scoring answer without a second look', 'It samples several answers per prompt from the current model, scores and filters for the good ones, then feeds them back for SFT', 'It randomly accepts half the training samples to save compute', 'It replaces all training data with newly human-annotated data'], a: 1,
+    why: 'Rejection sampling is the “glue” between two stages: take the current model, generate several candidates per prompt, score them with a reward / rule, and keep only the high scorers as new SFT data fed back in. The model produces its own data and filters its own data, so the data distribution can iterate along with the model — which is also why “one round of SFT isn’t enough; the recipe has to iterate repeatedly”.' },
+  { q: 'Regarding SFT loss masking and LoRA, which of the following is correct?', opts: ['Setting prompt-position labels to −100 makes the model learn to restate the user’s question too', 'SFT computes cross-entropy only on the assistant’s replies (prompt positions set to −100); LoRA freezes the base and trains only a low-rank bypass B·A, so trainable parameters and optimizer state shrink a lot, saving memory', 'LoRA saves memory because it compresses the base weights to 4-bit', 'Let the prompt and the reply share the loss, and LoRA trains all the parameters'], a: 1,
+    why: 'SFT wants to teach “how to answer”, not “how to restate the question”, so it sets prompt-position labels to −100 (frameworks’ sentinel value for “no loss here”), and only the assistant-reply tokens contribute gradient. LoRA freezes the base W and learns a low-rank update ΔW=B·A in a bypass, so the trainable count and the optimizer state that follows it shrink sharply — and optimizer state is exactly where the memory goes. (Compressing the base further to 4-bit is QLoRA, a separate layer on top.)' },
+  { q: 'In MoE training, why is some kind of “load balancing” almost always necessary?', opts: ['To improve memory utilization', 'Otherwise the router collapses via positive feedback: a few experts get stronger the more they’re used and hoard all the tokens, while the rest starve and their parameters are wasted', 'To make inference faster', 'To give every expert exactly the same number of tokens'], a: 1,
+    why: 'The router is learnable, and the rich-get-richer loop exists: an expert with an early slight edge gets more tokens → is trained better → is favored more. Without intervention, routing collapses and a large number of experts are never selected, hence never trained. The auxiliary load-balancing loss (or DeepSeek’s auxiliary-loss-free bias scheme) exists to break this positive feedback and pull traffic back toward an even split.' },
+  { q: 'For an SSM (like Mamba), what is the most fundamental advantage over attention on very long sequences?', opts: ['It can exactly recall a token arbitrarily far away', 'It uses a fixed-size state to do an O(L) linear scan, so sequence cost is linear and state memory is constant (attention is O(L²))', 'It has fewer parameters', 'It needs no positional encoding at all'], a: 1,
+    why: 'The SSM updates a fixed-size state token by token, so total sequence cost is linear in length and state memory stays constant. That’s its killer move against attention’s quadratic cost. The cost lands exactly on “exact recall”: a compressed state can’t hold unbounded detail, which is why production commonly uses a “mostly SSM layers + a few attention layers” hybrid architecture to add back exact lookup.' },
+  { q: 'To stretch a model trained at 4k to a longer context — why doesn’t feeding long text directly work, and why rely on RoPE remapping?', opts: ['Because there isn’t enough memory', 'Because the low-frequency RoPE dimensions barely turn during training, and longer distances push their angles into unseen territory (pure extrapolation), crashing quality', 'Because the attention weights must sum to 1', 'Because long text has a larger vocabulary that’s harder to fit'], a: 1,
+    why: 'RoPE’s angle is proportional to distance. High-frequency dimensions complete full turns within the training window and can extrapolate safely, but low-frequency dimensions have a wavelength longer than the window and barely move during training, so stretching immediately shoots into angles outside the training distribution. Remapping (PI/NTK/YaRN) is about “mapping long distances back” to seen angles, interpolating within the seen range, then using a little continued training to restore resolution.' }
+]});
+</script>
+</body>
+</html>

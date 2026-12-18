@@ -27,6 +27,7 @@
       <a class="cta-btn" id="btn-continue" href="topics/m1-01-basics.html">开始学习</a>
       <a class="cta-btn ghost" href="#roadmap">看课程地图</a>
       <a class="cta-btn ghost" href="glossary/index.html">术语表</a>
+      <a class="cta-btn ghost" href="en/index.html">🌐 English</a>
     </div>
   </header>
 
@@ -57,7 +58,7 @@
   <section class="home-sec">
     <h2>关于本课程</h2>
     <p class="muted small">
-      本课程是一份<strong>本机自制的原创中文学习材料</strong>：主题清单与模块划分参考了 logitspace.com 公开的课程大纲（Module 1 公开部分作为结构参考），但<strong>全部正文、图示与交互组件均为原创实现</strong>，并非该网站的复制或翻译；涉及的知识点均为公开的技术文献内容（论文、开源模型技术报告、工程博客等）。
+      本课程是一份<strong>原创的中英双语学习材料</strong>（英文版入口：<a href="en/index.html">/en/</a>）：主题清单与模块划分参考了 logitspace.com 公开的课程大纲（Module 1 公开部分作为结构参考），但<strong>全部正文、图示与交互组件均为原创实现</strong>，并非该网站的复制或翻译；涉及的知识点均为公开的技术文献内容（论文、开源模型技术报告、工程博客等）。
       数学公式由本地内置的 KaTeX 渲染（MIT 许可，见 assets/katex/LICENSE）。页面完全离线可用，不请求任何外部资源。
     </p>
     <p class="muted small">
@@ -66,7 +67,7 @@
   </section>
 
   <footer class="lt-foot" style="padding:0">
-    <span class="muted">LLM 全景互动课程 · 本机离线版 · <a href="#" id="lnk-reset">重置学习进度</a></span>
+    <span class="muted">LLM 全景互动课程 · 离线可用 · <a href="en/index.html">English</a> · <a href="#" id="lnk-reset">重置学习进度</a></span>
   </footer>
 </div>
 
@@ -108,15 +109,16 @@
   /* 继续学习 */
   var p = LT.progress();
   var btn = document.getElementById('btn-continue');
-  if (p.lastFile) {
-    btn.setAttribute('href', p.lastFile);
-    btn.textContent = '继续上次学习';
+  var lf = p.lastFile && p.lastFile.indexOf('..') !== 0 ? (p.lastLang === 'en' ? 'en/' : '') + p.lastFile : '';
+  if (lf) {
+    btn.setAttribute('href', lf);
+    btn.textContent = p.lastLang === 'en' ? '继续上次（英文版）' : '继续上次学习';
   }
   var item = LT.ITEMS.find(function (x) { return x.id === p.last; });
-  if (item) btn.textContent = '继续上次：' + (item.kind === 'quiz' ? ('模块 ' + item.m.n + ' 测验') : item.title);
+  if (item) btn.textContent = '继续上次：' + (p.lastLang === 'en' ? '（英文版）' : '') + (item.kind === 'quiz' ? ('模块 ' + item.m.n + ' 测验') : item.title);
 
   /* 主题按钮：开始学习 */
-  if (!p.lastFile) btn.setAttribute('href', 'topics/m1-01-basics.html');
+  if (!lf) btn.setAttribute('href', 'topics/m1-01-basics.html');
 
   /* 主题切换 */
   var tb = document.getElementById('theme-btn');

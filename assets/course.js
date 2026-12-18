@@ -1,17 +1,61 @@
 /* ============================================================
-   LLM 全景互动课程 · course.js
-   - 课程地图（COURSE）
-   - 页面外壳：侧栏 / 顶栏 / 目录 / 翻页器 / 进度 / 主题
+   LLM 全景互动课程 · course.js  (v2 · 多语言)
+   - 课程地图（COURSE，含中英双语）
+   - 页面外壳：侧栏 / 顶栏 / 目录 / 翻页器 / 进度 / 主题 / 语言切换
    - 组件库：LT.*（滑块、图表、步进器、测验、翻卡……）
-   依赖：无（纯原生 JS，支持 file:// 直接打开）
+   语言判定：<html lang="en"> 的页面进入英文模式；中文站为根目录，
+   英文站镜像在 /en/ 下。依赖：无（纯原生 JS，支持 file://）。
    ============================================================ */
 (function () {
   'use strict';
 
+  /* ---------------- 语言与字符串 ---------------- */
+  var LANG = String(document.documentElement.getAttribute('lang') || 'zh').toLowerCase().indexOf('en') === 0 ? 'en' : 'zh';
+  var STR = {
+    zh: {
+      brand: 'LLM 全景互动课程', brandSub: 'INTERACTIVE COURSE',
+      filterPh: '过滤主题…', home: '⌂ 首页', glossary: '术语表',
+      reset: '重置进度', resetTitle: '清空本机学习进度', resetConfirm: '确定清空学习进度吗？（学习记录仅存本机）',
+      markDone: '标记完成', done: '✓ 已完成',
+      toastDone: '已标记完成 ✓（本机记录）', toastUndone: '已取消完成标记',
+      themeTitle: '切换主题', langTitle: 'Switch to English',
+      tocCap: '本页目录', pagerPrev: '← 上一节', pagerNext: '下一节 →',
+      stepPrev: '◀ 上一步', stepNext: '下一步 ▶', stepPlay: '▶ 自动播放', stepPause: '⏸ 暂停',
+      answered: '已答', best: '历史最佳', score: '得分', redo: '↺ 重做',
+      allCorrect: '🏆 全对！', goodJob: '不错，继续下一节吧。', reviewHint: '建议回到正文再看一遍相关小节。',
+      quizFoot: '全部答完自动计分 · 历史最佳', resetMsg: '已重置。若选项仍处于锁定外观，请刷新页面（⌘R）后重做。',
+      suggestToast: '读完了？点右上角「标记完成」记录进度 ✓',
+      flipHint: '点击翻面', menuTitle: '目录',
+      quizOf: function (n) { return '模块 ' + n + ' 测验'; },
+      modOf: function (n) { return '模块 ' + n + ' / 7'; },
+      errLoad: '组件加载失败：', errMiss: '未找到容器', errCount: function (n) { return '⚠ ' + n + ' 个组件未正常加载：'; }
+    },
+    en: {
+      brand: 'LLM Interactive Course', brandSub: 'INTERACTIVE COURSE',
+      filterPh: 'Filter topics…', home: '⌂ Home', glossary: 'Glossary',
+      reset: 'Reset progress', resetTitle: 'Clear local learning progress', resetConfirm: 'Clear your learning progress? (Stored on this device only.)',
+      markDone: 'Mark done', done: '✓ Done',
+      toastDone: 'Marked as done ✓ (saved locally)', toastUndone: 'Completion mark removed',
+      themeTitle: 'Toggle theme', langTitle: '切换到中文',
+      tocCap: 'On this page', pagerPrev: '← Previous', pagerNext: 'Next →',
+      stepPrev: '◀ Prev', stepNext: 'Next ▶', stepPlay: '▶ Auto-play', stepPause: '⏸ Pause',
+      answered: 'Answered', best: 'Best', score: 'Score', redo: '↺ Redo',
+      allCorrect: '🏆 Perfect score!', goodJob: 'Nice — on to the next lesson.', reviewHint: 'Worth reviewing the relevant sections above.',
+      quizFoot: 'Scored when all answered · Best', resetMsg: 'Reset. If options still look locked, refresh the page and retry.',
+      suggestToast: 'Finished? Hit “Mark done” (top right) to track progress ✓',
+      flipHint: 'Click to flip', menuTitle: 'Menu',
+      quizOf: function (n) { return 'Module ' + n + ' Quiz'; },
+      modOf: function (n) { return 'Module ' + n + ' / 7'; },
+      errLoad: 'Widget failed to load: ', errMiss: 'container not found', errCount: function (n) { return '⚠ ' + n + ' widget(s) failed to load:'; }
+    }
+  }[LANG];
+
   /* ---------------- 课程地图 ---------------- */
   var COURSE = {
     title: 'LLM 全景互动课程',
+    titleEn: 'LLM Interactive Course',
     tagline: '从 Transformer 到智能体：40 个主题的动手自学课',
+    taglineEn: 'From Transformers to Agents — 40 hands-on topics',
     modules: [
       { n: 1, name: 'LLM 训练管线', en: 'LLM Training Pipeline', hue: '#8b93ff', quiz: 'quizzes/m1.html', topics: [
         { id: 'm1-01', f: 'topics/m1-01-basics.html',        t: '构建块：分词·归一化·位置·损失', tag: '分词 / 归一化 / 位置编码 / 损失' },
@@ -70,6 +114,56 @@
     ]
   };
 
+  /* 英文标题与标签（与上方 id 一一对应） */
+  var EN = {
+    'm1-01': ['Building Blocks: Tokenization · Normalization · Positions · Loss', 'Tokenization / normalization / positions / loss'],
+    'm1-02': ['Transformer Architecture', 'Attention, FFN and residuals assembled into a block'],
+    'm1-03': ['Attention Variants', 'Who can see whom: masks and KV sharing'],
+    'm1-04': ['Model Families: Encoder · Decoder · Enc-Dec', 'One block, three ways to stack it'],
+    'm1-05': ['Data: Curation, Dedup & Synthetic', 'Pretraining data is mostly subtraction'],
+    'm1-06': ['Pre-training at Scale', 'Next-token objective + scaling laws + parallelism'],
+    'm1-07': ['Optimization & Stability', 'Keep training from blowing up or dawdling'],
+    'm1-08': ['The Post-training Landscape', 'From autocomplete to helpful assistant'],
+    'm1-09': ['Supervised Fine-tuning (SFT)', 'Teaching behavior with demonstrations'],
+    'm1-10': ['Mixture of Experts (MoE)', 'Getting bigger, sparsely'],
+    'm1-11': ['State-Space Models (Mamba)', 'Another sequence model, in linear time'],
+    'm1-12': ['Long-Context Scaling', 'Stretching the window from 4k to 1M'],
+    'm2-01': ['Reinforcement Learning Overview', 'How to learn when there is no answer key'],
+    'm2-02': ['Markov Decision Processes', 'Writing a decision problem as a five-tuple'],
+    'm2-03': ['Exploration vs Exploitation', 'Try something new, or keep the best so far'],
+    'm2-04': ['Q-Learning', 'Approaching expected value from experience'],
+    'm2-05': ['Policy Gradients', 'Turning the policy knobs directly'],
+    'm3-01': ['Reward Models', 'Distilling "which one do humans prefer" into a score'],
+    'm3-02': ['RLHF: The Three-Stage Recipe', 'SFT → reward model → RL fine-tuning'],
+    'm3-03': ['PPO', 'Small steps, many updates, stay close'],
+    'm3-04': ['DPO', 'Collapsing RLHF into one supervised-style training'],
+    'm3-05': ['GRPO', 'PPO without the critic'],
+    'm3-06': ['RLVR: Verifiable Rewards', 'When answers are checkable, just check them'],
+    'm3-07': ['Constitutional AI & RLAIF', 'AI feedback instead of human labels'],
+    'm3-08': ['Safety & Red-Teaming', 'Refuse what should be refused — without over-refusing'],
+    'm3-09': ['RLCD & System One Models', 'Decisions with honest confidence'],
+    'm4-01': ['Decoding & Sampling', 'Every step from logits to text'],
+    'm4-02': ['Reasoning Model Training', 'Give the model scratch paper'],
+    'm4-03': ['Speculative Decoding', 'A small model drafts, the big one verifies in batches'],
+    'm4-04': ['Knowledge Distillation', 'Students mimic all of the teacher, not just the label'],
+    'm4-05': ['Quantization & Serving', 'Fewer bits, more throughput'],
+    'm5-01': ['Evaluation Methodology', 'No single number deserves trust'],
+    'm5-02': ['Evaluation Metrics', 'Turning "good" into numbers you can compute'],
+    'm6-01': ['Multimodal Models', 'Turning images into tokens'],
+    'm6-02': ['Diffusion Models', 'Adding noise is easy; learning to denoise generates'],
+    'm7-01': ['In-Context Learning', 'Learning inside the prompt, without touching weights'],
+    'm7-02': ['Embedding & Retrieval Models', 'Distance is similarity'],
+    'm7-03': ['Retrieval-Augmented Generation', 'Open-book exam: look it up, then answer'],
+    'm7-04': ['Agents & Tool Use', 'From talking to doing'],
+    'm7-05': ['Prompt Injection & Security', 'When data masquerades as instructions']
+  };
+  COURSE.modules.forEach(function (m) {
+    m.topics.forEach(function (tp) {
+      var e = EN[tp.id];
+      if (e) { tp.t_en = e[0]; tp.tag_en = e[1]; }
+    });
+  });
+
   // 扁平化：全部条目（主题 + 模块测验），按学习顺序
   var ITEMS = [];
   COURSE.modules.forEach(function (m) {
@@ -79,13 +173,32 @@
   var TOPICS = ITEMS.filter(function (i) { return i.kind === 'topic'; });
   TOPICS.forEach(function (it, i) { it.no = i + 1; });
 
+  function TT(tp) { return LANG === 'en' ? (tp.t_en || tp.t) : tp.t; }
+  function TTag(tp) { return LANG === 'en' ? (tp.tag_en || tp.tag) : tp.tag; }
+  function MName(m) { return LANG === 'en' ? m.en : m.name; }
+  function qName(n) { return STR.quizOf(n); }
+  function itTitle(it) { return it.kind === 'quiz' ? qName(it.m.n) : TT(it.tp); }
+
   /* ---------------- 基础工具 ---------------- */
   var LT = {};
   window.LT = LT;
   LT.COURSE = COURSE;
   LT.ITEMS = ITEMS;
+  LT.lang = LANG;
 
-  var PREFIX = /\/topics\/|\/quizzes\/|\/glossary\//.test(location.pathname) ? '../' : '';
+  /* 路径计算：中文站=根目录；英文站=/en/ 镜像 */
+  var IN_EN = /\/en\//.test(location.pathname);
+  var IN_SUB = /\/(topics|quizzes|glossary)\//.test(location.pathname);
+  var PREFIX = (IN_EN ? '../' : '') + (IN_SUB ? '../' : '');
+  function url(file) { return PREFIX + (LANG === 'en' ? 'en/' : '') + file; }
+  LT.url = url;
+  /* 语言切换：同页切换到另一语言站 */
+  LT.langSwitch = function () {
+    var fn = location.pathname.split('/').pop() || 'index.html';
+    var sub = IN_SUB ? (location.pathname.match(/\/(topics|quizzes|glossary)\//) || [])[1] + '/' : '';
+    var rel = sub + fn;
+    return PREFIX + (LANG === 'en' ? '' : 'en/') + rel;
+  };
 
   function h(tag, attrs) {
     var el = document.createElement(tag);
@@ -178,7 +291,7 @@
     if (!ERRORS.length) return;
     var bar = document.getElementById('lt-errbar');
     if (!bar) { bar = h('div', { id: 'lt-errbar' }); document.body.appendChild(bar); }
-    bar.textContent = '⚠ ' + ERRORS.length + ' 个组件未正常加载：\n' + ERRORS.slice(0, 4).join('\n');
+    bar.textContent = STR.errCount(ERRORS.length) + '\n' + ERRORS.slice(0, 4).join('\n');
     bar.classList.add('show');
   }
 
@@ -230,7 +343,7 @@
       var cls = t.cls || 'tok-word';
       box.appendChild(h('span', { class: 'tok ' + cls + (t.dim ? ' tok-dim' : '') + (t.hl ? ' tok-new' : ''), title: t.tip || '' }, t.text));
     });
-    if (opt.append) parent.appendChild(box); else parent.appendChild(box);
+    parent.appendChild(box);
     return box;
   };
   LT.legend = function (parent, items) {
@@ -415,9 +528,9 @@
       if (head && o.title) { var tt = h('span', { class: 'w-title' }, o.title); head.appendChild(tt); }
       var ctlBar = h('div', { class: 'step-head' });
       var label = h('div', { class: 'step-label' }, o.steps[0].label || '');
-      var prev = LT.btn('◀ 上一步', function () { go(cur - 1); });
-      var next = LT.btn('下一步 ▶', function () { go(cur + 1); }, { kind: 'primary' });
-      var play = LT.btn('▶ 自动播放', function () { togglePlay(); });
+      var prev = LT.btn(STR.stepPrev, function () { go(cur - 1); });
+      var next = LT.btn(STR.stepNext, function () { go(cur + 1); }, { kind: 'primary' });
+      var play = LT.btn(STR.stepPlay, function () { togglePlay(); });
       var dots = h('div', { class: 'step-dots' });
       o.steps.forEach(function (s, i) {
         var d = h('i', { title: s.label || String(i + 1) });
@@ -443,8 +556,8 @@
       }
       function go(i) { cur = Math.max(0, Math.min(o.steps.length - 1, i)); render(); }
       function togglePlay() {
-        if (timer) { clearInterval(timer); timer = null; play.textContent = '▶ 自动播放'; return; }
-        play.textContent = '⏸ 暂停';
+        if (timer) { clearInterval(timer); timer = null; play.textContent = STR.stepPlay; return; }
+        play.textContent = STR.stepPause;
         timer = setInterval(function () { if (cur >= o.steps.length - 1) { go(0); } else go(cur + 1); }, o.interval || 1700);
       }
       render();
@@ -462,7 +575,6 @@
       var foot = h('div', { class: 'quiz-foot' });
       var scoreBox = h('div', { class: 'q-score' });
       var answered = 0, correct = 0;
-      var qEls = [];
       var optChars = ['A', 'B', 'C', 'D', 'E', 'F'];
       o.questions.forEach(function (q, qi) {
         var item = h('div', { class: 'q-item' });
@@ -487,36 +599,23 @@
           opts.appendChild(b);
         });
         item.appendChild(opts); item.appendChild(why);
-        body.appendChild(item); qEls.push(item);
+        body.appendChild(item);
       });
       body.appendChild(scoreBox);
+      function bestText() { return best.best != null ? best.best + '/' + o.questions.length : '—'; }
       function maybeFinish() {
-        if (answered < o.questions.length) { foot.textContent = '已答 ' + answered + ' / ' + o.questions.length + (best.best != null ? ' · 历史最佳 ' + best.best + '/' + o.questions.length : ''); return; }
-        var line = correct === o.questions.length ? '🏆 全对！' : correct >= o.questions.length * .6 ? '不错，继续下一节吧。' : '建议回到正文再看一遍相关小节。';
-        scoreBox.innerHTML = '<b>得分：' + correct + ' / ' + o.questions.length + '</b> —— ' + line + (best.best != null ? '（历史最佳 ' + Math.max(best.best, correct) + '/' + o.questions.length + '）' : '');
+        if (answered < o.questions.length) { foot.textContent = STR.answered + ' ' + answered + ' / ' + o.questions.length + (best.best != null ? ' · ' + STR.best + ' ' + best.best + '/' + o.questions.length : ''); return; }
+        var line = correct === o.questions.length ? STR.allCorrect : correct >= o.questions.length * .6 ? STR.goodJob : STR.reviewHint;
+        var co = LANG === 'en' ? ': ' : '：', bo = LANG === 'en' ? ' (' : '（', bc = LANG === 'en' ? ')' : '）';
+        scoreBox.innerHTML = '<b>' + STR.score + co + correct + ' / ' + o.questions.length + '</b> —— ' + line + (best.best != null ? bo + STR.best + ' ' + Math.max(best.best, correct) + '/' + o.questions.length + bc : '');
         scoreBox.classList.add('show');
         if (best.best == null || correct > best.best) { best = { best: correct, total: o.questions.length, ts: Date.now() }; LT.store(storeKey, best); }
-        foot.textContent = '已答 ' + answered + ' / ' + o.questions.length + ' · 历史最佳 ' + best.best + '/' + o.questions.length;
-        if (correct >= o.questions.length * .7 && root.dataset.topicDoneId) { /* 可选：高分联动 */ }
+        foot.textContent = STR.answered + ' ' + answered + ' / ' + o.questions.length + ' · ' + STR.best + ' ' + bestText();
       }
-      function reset() {
-        answered = 0; correct = 0;
-        LT.$$('.q-item', body).forEach(function (it) {
-          LT.$$('.q-opt', it).forEach(function (x) { x.className = 'q-opt'; });
-          var w = it.querySelector('.q-why'); if (w) w.classList.remove('show');
-        });
-        scoreBox.classList.remove('show');
-        foot.textContent = '全部答完自动计分 · 历史最佳 ' + (best.best != null ? best.best + '/' + o.questions.length : '—');
-        // 重置锁定：直接重建答题状态（简单方案：整页重挂太复杂，改为逐题解绑不了——用闭包外变量重置）
-        qEls.forEach(function () {});
-        location.hash = location.hash; // noop
-        // 简单起见：提示刷新
-        foot.innerHTML = '已重置。若选项仍处于锁定外观，请刷新页面（⌘R）后重做。' + (best.best != null ? ' 历史最佳 ' + best.best + '/' + o.questions.length : '');
-      }
-      var redo = LT.btn('↺ 重做', function () { location.reload(); }, { sm: true });
+      var redo = LT.btn(STR.redo, function () { location.reload(); }, { sm: true });
       foot.appendChild(h('span', { style: { flex: '1' } }));
       foot.appendChild(redo);
-      foot.textContent = '全部答完自动计分 · 历史最佳 ' + (best.best != null ? best.best + '/' + o.questions.length : '—');
+      foot.textContent = STR.quizFoot + ' ' + bestText();
       root.querySelector('.w-body').appendChild(foot);
     });
   };
@@ -528,8 +627,9 @@
       var g = h('div', { class: 'flipgrid' });
       cards.forEach(function (c) {
         var card = h('div', { class: 'flip' });
-        card.innerHTML = '<div class="inner"><div class="face front"><b></b><span>点击翻面</span></div><div class="face back"></div></div>';
+        card.innerHTML = '<div class="inner"><div class="face front"><b></b><span></span></div><div class="face back"></div></div>';
         card.querySelector('.front b').textContent = c.f;
+        card.querySelector('.front span').textContent = STR.flipHint;
         card.querySelector('.back').textContent = c.b;
         card.addEventListener('click', function () { card.classList.toggle('flipped'); });
         g.appendChild(card);
@@ -545,12 +645,12 @@
     var ready = 0;
     queue.forEach(function (q) {
       var el = document.getElementById(q.id);
-      if (!el) { ERRORS.push('widget #' + q.id + ' 未找到容器'); return; }
+      if (!el) { ERRORS.push('widget #' + q.id + ' ' + STR.errMiss); return; }
       try { q.fn(el); el.setAttribute('data-ready', '1'); ready++; }
       catch (e) {
         ERRORS.push('widget #' + q.id + ': ' + (e && e.message ? e.message : e));
         el.classList.add('widget-error');
-        var m = h('div', { class: 'widget-error-msg' }, '组件加载失败：' + (e && e.message ? e.message : e));
+        var m = h('div', { class: 'widget-error-msg' }, STR.errLoad + (e && e.message ? e.message : e));
         el.appendChild(m);
       }
     });
@@ -567,10 +667,10 @@
     var prog = LT.progress();
     var head = h('div', { class: 'sb-head' },
       h('div', { class: 'sb-brand' }, h('div', { class: 'logo' }),
-        h('div', null, 'LLM 全景互动课程', h('small', null, 'INTERACTIVE COURSE'))),
+        h('div', null, STR.brand, h('small', null, STR.brandSub))),
       h('div', { class: 'sb-filter' },
         h('span', { html: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>' }),
-        h('input', { type: 'search', placeholder: '过滤主题…', id: 'sb-q' }))
+        h('input', { type: 'search', placeholder: STR.filterPh, id: 'sb-q' }))
     );
     var scroll = h('div', { class: 'sb-scroll' });
     COURSE.modules.forEach(function (m) {
@@ -579,7 +679,7 @@
       var doneN = m.topics.filter(function (tp) { return prog.topics[tp.id]; }).length;
       var headEl = h('div', { class: 'sb-mod-head' },
         h('span', { class: 'sb-mod-num' }, String(m.n)),
-        h('span', { class: 'sb-mod-name' }, m.name),
+        h('span', { class: 'sb-mod-name' }, MName(m)),
         h('span', { class: 'sb-mod-prog' }, doneN + '/' + m.topics.length),
         h('span', { class: 'chev', html: '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><path d="m6 9 6 6 6-6"/></svg>' })
       );
@@ -588,27 +688,27 @@
       var ul = h('ul', { class: 'sb-topics' });
       m.topics.forEach(function (tp) {
         var it = TOPICS.find(function (x) { return x.id === tp.id; });
-        var li = h('li', { class: 'sb-topic' + (tp.id === curId ? ' active' : '') + (prog.topics[tp.id] ? ' is-done' : ''), 'data-search': (tp.t + tp.tag).toLowerCase() },
+        var li = h('li', { class: 'sb-topic' + (tp.id === curId ? ' active' : '') + (prog.topics[tp.id] ? ' is-done' : ''), 'data-search': (tp.t + ' ' + tp.tag + ' ' + (tp.t_en || '') + ' ' + (tp.tag_en || '')).toLowerCase() },
           h('span', { class: 'num' }, String(it.no).padStart(2, '0')),
-          h('span', { class: 't' }, tp.t),
+          h('span', { class: 't' }, TT(tp)),
           h('span', { class: 'done' }));
-        li.addEventListener('click', function () { location.href = PREFIX + tp.f; });
+        li.addEventListener('click', function () { location.href = url(tp.f); });
         ul.appendChild(li);
       });
-      var qli = h('li', { class: 'sb-topic is-quiz' + (curId === 'quiz-m' + m.n ? ' active' : ''), 'data-search': ('模块' + m.n + ' 测验 quiz').toLowerCase() },
+      var qli = h('li', { class: 'sb-topic is-quiz' + (curId === 'quiz-m' + m.n ? ' active' : ''), 'data-search': ('模块 ' + m.n + ' 测验 quiz module ' + m.n).toLowerCase() },
         h('span', { class: 'num' }, '✦'),
-        h('span', { class: 't' }, '模块 ' + m.n + ' 测验'),
+        h('span', { class: 't' }, qName(m.n)),
         h('span', { class: 'done', style: { border: 'none' } }));
-      qli.addEventListener('click', function () { location.href = PREFIX + m.quiz; });
+      qli.addEventListener('click', function () { location.href = url(m.quiz); });
       ul.appendChild(qli);
       mod.appendChild(ul);
       scroll.appendChild(mod);
     });
     var foot = h('div', { class: 'sb-foot' },
-      h('a', { href: PREFIX + 'index.html' }, '⌂ 首页'),
-      h('a', { href: PREFIX + 'glossary/index.html' }, '术语表'),
+      h('a', { href: url('index.html') }, STR.home),
+      h('a', { href: url('glossary/index.html') }, STR.glossary),
       h('span', { class: 'grow' }),
-      h('a', { href: '#', title: '清空本机学习进度', onclick: function (e) { e.preventDefault(); if (confirm('确定清空学习进度吗？（学习记录仅存本机）')) { LT.store('v1', { topics: {} }); location.reload(); } } }, '重置进度')
+      h('a', { href: '#', title: STR.resetTitle, onclick: function (e) { e.preventDefault(); if (confirm(STR.resetConfirm)) { LT.store('v1', { topics: {} }); location.reload(); } } }, STR.reset)
     );
     aside.appendChild(head); aside.appendChild(scroll); aside.appendChild(foot);
     var q = document.getElementById('sb-q');
@@ -634,38 +734,40 @@
     if (!bar) return;
     var curId = document.body.getAttribute('data-topic') || document.body.getAttribute('data-quiz') || '';
     var item = ITEMS.find(function (x) { return x.id === curId; }) || TOPICS[0];
-    var title = item.kind === 'quiz' ? item.m.name + ' · 模块测验' : item.title;
-    var pos = item.kind === 'quiz' ? ('模块 ' + item.m.n + ' / 7') : (String(item.no).padStart(2, '0') + ' / 40');
-    var menu = h('button', { class: 'tb-menu', title: '目录' }, '☰');
+    var title = item.kind === 'quiz' ? (MName(item.m) + ' · ' + qName(item.m.n)) : itTitle(item);
+    var pos = item.kind === 'quiz' ? STR.modOf(item.m.n) : (String(item.no).padStart(2, '0') + ' / 40');
+    var menu = h('button', { class: 'tb-menu', title: STR.menuTitle }, '☰');
     menu.addEventListener('click', function () { document.documentElement.classList.toggle('sb-open'); });
     var posEl = h('span', { class: 'tb-pos' }, pos);
     var titleEl = h('span', { class: 'tb-title' }, title);
-    var modTag = h('span', { class: 'tb-mod' }, 'M' + item.m.n + ' · ' + item.m.name);
+    var modTag = h('span', { class: 'tb-mod' }, 'M' + item.m.n + ' · ' + MName(item.m));
     var progWrap = h('span', { class: 'tb-prog' }, h('i'));
     progWrap.querySelector('i').style.width = (LT.doneCount() / TOPICS.length * 100) + '%';
     var doneBtn = null;
     if (item.kind === 'topic') {
       var isDone = LT.isDone(item.id);
-      doneBtn = h('button', { class: 'tb-btn' + (isDone ? ' on' : '') }, isDone ? '✓ 已完成' : '标记完成');
+      doneBtn = h('button', { class: 'tb-btn' + (isDone ? ' on' : '') }, isDone ? STR.done : STR.markDone);
       doneBtn.addEventListener('click', function () {
         var now = !LT.isDone(item.id);
         LT.setDone(item.id, now);
         doneBtn.className = 'tb-btn' + (now ? ' on' : '');
-        doneBtn.textContent = now ? '✓ 已完成' : '标记完成';
+        doneBtn.textContent = now ? STR.done : STR.markDone;
         progWrap.querySelector('i').style.width = (LT.doneCount() / TOPICS.length * 100) + '%';
-        LT.toast(now ? '已标记完成 ✓（本机记录）' : '已取消完成标记');
+        LT.toast(now ? STR.toastDone : STR.toastUndone);
       });
     } else {
       doneBtn = h('span');
     }
-    var themeBtn = h('button', { class: 'tb-btn', title: '切换主题' }, document.documentElement.dataset.theme === 'light' ? '🌙' : '☀️');
+    var langBtn = h('button', { class: 'tb-btn', title: STR.langTitle }, LANG === 'en' ? '🌐 中文' : '🌐 EN');
+    langBtn.addEventListener('click', function () { location.href = LT.langSwitch(); });
+    var themeBtn = h('button', { class: 'tb-btn', title: STR.themeTitle }, document.documentElement.dataset.theme === 'light' ? '🌙' : '☀️');
     themeBtn.addEventListener('click', function () {
       var isLight = document.documentElement.dataset.theme === 'light';
       document.documentElement.dataset.theme = isLight ? 'dark' : 'light';
       LT.store('theme', document.documentElement.dataset.theme);
       themeBtn.textContent = isLight ? '☀️' : '🌙';
     });
-    bar.appendChild(menu); bar.appendChild(posEl); bar.appendChild(titleEl); bar.appendChild(modTag); bar.appendChild(progWrap); bar.appendChild(doneBtn); bar.appendChild(themeBtn);
+    bar.appendChild(menu); bar.appendChild(posEl); bar.appendChild(titleEl); bar.appendChild(modTag); bar.appendChild(progWrap); bar.appendChild(doneBtn); bar.appendChild(langBtn); bar.appendChild(themeBtn);
   }
 
   /* ---------------- 外壳：右栏目录 & 翻页器 ---------------- */
@@ -676,7 +778,7 @@
     var hs = LT.$$('h2', art).filter(function (x) { return !x.closest('.widget'); });
     if (!hs.length) { toc.style.display = 'none'; return; }
     var nav = h('nav');
-    var cap = h('div', { class: 'toc-cap' }, '本页目录');
+    var cap = h('div', { class: 'toc-cap' }, STR.tocCap);
     var list = h('ul', { class: 'toc-list' });
     hs.forEach(function (hh, i) {
       if (!hh.id) hh.id = 'sec-' + (i + 1);
@@ -704,9 +806,9 @@
     var prev = ITEMS[idx - 1], next = ITEMS[idx + 1];
     function card(it, dir) {
       if (!it) return h('span', { class: 'pg-empty' }, '·');
-      var a = h('a', { class: 'pg-card ' + dir, href: PREFIX + it.file },
-        h('span', { class: 'k' }, dir === 'prev' ? '← 上一节' : '下一节 →'),
-        h('span', { class: 't' }, it.kind === 'quiz' ? ('模块 ' + it.m.n + ' 测验') : (String(it.no).padStart(2, '0') + ' · ' + it.title)));
+      var a = h('a', { class: 'pg-card ' + dir, href: url(it.file) },
+        h('span', { class: 'k' }, dir === 'prev' ? STR.pagerPrev : STR.pagerNext),
+        h('span', { class: 't' }, it.kind === 'quiz' ? qName(it.m.n) : (String(it.no).padStart(2, '0') + ' · ' + itTitle(it))));
       return a;
     }
     pg.appendChild(card(prev, 'prev')); pg.appendChild(card(next, 'next'));
@@ -727,15 +829,16 @@
       var curId = document.body.getAttribute('data-topic') || document.body.getAttribute('data-quiz');
       if (!curId) return;
       var idx = ITEMS.findIndex(function (x) { return x.id === curId; });
-      if (e.key === 'ArrowLeft' && idx > 0) location.href = PREFIX + ITEMS[idx - 1].file;
-      if (e.key === 'ArrowRight' && idx >= 0 && idx < ITEMS.length - 1) location.href = PREFIX + ITEMS[idx + 1].file;
+      if (e.key === 'ArrowLeft' && idx > 0) location.href = url(ITEMS[idx - 1].file);
+      if (e.key === 'ArrowRight' && idx >= 0 && idx < ITEMS.length - 1) location.href = url(ITEMS[idx + 1].file);
     });
   }
 
   function recordLast() {
     var curId = document.body.getAttribute('data-topic') || document.body.getAttribute('data-quiz');
     if (!curId) return;
-    var p = LT.progress(); p.last = curId; p.lastFile = PREFIX + (ITEMS.find(function (x) { return x.id === curId; }) || {}).file; LT.store('v1', p);
+    var it = ITEMS.find(function (x) { return x.id === curId; }) || {};
+    var p = LT.progress(); p.last = curId; p.lastFile = it.file || ''; p.lastLang = LANG; LT.store('v1', p);
   }
 
   function suggestDone() {
@@ -745,7 +848,7 @@
     window.addEventListener('scroll', function () {
       if (fired) return;
       var nearBottom = window.scrollY + window.innerHeight > document.body.scrollHeight - 400;
-      if (nearBottom) { fired = true; LT.toast('读完了？点右上角「标记完成」记录进度 ✓', 3200); }
+      if (nearBottom) { fired = true; LT.toast(STR.suggestToast, 3200); }
     }, { passive: true });
   }
 
@@ -769,8 +872,8 @@
     // 主题（尽早应用，头部也有内联脚本兜底）
     var savedTheme = LT.store('theme');
     if (savedTheme === 'light') document.documentElement.dataset.theme = 'light';
-    var isHome = !!document.body.getAttribute('data-page');
-    if (!isHome) {
+    var isPlain = !!document.body.getAttribute('data-page');
+    if (!isPlain) {
       buildSidebar(); buildTopbar(); buildToc(); buildPager();
       recordLast(); suggestDone(); keyboardNav();
     }
@@ -782,5 +885,5 @@
   else init();
 
   /* 供页面直接使用的别名 */
-  LT.go = function (file) { location.href = PREFIX + file; };
+  LT.go = function (file) { location.href = url(file); };
 })();

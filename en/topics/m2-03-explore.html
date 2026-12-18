@@ -1,0 +1,371 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Exploration vs Exploitation · LLM Interactive Course</title>
+<script>try{if(localStorage.getItem('lt.theme')==='light')document.documentElement.dataset.theme='light'}catch(e){}</script>
+<link rel="stylesheet" href="../../assets/katex/katex.min.css">
+<link rel="stylesheet" href="../../assets/course.css">
+</head>
+<body data-topic="m2-03" data-module="2">
+<div class="lt-shell">
+  <aside class="lt-sidebar" id="lt-sidebar"></aside>
+  <div class="lt-sidebar-scrim" id="lt-scrim"></div>
+  <main class="lt-main">
+    <header class="lt-topbar" id="lt-topbar"></header>
+    <div class="lt-body">
+      <article class="lt-article" id="lt-article">
+
+        <div class="hero">
+          <div class="hero-band">
+            <div class="hero-kicker">Module 2 · RL Foundations · Lesson 15</div>
+            <h1>Exploration vs Exploitation</h1>
+            <div class="hero-sub">Always pick what looks best, or occasionally try something new? — the cost of exploring can be quantified.</div>
+            <div class="hero-en">Exploration vs Exploitation · multi-armed bandits, regret, UCB, and Thompson sampling</div>
+          </div>
+          <div class="hero-body">
+            <div class="co co-intuition"><span class="co-tag">In a nutshell</span><p>You only know how good the things you have tried are. To find something better you must <strong>deliberately try the ones that “might be better”</strong>; but every such attempt gives up a score you were sure to get. This tension has no free solution, only solutions that account for it differently.</p></div>
+            <div class="co co-note"><span class="co-tag">Prerequisites</span><p>The policy and value from the previous lesson, <a href="m2-02-mdp.html">“MDP”</a>. This lesson first takes the state away, keeping only the single question “which action to pick”, and explains exploration thoroughly.</p></div>
+            <div class="co co-analogy"><span class="co-tag">Think of it like</span><p>Two noodle shops downstairs: one you have eaten at ten times, a steady 8/10; the other you have never tried, it might be a 9 or it might be a 5. <strong>Always eating at the old place is exploitation; trying the new place is exploration</strong>. The cost of trying is that you may miss one bowl of 8/10 noodles.</p></div>
+          </div>
+        </div>
+
+        <h2>1. The multi-armed bandit: stripping exploration down to its simplest form</h2>
+        <p>Imagine \( K \) slot machines in front of you, each with a different win probability that you do not know. Each turn you can pull only one, and right after pulling you know whether it won this time. The goal: over \( T \) pulls, make the total payoff as high as possible.</p>
+        <p>This is the <strong>multi-armed bandit</strong>. It has no state transitions and the actions do not change the world — there is only one recurring choice: <strong>which arm to pull</strong>. Precisely because everything else has been stripped away, it became the standard testbed for studying “exploration vs exploitation”.</p>
+        <p>This problem is not far from you: which version to pick in an A/B test, which item a recommender surfaces, which creative an ad uses, even which restaurant to go to tonight, are all its variants. The core structure is exactly the same:</p>
+        <ul>
+          <li>each action has an <strong>unknown true mean</strong> \( \mu_a \);</li>
+          <li>each pull yields a noisy reward \( r_t \) that fluctuates around \( \mu_a \);</li>
+          <li>you can learn \( \mu_a \) only by pulling; never pull and you never know.</li>
+        </ul>
+        <p>Note that “exploration” here is not random fiddling. Truly effective exploration has a direction: <strong>try the actions that “could be better than your current best”</strong>. An action already shown to be poor is a waste to try again; an action never tried is the one that deserves a chance.</p>
+
+        <h2>2. Regret: how the cost of exploration is accounted for</h2>
+        <p>To compare policies you need a single ruler. <strong>Regret</strong> is defined very directly: how much you could have earned had you always pulled the best arm from the start; how much you actually earned; the difference is the regret.</p>
+        \[ \mathrm{Regret}(T)=T\mu^{*}-\sum_{t=1}^{T}\mu_{a_t} \]
+        <p>Here \( \mu^{*}=\max_a \mu_a \) is the true mean of the optimal arm. Breaking it down per arm is more intuitive: every pull of a suboptimal arm \( a \) loses one <strong>gap</strong> \( \Delta_a=\mu^{*}-\mu_a \).</p>
+        \[ \mathbb{E}[\mathrm{Regret}(T)]=\sum_{a}\Delta_a\cdot\mathbb{E}[n_a(T)] \]
+        <p>\( n_a(T) \) is the total number of times arm \( a \) was pulled. This equation says: <strong>regret = each suboptimal arm’s “loss per pull” × “how many times you wrongly pulled it”</strong>. To push regret down, you must make the number of suboptimal pulls grow slowly.</p>
+        <p>So there is a clean criterion for whether a policy is good: how does regret grow with \( T \)?</p>
+        <ul>
+          <li><strong>Linear growth</strong>: a fixed fraction of the time keeps pulling the wrong arm, e.g. random exploration with a fixed \( \varepsilon \). Regret \( \propto T \), which is bad in the long run.</li>
+          <li><strong>Logarithmic growth</strong>: the number of wrong pulls grows only with \( \log T \). Regret \( \propto\log T \), the best order achievable in theory.</li>
+        </ul>
+        <div class="co co-math"><span class="co-tag">Why log T is the limit</span><p>To confirm that an arm with gap \( \Delta \) is “worse than optimal”, you need about \( 1/\Delta^2 \) samples to beat down the noise. Summing the identification cost of all suboptimal arms gives regret on the order of \( \sum_{a\ne *}(2\ln T)/\Delta_a \). This is a classic lower-bound result: no policy can do better than \( \log T \) (constant factors aside).</p></div>
+        <p>The lab below puts the three policies and you on the same chart. Pull manually a few times first, then replay the curves, and watch the gap between “smart exploration” and “random exploration” open up little by little:</p>
+
+        <div class="widget" id="w1">
+          <div class="w-head"><span class="w-label">Interactive · Multi-armed bandit lab</span><span class="w-note">Pull manually · replay 300 steps · fixed seed</span></div>
+          <div class="w-body"></div>
+          <div class="w-foot">How to read: <b>the x-axis is the number of pulls and the y-axis is cumulative regret — lower is better</b>. The fixed-ε curve keeps climbing; UCB and Thompson flatten out over time. Your own line depends on who you tried first.</div>
+        </div>
+
+        <h2>3. Four strategies: from blind guessing to “optimism in the face of uncertainty”</h2>
+        <p><strong>① ε-greedy: greedy most of the time, an occasional dice roll.</strong> With probability \( 1-\varepsilon \) pick the arm currently estimated best, with probability \( \varepsilon \) pick one at random. It is simple enough to write by hand, but a fixed \( \varepsilon \) means “a fixed fraction of the time is always spent fiddling”, so regret grows linearly. Only by letting \( \varepsilon \) decay with the round count (e.g. \( \varepsilon_t\propto 1/t \)) can it reach the logarithmic order.</p>
+        <p><strong>② Optimistic initialization: think well of every arm at first.</strong> Set the initial estimate higher than any real reward. Then every untried arm looks “promising” and is naturally selected; once tried and the estimate drops, it steps aside. Under deterministic rewards it guarantees each arm is tried at least once — a form of exploration that “needs no explicit exploration parameter”.</p>
+        <p><strong>③ UCB: pay a bonus for uncertainty.</strong> Look not just at the mean but at the <strong>upper confidence bound</strong>:</p>
+        \[ \mathrm{UCB}_a(t)=\hat\mu_a+\sqrt{\frac{2\ln t}{n_a}} \]
+        <p>A high mean means it looks good right now; few trials make the square-root term large, meaning “it might be better than it looks, just not yet measured well”. Adding the two and taking the largest — <strong>being optimistic in the face of uncertainty</strong>. This is why UCB’s plus sign cannot be turned into a minus: a minus would penalize uncertain arms and trap the agent forever in its known comfort zone.</p>
+        <details class="reveal">
+          <summary>Take a guess: one arm has a modest estimated mean but has been tried only 2 times; another has a slightly higher mean but has been tried 200 times. Which will UCB pick?</summary>
+          <p>Very likely the former. Its confidence radius \( \sqrt{2\ln t/2} \) is far larger than the latter’s \( \sqrt{2\ln t/200} \), so its upper bound may overtake. “Tried only twice” is itself information worth investing in — what if it is actually the best of all and has just been unlucky? This is exactly UCB’s exploration logic: <strong>it is not actions with poor rewards that deserve another chance, but actions that “may be undervalued”</strong>.</p>
+        </details>
+        <p><strong>④ Thompson sampling: choose by the probability that “it is the best”.</strong> Maintain a posterior distribution for each arm (a Beta distribution for Bernoulli rewards); each round draw one sample from each arm’s posterior and pick the one with the largest sample. Arms with high means and low variance get picked often; uncertain arms occasionally draw a very high sample and thereby get their chance to explore.</p>
+        <p>Its philosophy differs from UCB: UCB is “optimistically take the upper bound”, Thompson is “match randomly by posterior probability”. Both achieve logarithmic regret; in practice Thompson is often simpler and easier to tune, because it needs no hand-designed confidence width.</p>
+        <p>Flip through the six cards below and remember the four strategies together with two extensions:</p>
+
+        <div class="widget" id="w3">
+          <div class="w-head"><span class="w-label">Interactive · Exploration-strategy cards</span><span class="w-note">Click to flip</span></div>
+          <div class="w-body"></div>
+          <div class="w-foot">How to read: <b>ε-greedy explores via external noise, optimistic init via the initial value, UCB via the confidence upper bound, Thompson via posterior sampling</b> — four mechanisms, one goal: do not conclude too early.</div>
+        </div>
+
+        <h2>4. Logarithmic regret: why the cost of exploration can be so small</h2>
+        <p>“Regret grows only with \( \log T \)” feels counterintuitive at first: the more you try, the more you should get wrong, no? The key is that <strong>the number of trials does not grow uniformly</strong>.</p>
+        <p>Imagine two arms: one good, one bad, with gap \( \Delta=0.3 \). You will figure out which is which after a dozen or so tries, and then leave the bad one alone. Switch to an arm with a gap of only 0.02 and you need a few thousand tries to tell them apart — but each wrong pull costs only 0.02, so the total loss is not large. <strong>An arm hard to tell apart costs little per pull; an arm that costs a lot is easy to tell apart</strong>. Multiply the two and the total regret is pushed down to the logarithmic order.</p>
+        <p>This also explains a practical intuition: the truly expensive mistake is often not “trying an obviously bad option” but “dithering for a long time over an option that looks about the same but is in fact slightly worse”. The former can be ruled out in a few tries; the latter accumulates slowly.</p>
+        <p>Translated into engineering terms: <strong>the exploration budget should be spent where “uncertainty is high and the potential payoff is large”</strong>. A direction the data has already sentenced to death deserves no more investment; a direction that already carries plenty of information needs no repeated verification.</p>
+
+        <h2>5. From bandits to LLMs: context, temperature, and diversity</h2>
+        <p>The standard bandit assumes that every round faces the same problem. In reality each round carries a different <strong>context</strong>: a different user, query, or dialogue history. This is the <strong>contextual bandit</strong> — an action’s payoff depends on both “what was picked” and “under what circumstances it was picked”.</p>
+        <p>A recommender is its enlarged version: the context is the user profile and the current query, the action is the candidate content, and the reward is the click, the dwell, the purchase. Language models are the same: for the same answer policy, the best choice when facing “write code” and “write a poem” is entirely different. This little experiment compares the gap between “a single global optimum” and “pick per context”:</p>
+
+        <div class="widget" id="w2">
+          <div class="w-head"><span class="w-label">Interactive · Contextual bandit</span><span class="w-note">Switch strategies to see the average payoff</span></div>
+          <div class="w-body"></div>
+          <div class="w-foot">How to read: <b>ignore the context and you can pick only one “best on average” arm, falling a little short in every concrete scenario</b>; pick per context and every scenario gets its own optimum. That gap is the value of “personalization”.</div>
+        </div>
+        <p>Back to LLM training. “Exploration” in a language model has several layers:</p>
+        <ul>
+          <li><strong>Decoding temperature</strong>: the higher the temperature, the more spread out the sampling, the more likely an uncommon word appears. But high temperature only flattens the distribution; it is “randomness”, not necessarily “directed exploration”.</li>
+          <li><strong>Data coverage</strong>: a solution that never appears in the SFT data is almost impossible for the model to sample on its own. Data diversity is the ceiling of exploration.</li>
+          <li><strong>RL sampling</strong>: methods like GRPO sample several answers for the same prompt and compute the advantage from relative quality within the group. The differences between the answers are where exploration happens.</li>
+          <li><strong>KL constraint</strong>: RLHF uses KL to tether the policy near the reference model and stop it drifting. The cost is that <strong>the exploration radius is limited</strong> — the model can hardly discover a solution the reference model cannot produce at all.</li>
+        </ul>
+        <div class="co co-pitfall"><span class="co-tag">Common pitfall</span><p>“The model got dumber / more uniform after RLHF” is not necessarily the reward model’s fault. Insufficient exploration causes it too: low temperature, tight KL, and a reward scored by the same model, and the policy quickly converges onto a few “safe and high-scoring” phrasings. The symptom is diversity collapse (mode collapse): the same question gets nearly identical answers over and over. The fix is usually not to raise the temperature but to increase rollout diversity, loosen KL, or add an entropy/diversity term to the reward.</p></div>
+        <p>For reasoning tasks the importance of exploration is more direct: if a math problem has five solutions and the model samples only one, it never learns whether the other four work. Verifiable rewards (answer right or wrong) are effective partly because they let the model try and fail at scale, instead of needing a human reward model to guess whether “this line of thinking is good”.</p>
+
+        <h2>6. In production: balancing exploration and exploitation in a live system</h2>
+        <p>Exploration in a live system is far more expensive than in a lab: one wrong recommendation may cost real revenue, one wrong medical suggestion may cause harm. So exploration in practice is usually “constrained exploration”:</p>
+        <table class="tbl">
+          <tr><th>Scenario</th><th>Common practice</th><th>Key constraint</th></tr>
+          <tr><td>A/B test</td><td>route a fixed fraction of traffic, then cut it once statistically significant</td><td>you may not repeatedly peek at the results and then decide whether to stop (it inflates false positives)</td></tr>
+          <tr><td>Recommendation / ads</td><td>ε-greedy or Thompson exploring within a candidate set; new content gets “cold-start” traffic</td><td>an exploration-budget cap, brand safety, no obviously non-compliant content</td></tr>
+          <tr><td>LLM decoding</td><td>temperature / top-p tuning; best-of-n sampling then selection</td><td>format stability, latency, cost</td></tr>
+          <tr><td>RLHF / RLVR</td><td>several rollouts per prompt; an entropy bonus; a KL coefficient to tune the exploration radius</td><td>reward hacking, diversity collapse, training stability</td></tr>
+        </table>
+        <p>One point easily overlooked: <strong>the gains from exploration must actually be usable by the execution policy</strong>. If the system explores a good answer but the ranker or the safety filter blocks it, that exploration was wasted. Online exploration must be designed together with the pipeline of “who gets to be shown”.</p>
+        <div class="co co-prod"><span class="co-tag">In production</span><p>Watch three metrics to judge whether exploration is healthy: <b>coverage</b> (how many candidates were actually tried), <b>regret slope</b> (whether cumulative regret is flattening rather than rising in a straight line), and <b>diversity</b> (whether multiple outputs for the same query still differ). Staring only at the average reward makes it easy to misread “exploration has stopped” as “the policy has converged”.</p></div>
+
+        <div class="recap">
+          <h3>Key takeaways</h3>
+          <ul>
+            <li>The multi-armed bandit strips exploration to its simplest: actions do not change the state, only “an unknown mean + noisy rewards”.</li>
+            <li>Regret = the best payoff you could have gotten − the payoff you actually got; unpacked, it is “each suboptimal arm’s gap × the number of times it was wrongly pulled”.</li>
+            <li>ε-greedy with a fixed ε has linear regret; a decaying ε, UCB, and Thompson can reach the logarithmic order.</li>
+            <li>UCB uses “mean + confidence radius” to be optimistic in the face of uncertainty; an uncertain arm deserves another chance.</li>
+            <li>Thompson samples from the posterior and picks by the probability that “it is the best”; a different philosophy from UCB, but just as effective.</li>
+            <li>A contextual bandit = the abstraction of recommendation and retrieval: an action’s payoff depends on the scenario, and ignoring the context costs you a “personalization gap”.</li>
+            <li>An LLM’s exploration is limited jointly by temperature, data coverage, rollout diversity, and the KL constraint; insufficient exploration leads to diversity collapse.</li>
+          </ul>
+        </div>
+
+        <div class="quiz" id="q1">
+          <div class="w-head"><span class="w-label">Self-check · 3 questions</span></div>
+          <div class="w-body"></div>
+        </div>
+
+      </article>
+      <aside class="lt-toc" id="lt-toc"></aside>
+    </div>
+    <nav class="lt-pager" id="lt-pager"></nav>
+  </main>
+</div>
+<script src="../../assets/katex/katex.min.js"></script>
+<script src="../../assets/katex/auto-render.min.js"></script>
+<script src="../../assets/course.js"></script>
+<script>
+/* ============ w1 Multi-armed bandit lab ============ */
+LT.widget('w1', function (root) {
+  var body = root.querySelector('.w-body');
+  var MU = [0.30, 0.55, 0.75, 0.45], BEST = 2, T = 300;
+  var COLORS = [LT.C.blue, LT.C.green, LT.C.violet];
+
+  function argmaxMean(c, s) {
+    var b = 0, bm = -1;
+    for (var i = 0; i < 4; i++) { var m = c[i] ? s[i] / c[i] : 0; if (m > bm) { bm = m; b = i; } }
+    return b;
+  }
+  function gammaSample(rnd, k) {
+    if (k < 1) return gammaSample(rnd, k + 1) * Math.pow(rnd(), 1 / k);
+    var d = k - 1 / 3, c = 1 / Math.sqrt(9 * d);
+    for (var guard = 0; guard < 100; guard++) {
+      var x = LT.gauss(rnd), v = 1 + c * x;
+      if (v <= 0) continue;
+      v = v * v * v;
+      var u = rnd();
+      if (u < 1e-10) continue;
+      if (Math.log(u) < 0.5 * x * x + d * (1 - v + Math.log(v))) return d * v;
+    }
+    return 1;
+  }
+  function betaSample(rnd, a, b) {
+    var x = gammaSample(rnd, a), y = gammaSample(rnd, b);
+    return x / (x + y);
+  }
+  function runAlgo(kind, seed) {
+    var rnd = LT.rng(seed), c = [0, 0, 0, 0], s = [0, 0, 0, 0];
+    var reg = [0], cH = [c.slice()], sH = [s.slice()];
+    for (var t = 0; t < T; t++) {
+      var a = 0;
+      if (kind === 0) {
+        if (t < 4) a = t;
+        else if (rnd() < 0.1) a = Math.floor(rnd() * 4);
+        else a = argmaxMean(c, s);
+      } else if (kind === 1) {
+        if (t < 4) a = t;
+        else {
+          var bq = -1e9;
+          for (var i = 0; i < 4; i++) {
+            var m = c[i] ? s[i] / c[i] : 0;
+            var q = m + Math.sqrt(2 * Math.log(t + 1) / c[i]);
+            if (q > bq) { bq = q; a = i; }
+          }
+        }
+      } else {
+        var bt = -1e9;
+        for (var j = 0; j < 4; j++) {
+          var th = betaSample(rnd, 1 + s[j], 1 + c[j] - s[j]);
+          if (th > bt) { bt = th; a = j; }
+        }
+      }
+      var r = rnd() < MU[a] ? 1 : 0;
+      c[a]++; s[a] += r;
+      reg.push(reg[reg.length - 1] + (MU[BEST] - MU[a]));
+      cH.push(c.slice()); sH.push(s.slice());
+    }
+    return { reg: reg, cH: cH, sH: sH };
+  }
+  var ALG = [runAlgo(0, 52), runAlgo(1, 117), runAlgo(2, 137)];
+  var ANAME = ['ε-greedy (ε=0.1)', 'UCB1', 'Thompson sampling'];
+  var playT = T, timer = null;
+
+  var armRow = LT.h('div', { class: 'flexrow', style: { marginBottom: '6px' } });
+  var armBtns = [];
+  for (var ai = 0; ai < 4; ai++) {
+    (function (a) {
+      var b = LT.btn('Pull arm ' + (a + 1), function () { pullUser(a); });
+      armBtns.push(b); armRow.appendChild(b);
+    })(ai);
+  }
+  body.appendChild(armRow);
+  var ctl = LT.h('div', { class: 'flexrow', style: { marginBottom: '8px' } });
+  var seg = LT.seg(['ε-greedy', 'UCB', 'Thompson', 'You'], { onchange: function (v, i) { showWho = i; drawBars(); } });
+  var showWho = 0;
+  var btnPlay = LT.btn('▶ Replay regret curve', function () {
+    if (timer) { clearInterval(timer); timer = null; btnPlay.textContent = '▶ Replay regret curve'; return; }
+    playT = 0; btnPlay.textContent = '⏸ Pause';
+    timer = setInterval(function () {
+      playT += 4;
+      if (playT >= T) { playT = T; clearInterval(timer); timer = null; btnPlay.textContent = '▶ Replay regret curve'; }
+      drawChart();
+    }, 60);
+    drawChart();
+  });
+  var btnClear = LT.btn('↺ Clear my record', function () {
+    userN = 0; userC = [0, 0, 0, 0]; userS = [0, 0, 0, 0]; userReg = [0]; userRnd = LT.rng(909);
+    lastMsg = 'Cleared. Pull once more to try.';
+    drawChart(); drawBars();
+  }, { sm: true });
+  ctl.appendChild(seg.el); ctl.appendChild(btnPlay); ctl.appendChild(btnClear);
+  body.appendChild(ctl);
+
+  var chartHost = LT.h('div'); body.appendChild(chartHost);
+  var barsHost = LT.h('div', { style: { marginTop: '10px' } }); body.appendChild(barsHost);
+  var readout = LT.h('div', { class: 'small muted', style: { marginTop: '6px', lineHeight: '1.75' } });
+  body.appendChild(readout);
+  LT.legend(body, [
+    { color: LT.C.blue, label: 'ε-greedy' }, { color: LT.C.green, label: 'UCB1' },
+    { color: LT.C.violet, label: 'Thompson' }, { color: LT.C.amber, label: 'You' }
+  ]);
+
+  var userN = 0, userC = [0, 0, 0, 0], userS = [0, 0, 0, 0], userReg = [0];
+  var userRnd = LT.rng(909), lastMsg = '';
+  function pullUser(a) {
+    var r = userRnd() < MU[a] ? 1 : 0;
+    userC[a]++; userS[a] += r; userN++;
+    userReg.push(userReg[userReg.length - 1] + (MU[BEST] - MU[a]));
+    lastMsg = 'You pulled arm ' + (a + 1) + ' and scored <b>' + r + '</b>; cumulative regret <b>' + userReg[userN].toFixed(1) + '</b>.';
+    drawChart(); drawBars();
+  }
+
+  var ch = LT.chart(chartHost, { h: 250, xr: [0, T], yr: [0, 45], xlabel: 'Number of pulls', ylabel: 'Cumulative regret' });
+  function drawChart() {
+    var ymax = 10;
+    for (var k = 0; k < 3; k++) ymax = Math.max(ymax, ALG[k].reg[T]);
+    ymax = Math.max(ymax, userReg[userN]);
+    ymax = ymax * 1.12;
+    ch.setRange(0, Math.max(T, userN), 0, ymax);
+    ch.clear();
+    ch.axes({ xticks: 6, yticks: 5, xfmt: function (v) { return String(Math.round(v)); }, yfmt: function (v) { return String(Math.round(v)); } });
+    for (var a = 0; a < 3; a++) {
+      var pts = ALG[a].reg.slice(0, playT + 1).map(function (v, i) { return [i, v]; });
+      ch.line(pts, { color: COLORS[a], width: 2.2 });
+    }
+    if (userN > 0) {
+      var up = userReg.map(function (v, i) { return [i, v]; });
+      ch.line(up, { color: LT.C.amber, width: 2.6 });
+      ch.dot(userN, userReg[userN], { color: LT.C.amber, r: 4, ring: LT.cssvar('--panel') });
+    }
+    if (playT < T) {
+      ch.vline(playT, { color: LT.cssvar('--border'), dash: [3, 3] });
+      ch.text(playT + 4, ymax * 0.92, 't = ' + playT, { color: LT.cssvar('--text-3'), size: 11 });
+    }
+  }
+  function drawBars() {
+    var c, s, label;
+    if (showWho === 3) { c = userC; s = userS; label = 'You'; }
+    else { c = ALG[showWho].cH[playT]; s = ALG[showWho].sH[playT]; label = ANAME[showWho]; }
+    barsHost.innerHTML = '';
+    var hb = LT.h('div', { class: 'hbars', style: { gridTemplateColumns: '118px 1fr 78px' } });
+    for (var i = 0; i < 4; i++) {
+      var n = c[i], est = n ? s[i] / n : null;
+      hb.appendChild(LT.h('div', { class: 'hb' },
+        LT.h('span', { title: 'true mean ' + MU[i] }, 'arm ' + (i + 1) + (i === BEST ? ' ★' : '') + ' · true ' + MU[i].toFixed(2)),
+        LT.h('i', { style: { width: (est == null ? 0 : est * 100).toFixed(1) + '%' } }),
+        LT.h('b', null, (est == null ? '—' : est.toFixed(2)) + '·' + n)));
+    }
+    barsHost.appendChild(LT.h('div', { class: 'small muted', style: { marginBottom: '2px' }, html: 'Now viewing: the empirical estimates of <b>' + label + '</b> (★ = the true optimal arm; right = estimate·count)' }));
+    barsHost.appendChild(hb);
+    readout.innerHTML = '300-step cumulative regret: ε-greedy <b>' + ALG[0].reg[T].toFixed(1) + '</b> · UCB <b>' + ALG[1].reg[T].toFixed(1) + '</b> · Thompson <b>' + ALG[2].reg[T].toFixed(1) + '</b>.' +
+        '<br>You pulled <b>' + userN + '</b> times, cumulative regret <b>' + userReg[userN].toFixed(1) + '</b>.' + (lastMsg ? ' ' + lastMsg : '') +
+        '<br><span style="color:var(--text-3)">Regret is computed from the true means (not the rewards you saw), so the three lines are comparable.</span>';
+  }
+  ch.setRedraw(function () { drawChart(); drawBars(); });
+});
+
+/* ============ w2 Contextual bandit ============ */
+LT.widget('w2', function (root) {
+  var body = root.querySelector('.w-body');
+  var CTX = ['Write code', 'Write copy', 'Answer a factual question'];
+  var ARMS = ['Generic long answer', 'Concise direct answer', 'Step-by-step reasoning', 'Answer with citations'];
+  var REW = [
+    [0.45, 0.55, 0.82, 0.40],
+    [0.66, 0.52, 0.38, 0.35],
+    [0.62, 0.48, 0.44, 0.85]
+  ];
+  var mode = 1;
+  var seg = LT.seg(['Ignore context (global optimum)', 'Pick per context'], { onchange: function (v, i) { mode = i; render(); } });
+  body.appendChild(seg.el);
+  var host = LT.h('div', { style: { marginTop: '10px' } }); body.appendChild(host);
+  var readout = LT.h('div', { class: 'small muted', style: { marginTop: '8px', lineHeight: '1.75' } });
+  body.appendChild(readout);
+  function render() {
+    var globalBest = 0, gb = -1;
+    for (var a = 0; a < 4; a++) {
+      var avg = (REW[0][a] + REW[1][a] + REW[2][a]) / 3;
+      if (avg > gb) { gb = avg; globalBest = a; }
+    }
+    var rows = '', sumR = 0, sumBest = 0;
+    for (var c = 0; c < 3; c++) {
+      var best = 0, bv = -1;
+      for (var a2 = 0; a2 < 4; a2++) if (REW[c][a2] > bv) { bv = REW[c][a2]; best = a2; }
+      var pick = mode === 0 ? globalBest : best;
+      var r = REW[c][pick];
+      sumR += r; sumBest += bv;
+      rows += '<tr><td>' + CTX[c] + '</td><td>' + ARMS[pick] + '</td><td class="num">' + r.toFixed(2) + '</td><td class="num">' + (bv - r).toFixed(2) + '</td></tr>';
+    }
+    host.innerHTML = '<table class="tbl"><tr><th>Context</th><th>Chosen action</th><th class="num">Payoff</th><th class="num">Regret</th></tr>' + rows + '</table>';
+    readout.innerHTML = 'Current mode: <b>' + (mode === 0 ? 'global optimum (ignoring context)' : 'per-context optimum') + '</b>, average payoff per round <b>' + (sumR / 3).toFixed(3) + '</b>, ' +
+        'average regret per round <b style="color:' + (sumR / 3 < sumBest / 3 ? 'var(--warn)' : 'var(--ok)') + '">' + ((sumBest - sumR) / 3).toFixed(3) + '</b>.' +
+        (mode === 0 ? '<br>There is only one global answer, so “write code” and “answer a factual question” are both forced to use an unsuitable action — that is the cost of ignoring context.' : '<br>Every scenario gets its own optimal action and regret drops to zero. A real system does not know this table; it can only learn from data “which context goes with which action”.');
+  }
+  render();
+});
+
+/* ============ w3 Exploration-strategy cards ============ */
+LT.flip('w3', [
+  { f: 'ε-greedy', b: 'Pick the current best with 1−ε, try randomly with ε. The simplest to implement; a fixed ε keeps paying a “randomness tax”, regret grows linearly, so ε must decay with the round count.' },
+  { f: 'Optimistic initialization', b: 'Set the initial estimate higher than any real reward, so untried actions naturally look promising. Under deterministic rewards it guarantees every action is tried at least once, with no explicit exploration parameter.' },
+  { f: 'UCB (upper confidence bound)', b: 'Pick the action with the largest “mean + confidence radius”. The mean is the known good, the radius the unknown possibility; the radius shrinks as visits increase and exploration converges on its own.' },
+  { f: 'Thompson sampling', b: 'Maintain a posterior per action, draw one sample from each posterior, and pick the largest. Choosing by the probability that “it is the best” balances exploration and exploitation naturally.' },
+  { f: 'Contextual bandit', b: 'Payoff depends on both “the action” and “the scenario”. Recommendation, ads, and retrieval are all this: the same action’s optimality is entirely different under different queries.' },
+  { f: 'Temperature / entropy', b: 'An LLM’s exploration knob. Temperature flattens the distribution, an entropy bonus encourages uncertainty; but randomness is not directed exploration, and too much breaks format and factuality.' }
+]);
+
+/* ============ Self-check ============ */
+LT.quiz('q1', {
+  questions: [
+    { q: 'Why does UCB use “mean + confidence radius” rather than “mean − confidence radius”?', opts: ['the plus sign computes faster', 'the upper bound represents “how good this action might be”; only by looking at uncertainty optimistically will you try actions with potential', 'a minus sign would turn rewards negative'], a: 1,
+        why: 'UCB’s logic is “optimism in the face of uncertainty”: an action with few samples may have a true mean far above the current estimate, and the upper bound is exactly that possibility. Taking the largest upper bound means prioritizing actions that “may be undervalued”. A minus sign would penalize uncertain actions and exploration would vanish.' },
+    { q: 'With ε-greedy at a fixed ε=0.1, roughly how does regret grow with T?', opts: ['logarithmically, because it is learning', 'linearly, because about 10% of the time is always spent pulling randomly', 'it is constant and does not grow'], a: 1,
+        why: 'A fixed ε means every round has a 10% chance of being fully random; this exploration does not shrink with experience and the number of wrong pulls is proportional to T, so regret grows linearly. To make regret logarithmic you need ε to decay with the round count, or switch to UCB/Thompson.' },
+    { q: 'What is the most typical symptom of “insufficient exploration” during RLHF training?', opts: ['the reward never rises', 'the policy converges onto a few safe phrasings, with highly homogeneous answers to the same question (diversity collapse)', 'the KL distance becomes 0'], a: 1,
+        why: 'When temperature is low, the KL constraint tight, and rollouts not diverse enough, the policy only makes tiny adjustments near the reference model and quickly locks onto a few high-scoring phrasings. The symptoms are homogeneous output and narrowing coverage. The fix is usually more rollout diversity, looser KL, or an entropy/diversity bonus — not simply a higher temperature.' }
+  ]
+});
+</script>
+</body>
+</html>

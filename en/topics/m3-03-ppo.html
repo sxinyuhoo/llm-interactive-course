@@ -1,0 +1,292 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PPO · LLM Interactive Course</title>
+<script>try{if(localStorage.getItem('lt.theme')==='light')document.documentElement.dataset.theme='light'}catch(e){}</script>
+<link rel="stylesheet" href="../../assets/katex/katex.min.css">
+<link rel="stylesheet" href="../../assets/course.css">
+</head>
+<body data-topic="m3-03" data-module="3">
+<div class="lt-shell">
+  <aside class="lt-sidebar" id="lt-sidebar"></aside>
+  <div class="lt-sidebar-scrim" id="lt-scrim"></div>
+  <main class="lt-main">
+    <header class="lt-topbar" id="lt-topbar"></header>
+    <div class="lt-body">
+      <article class="lt-article" id="lt-article">
+
+        <div class="hero">
+          <div class="hero-band">
+            <div class="hero-kicker">Module 3 · Alignment / RLHF · Lesson 20</div>
+            <h1>PPO: RLHF’s Workhorse Algorithm</h1>
+            <div class="hero-sub">Small steps, many updates, don’t drift — walking the tightrope between “dare to update” and “don’t blow up.”</div>
+            <div class="hero-en">Proximal Policy Optimization · the algorithm that trained InstructGPT and the first ChatGPT</div>
+          </div>
+          <div class="hero-body">
+            <div class="co co-intuition"><span class="co-tag">In a nutshell</span><p>Policy gradients “blow up the moment one step goes crooked.” PPO’s countermeasure is dead simple: <strong>clip the rate of change of each action’s probability to within ±20%</strong> — a good action gets bumped up at most by two-tenths, a bad one pushed down at most by two-tenths; want more? Too bad.</p></div>
+            <div class="co co-note"><span class="co-tag">Prerequisites</span><p><a href="m2-05-pg.html">“Policy Gradients”</a> (advantage, variance) + <a href="m3-02-rlhf.html">“RLHF: The Three-Stage Recipe”</a> (the KL spring). This lesson is where those two threads meet.</p></div>
+            <div class="co co-analogy"><span class="co-tag">Think of it like</span><p>Setting a “one-day rebalancing cap” for an investment advisor: he may rebalance after watching a full day of the market (multiple updates per batch of data), but no single stock’s position may move more than ±20% in a day — one misjudged day won’t blow up the account.</p></div>
+          </div>
+        </div>
+
+        <h2>Recap of the problem: one big move, or ten thousand small ones?</h2>
+        <p>Policy gradients (REINFORCE) use one batch of data for exactly one update: collect a batch of trajectories → compute the gradient → update → <strong>the data is discarded, resample</strong>. That’s “one move” — extremely sample-inefficient. But if you <b>update multiple times on the same batch</b>, the policy quickly gets too far from “the self it was when the data arrived”: the gradient was computed with the old policy and no longer holds on the new one (importance-sampling bias), and forcing more updates makes it blow up.</p>
+        <p>PPO (Schulman et al., 2017) answers with “small steps, many updates”: reuse the same batch of rollouts for several rounds of updates, but each round checks the step size <strong>against the old policy</strong> — using the probability ratio \( r_t(\theta)=\dfrac{\pi_\theta(a_t\mid s_t)}{\pi_{\theta_{\mathrm{old}}}(a_t\mid s_t)} \) to measure “how many times this action’s probability changed,” then clipping it.</p>
+
+        <h2>The core device: probability ratio and clipping</h2>
+        \[ \mathcal{L}^{\mathrm{clip}}(\theta)=\mathbb{E}_t\Bigl[\min\bigl(r_t(\theta)A_t,\ \mathrm{clip}(r_t(\theta),\,1-\epsilon,\,1+\epsilon)\,A_t\bigr)\Bigr] \]
+        <p>How to read it: take the smaller of two candidates — one is “the raw payoff without clipping,” the other is “clamp the probability ratio into \( [1-\epsilon, 1+\epsilon] \) first, then compute the payoff.” The effect of the min:</p>
+        <ul>
+          <li><strong>Advantage \( A&gt;0 \) (a good action)</strong>: we want to raise its probability. The payoff grows with \( r \) — but once \( r&gt;1+\epsilon \), the clipped term becomes a constant, the min picks the constant, and <strong>the gradient goes to 0</strong>: no more pushing.</li>
+          <li><strong>Advantage \( A&lt;0 \) (a bad action)</strong>: we want to lower its probability. Below \( r&lt;1-\epsilon \) it too is cut off, and the pressing stops.</li>
+          <li><strong>Within \( [1-\epsilon,1+\epsilon] \)</strong>: normal update, the gradient applies as usual.</li>
+        </ul>
+        <div class="co co-note"><span class="co-tag">A counter-intuitive point</span><p>The clip acts <b>asymmetrically</b>: it only cuts off in the “want more” direction (good actions getting bumped further / bad actions getting squeezed further), but the reverse direction stays open — if a good action’s probability got dragged down by some other update, PPO doesn’t stop it from coming back. This is why it’s “conservative but not frozen.”</p></div>
+        <p>Pull three knobs yourself: the ratio \( r \), the advantage \( A \), and the clipping window \( \epsilon \) — and watch when the objective and the gradient switch off:</p>
+
+        <div class="widget" id="w1">
+          <div class="w-head"><span class="w-label">Interactive · Clipped-objective lab</span><span class="w-note">Drag the 3 sliders · solid = clipped, dashed = unclipped</span></div>
+          <div class="w-body"></div>
+          <div class="w-foot">How to read: <b>watch where the “switch-off zone” sits</b> — when the solid line flattens, that side has been stopped by the clip; the four case boxes below highlight the current state live.</div>
+        </div>
+
+        <details class="reveal">
+          <summary>Take a guess: if ε is tuned up from 0.2 (say to 0.5) or down (to 0.05), what happens in each case?</summary>
+          <p>Large ε: a single step may go farther and the data gets squeezed harder, but each step is riskier — training easily oscillates or even collapses. Small ε: steps are tiny and stable, but fewer effective updates per batch, so learning slows. The default of 0.2 is the “sweet spot” many experiments converged on: <strong>reuse data for 2-4 rounds without losing control</strong>.</p>
+        </details>
+
+        <h2>The full objective: the clipped term is only one of three pieces</h2>
+        <p>The objective PPO actually minimizes is “negative payoff + value error − entropy bonus”:</p>
+        \[ \mathcal{L}=\underbrace{-\mathcal{L}^{\mathrm{clip}}}_{\text{policy term}}+\ c_1\underbrace{\bigl(V_\phi(s_t)-\hat R_t\bigr)^2}_{\text{critic regression}}+\ c_2\underbrace{\bigl[-\mathcal{H}(\pi_\theta)\bigr]}_{\text{entropy bonus}} \]
+        <p>Each piece has its job: the policy term does the main attack; the critic term trains the value network that “guesses the remaining value” (advantage computation relies on it); the entropy term keeps exploration alive, preventing the policy from locking onto one action too early. In RLHF you add one more term, “the KL penalty against the reference model” (see <a href="m3-02-rlhf.html">“RLHF”</a>).</p>
+        <div class="co co-math"><span class="co-tag">The math (skippable)</span><p>The PPO family actually has two variants: <b>PPO-Clip</b> (the star of this lesson, clipping the probability ratio directly) and PPO-Penalty (putting KL into the loss as a soft constraint). Mainstream RLHF implementations go with Clip; the KL then enters the reward separately as a “per-token penalty.” Don’t get tangled up by the two notations in two tutorials: <b>they’re both PPO</b>, the only difference is “how the constraint is added.”</p></div>
+
+        <h2>The full arc of one RLHF-PPO iteration</h2>
+        <p>Take the three-stage flow from last lesson down to the granularity of “one iteration” and walk the loop you’d see in a real training log:</p>
+
+        <div class="widget" id="w2">
+          <div class="w-head"><span class="w-label">Interactive · Anatomy of one iteration</span><span class="w-note">Click “Next” to step through</span></div>
+          <div class="w-body"></div>
+          <div class="w-foot">How to read: <b>each step has an observable you can monitor</b> (reward score, KL, clip fraction) — when training turns unhealthy, the anomaly surfaces first in one of these observables.</div>
+        </div>
+
+        <h2>Where the advantage comes from: a rule of thumb for GAE</h2>
+        <p>PPO needs an advantage \( A_t \) at every position on every trajectory — “how much better this token is than average.” The most accurate algorithm is GAE (Generalized Advantage Estimation): sum the TD errors \( \delta_t = r_t+\gamma V_{t+1}-V_t \) over several steps with \( (\gamma\lambda) \) decay:</p>
+        \[ A_t^{\mathrm{GAE}}=\sum_{l\ge 0}(\gamma\lambda)^l\,\delta_{t+l} \]
+        <p>The knob \( \lambda \) interpolates between the two extremes: \( \lambda=0 \) looks one step ahead (high bias, low variance), \( \lambda=1 \) becomes the full Monte-Carlo return (unbiased, high variance). RLHF practice commonly uses \( \lambda\approx0.95 \). Compute a small trajectory yourself:</p>
+
+        <div class="widget" id="w3">
+          <div class="w-head"><span class="w-label">Interactive · GAE calculator</span><span class="w-note">Drag γ, λ · the table recomputes live</span></div>
+          <div class="w-body"></div>
+          <div class="w-foot">How to read: <b>watch the first-step advantage A₀ slide with λ from “one-step TD” toward “whole-sequence return”</b>; the δ column is the error signal the critic must learn.</div>
+        </div>
+
+        <h2>Four models co-resident in memory: the cost truth of PPO</h2>
+        <p>RLHF-PPO is expensive not in the algorithm but in <b>residency</b>: during training four models are alive at once — the policy (updated), the reference (only computes KL, untouched), the reward model (scores, untouched), and the critic (updated). The popularity of newer methods like DPO/GRPO is largely about cutting this bill:</p>
+
+        <div class="widget" id="w4">
+          <div class="w-head"><span class="w-label">Interactive · Memory-bill comparison</span><span class="w-note">Switch recipes to see the breakdown</span></div>
+          <div class="w-body"></div>
+          <div class="w-foot">How to read: <b>the reference and reward models aren’t trained, but must be forward-capable</b>; the critic is a second, full-size model — this is why “removing the critic” is so tempting in engineering.</div>
+        </div>
+
+        <h2>In production: hyperparameters and a diagnostic checklist</h2>
+        <table class="tbl">
+          <tr><th>Parameter</th><th>Common value</th><th>Role and pitfalls</th></tr>
+          <tr><td>clip range ε</td><td>0.2 (0.1-0.3)</td><td>Smaller is stabler but learns slower; don’t double up tightness with the “KL penalty”</td></tr>
+          <tr><td>KL coefficient β</td><td>0.01-0.1 (can be adaptive)</td><td>The adaptive version is more common: high KL → add penalty, low KL → reduce it</td></tr>
+          <tr><td>Batch size / minibatch</td><td>rollout 512-4096 items; minibatch 64</td><td>Update 1-4 epochs per batch; more than that drifts noticeably</td></tr>
+          <tr><td>Advantage normalization</td><td>Standardize within the batch</td><td>Skip it and the step size drifts with the reward scale</td></tr>
+          <tr><td>critic learning rate</td><td>1-10× the policy’s</td><td>If the critic can’t keep up, the advantage is pure noise</td></tr>
+        </table>
+        <div class="co co-prod"><span class="co-tag">In production</span><p>Watch four numbers in the training log: <b>average reward</b> (should rise), <b>KL</b> (should stay flat, don’t let it burst), <b>clip fraction</b> (0.1-0.3 is healthy; near 0 for long = update capacity wasted; persistently high = steps too big), <b>critic loss</b> (should converge, not creep up). Standard handling when KL bursts: roll back a checkpoint, raise the KL penalty, halve the learning rate, then continue.</p></div>
+        <div class="co co-pitfall"><span class="co-tag">Common pitfall</span><p>Reward rising but human spot-checks getting worse? The “proxy reward” is being over-optimized (reward hacking) — you need human spot-checks, a stronger KL constraint, or a better reward model. <b>A good metric ≠ a good product — the number-one lesson of RLHF.</b></p></div>
+
+        <div class="recap">
+          <h3>Key takeaways</h3>
+          <ul>
+            <li>PPO = policy gradients + probability-ratio clipping: multiple updates per batch, but each action’s rate of probability change is pinned to ±ε.</li>
+            <li>The min structure of the objective: the “want more” direction gets stopped (gradient 0), the reverse stays open — conservative but not frozen.</li>
+            <li>Full objective = negative clipped payoff + critic regression + entropy bonus (RLHF adds a KL penalty on top).</li>
+            <li>Advantage via GAE: the γλ-decayed sum of δ; λ∈[0,1] interpolates between bias and variance, commonly 0.95.</li>
+            <li>The core cost is four models co-resident in memory — the engineering motivation behind DPO/GRPO and the like.</li>
+            <li>The four-part diagnostic kit: reward, KL, clip fraction, critic loss.</li>
+          </ul>
+        </div>
+
+        <div class="quiz" id="q1">
+          <div class="w-head"><span class="w-label">Self-check · 3 questions</span></div>
+          <div class="w-body"></div>
+        </div>
+
+      </article>
+      <aside class="lt-toc" id="lt-toc"></aside>
+    </div>
+    <nav class="lt-pager" id="lt-pager"></nav>
+  </main>
+</div>
+<script src="../../assets/katex/katex.min.js"></script>
+<script src="../../assets/katex/auto-render.min.js"></script>
+<script src="../../assets/course.js"></script>
+<script>
+/* ============ w1 clipped-objective lab ============ */
+LT.widget('w1', function (root) {
+  var body = root.querySelector('.w-body');
+  var eps = 0.2, A = 1.0, rCur = 1.2;
+  var sEps = LT.range({ label: 'Clipping window ε', min: 0.05, max: 0.4, step: 0.01, value: 0.2, fmt: function (v) { return v.toFixed(2); }, oninput: function (v) { eps = v; draw(); } });
+  var sA = LT.range({ label: 'Advantage A', min: -1, max: 1, step: 0.05, value: 1, fmt: function (v) { return v.toFixed(2); }, oninput: function (v) { A = v; draw(); } });
+  var sR = LT.range({ label: 'Current probability ratio r', min: 0, max: 2, step: 0.01, value: 1.2, fmt: function (v) { return v.toFixed(2); }, oninput: function (v) { rCur = v; draw(); } });
+  body.appendChild(sEps.el); body.appendChild(sA.el); body.appendChild(sR.el);
+  var cases = LT.h('div', { class: 'cardgrid', style: { marginTop: '6px', gridTemplateColumns: 'repeat(2, minmax(0,1fr))' } }); body.appendChild(cases);
+  var caseBoxes = [];
+  [['A>0, r<1−ε', 'Good action but pushed down → corrected upward normally'], ['A>0, r>1+ε', 'Good action already bumped enough → stopped'],
+   ['A<0, r>1+ε', 'Bad action but pushed up → pressed down normally'], ['A<0, r<1−ε', 'Bad action already squeezed enough → stopped']].forEach(function (c) {
+    var card = LT.h('div', { class: 'card', style: { padding: '10px 12px' } }, LT.h('h4', { style: { fontSize: '13px', margin: '0 0 3px' } }, c[0]), LT.h('p', { style: { fontSize: '12px' } }, c[1]));
+    caseBoxes.push(card); cases.appendChild(card);
+  });
+  var readout = LT.h('div', { class: 'small', style: { marginTop: '8px' } }); body.appendChild(readout);
+  var chartHost = LT.h('div'); body.insertBefore(chartHost, sEps.el);
+  var ch = LT.chart(chartHost, { h: 250, xr: [0, 2], yr: [-2.15, 2.15], xlabel: 'Probability ratio r = π_new/π_old', ylabel: 'Objective term' });
+  function objClip(r) { var c = LT.clamp(r, 1 - eps, 1 + eps); return Math.min(r * A, c * A); }
+  function objRaw(r) { return r * A; }
+  function draw() {
+    ch.clear(); ch.axes({ xticks: 4, yticks: 4 });
+    // Clipping-window background
+    ch.bars([{ x0: 1 - eps, x1: 1 + eps, v: 2.12, color: LT.C.green, alpha: .07 }, { x0: 1 - eps, x1: 1 + eps, v: -2.12, color: LT.C.green, alpha: .07 }]);
+    var raw = [], clip = [];
+    for (var r = 0; r <= 2.0001; r += 0.02) { raw.push([r, objRaw(r)]); clip.push([r, objClip(r)]); }
+    ch.line(raw, { color: LT.C.slate, width: 1.5, dash: [5, 4], alpha: .85 });
+    ch.line(clip, { color: LT.C.blue, width: 2.6 });
+    ch.text(1.78, objRaw(1.78), 'Unclipped (dashed)', { color: LT.C.slate, align: 'right', dx: -4, dy: A >= 0 ? 16 : -8 });
+    ch.text(1.78, objClip(1.78), 'Clipped (solid)', { color: LT.C.blue, align: 'right', dx: -4, dy: A >= 0 ? -8 : 16 });
+    ch.dot(rCur, objClip(rCur), { color: LT.C.amber, r: 5, ring: '#fff' });
+    ch.vline(1 - eps, { dash: [3, 3], color: LT.C.green }); ch.vline(1 + eps, { dash: [3, 3], color: LT.C.green });
+    ch.hline(0, { color: LT.cssvar('--border'), width: 1 });
+    var gradOn, label;
+    if (A > 0.02) {
+      if (rCur > 1 + eps) { gradOn = false; label = 'Stopped (gradient = 0): the good action can’t be bumped further'; }
+      else { gradOn = true; label = 'Gradient open: still correcting in A’s direction'; }
+    } else if (A < -0.02) {
+      if (rCur < 1 - eps) { gradOn = false; label = 'Stopped (gradient = 0): the bad action can’t be pressed further'; }
+      else { gradOn = true; label = 'Gradient open: still pressing down'; }
+    } else { gradOn = false; label = 'A≈0: the action has no good/bad lean, the gradient is near 0 anyway'; }
+    // Highlight the four cases
+    var active = -1;
+    if (A > 0.02 && rCur < 1 - eps) active = 0; else if (A > 0.02 && rCur > 1 + eps) active = 1;
+    else if (A < -0.02 && rCur > 1 + eps) active = 2; else if (A < -0.02 && rCur < 1 - eps) active = 3;
+    caseBoxes.forEach(function (c, i) {
+      c.style.borderColor = i === active ? 'var(--hue)' : 'var(--border)';
+      c.style.background = i === active ? 'color-mix(in srgb, var(--hue) 12%, transparent)' : '';
+    });
+    readout.innerHTML = 'Current: r = <span class="mono">' + rCur.toFixed(2) + '</span>, A = <span class="mono">' + A.toFixed(2) + '</span>, ε = <span class="mono">' + eps.toFixed(2) + '</span> → ' +
+      '<b style="color:' + (gradOn ? 'var(--ok)' : 'var(--bad)') + '">' + label + '</b>';
+  }
+  ch.setRedraw(draw);
+});
+
+/* ============ w2 anatomy of one iteration ============ */
+(function () {
+  function flow(list) {
+    return list.map(function (x, i) { return (i ? '<span class="muted"> → </span>' : '') + '<span class="pill">' + x + '</span>'; }).join('');
+  }
+  LT.stepper('w2', {
+    steps: [
+      { label: '① Sample a batch of prompts', html: '<p>Randomly draw a batch of prompts from the instruction pool (say 512). The diversity of the data decides “how much of the world” this update has seen.</p><p class="mono small">' + flow(['prompt ×512', 'π_old on standby']) + '</p>' },
+      { label: '② Generate rollouts with the old policy', render: function (st) { st.innerHTML = '<p>Generate an answer for each prompt with the current policy (frozen here as π_old). Sampling temperature is slightly above 0 — RLHF needs diversity to explore.</p><p class="small muted">Output: 512 records of (prompt, response, logprob_old).</p>'; } },
+      { label: '③ Score: reward model + KL penalty', render: function (st) { st.innerHTML = '<p>Feed each answer to the reward model for a total score r; then subtract the per-token KL penalty \\( \\beta\\cdot\\log(\\pi/\\pi_{\\mathrm{ref}}) \\) to keep it from drifting too far from the reference model.</p><p class="mono small">' + flow(['reward model r', '−β·KL', '= actual return']) + '</p>'; } },
+      { label: '④ Compute advantages (GAE)', render: function (st) { st.innerHTML = '<p>The critic gives a value estimate at each step; GAE sums the TD errors into the advantage A_t; normalize within the batch to keep the step size from drifting with the reward scale.</p><p class="small muted">Every quantity in this step is computed from π_old’s records — the freeze point is fixed.</p>'; } },
+      { label: '⑤ Minibatch, multi-round update (clip active)', render: function (st) { st.innerHTML = '<p>Slice the 512 items into minibatches and run 1-4 epochs: each round recompute the probability ratio r_t with the current π_θ; samples stopped by the clip “stop contributing gradient,” the rest proceed as usual.</p><p class="small muted">Observable: clip fraction — the share of stopped samples (healthy range 0.1-0.3).</p>'; } },
+      { label: '⑥ Guardrail check, on to the next round', render: function (st) { st.innerHTML = '<p>Check whether KL is steady and the reward rises healthily; if all normal, π_old ← π_θ and return to ①. If abnormal, trigger a rollback or add penalty — training is “closed-loop control,” not one-shot.</p><p class="mono small">' + flow(['check KL', 'rolling update', 'back to ①']) + '</p>'; } }
+    ]
+  });
+})();
+
+/* ============ w3 GAE calculator ============ */
+LT.widget('w3', function (root) {
+  var body = root.querySelector('.w-body');
+  var REW = [0, 0, 0, 1, 0];        // rewards at t=0..3, t=4 terminal
+  var VAL = [0.30, 0.45, 0.60, 0.80, 0]; // V(s_t), V(s_4)=0 (terminal)
+  var gamma = 0.99, lam = 0.95;
+  var sG = LT.range({ label: 'Discount γ', min: 0.8, max: 1, step: 0.01, value: 0.99, fmt: function (v) { return v.toFixed(2); }, oninput: function (v) { gamma = v; calc(); } });
+  var sL = LT.range({ label: 'GAE λ', min: 0, max: 1, step: 0.05, value: 0.95, fmt: function (v) { return v.toFixed(2); }, oninput: function (v) { lam = v; calc(); } });
+  body.appendChild(sG.el); body.appendChild(sL.el);
+  var host = LT.h('div'); body.appendChild(host);
+  var readout = LT.h('div', { class: 'small muted', style: { marginTop: '8px' } }); body.appendChild(readout);
+  function calc() {
+    var T = 4, delta = [], adv = new Array(T).fill(0);
+    for (var t = 0; t < T; t++) delta.push(REW[t] + gamma * VAL[t + 1] - VAL[t]);
+    for (var t2 = T - 1; t2 >= 0; t2--) {
+      var s = 0, w = 1;
+      for (var l = 0; t2 + l < T; l++) { s += w * delta[t2 + l]; w *= gamma * lam; }
+      adv[t2] = s;
+    }
+    var html = '<table class="tbl"><tr><th>Step t</th><th class="num">Reward r</th><th class="num">V(sₜ)</th><th class="num">δₜ = r+γV′−V</th><th class="num">Advantage Aₜ</th></tr>';
+    for (var i = 0; i < T; i++) {
+      html += '<tr><td>' + i + '</td><td class="num">' + REW[i].toFixed(2) + '</td><td class="num">' + VAL[i].toFixed(2) + '</td><td class="num">' + delta[i].toFixed(3) + '</td><td class="num"><b>' + adv[i].toFixed(3) + '</b></td></tr>';
+    }
+    html += '</table>';
+    host.innerHTML = html;
+    var mc = 0; // full-trajectory return (a rough comparison apart from γ discounting)
+    for (var t3 = 0; t3 < T; t3++) mc += Math.pow(gamma, t3) * REW[t3];
+    readout.innerHTML = 'A₀ = <b style="color:var(--hue)">' + adv[0].toFixed(3) + '</b> ｜ λ→0: trust only one step (=δ₀), high bias, low variance; λ→1: close to the whole-sequence return (≈' + (mc - VAL[0]).toFixed(3) + ' counting from −V₀), unbiased but high variance. RLHF commonly uses the 0.95 compromise.';
+  }
+  calc();
+});
+
+/* ============ w4 memory-bill comparison ============ */
+LT.widget('w4', function (root) {
+  var body = root.querySelector('.w-body');
+  // Basis: 7B model, fp16 weights + AdamW training state (illustrative magnitudes: weights 14G, gradients 14G, optimizer 56G, activations roughly included)
+  var MODEL_W = 14, OPT = 56, GRAD = 14, ACT = 6; // GB
+  var modes = [
+    { name: 'PPO (all four models)', items: [
+      { k: 'Policy π (training)', v: MODEL_W + OPT + GRAD + ACT },
+      { k: 'Reference π_ref (forward only)', v: MODEL_W },
+      { k: 'Reward model RM (forward only)', v: MODEL_W },
+      { k: 'critic V (training)', v: MODEL_W + OPT + GRAD }
+    ]},
+    { name: 'PPO without critic → GRPO-style', items: [
+      { k: 'Policy π (training)', v: MODEL_W + OPT + GRAD + ACT },
+      { k: 'Reference π_ref (forward only)', v: MODEL_W },
+      { k: 'Reward model RM (forward only)', v: MODEL_W }
+    ]},
+    { name: 'DPO (two models)', items: [
+      { k: 'Policy π (training)', v: MODEL_W + OPT + GRAD + ACT },
+      { k: 'Reference π_ref (forward only)', v: MODEL_W }
+    ]}
+  ];
+  var seg = LT.seg(modes.map(function (m) { return m.name.split('（')[0]; }), { onchange: function (v, i) { show(i); } });
+  body.appendChild(seg.el);
+  var host = LT.h('div', { style: { marginTop: '10px' } }); body.appendChild(host);
+  var full = modes[0].items.reduce(function (a, b) { return a + b.v; }, 0);
+  function show(i) {
+    var m = modes[i], tot = m.items.reduce(function (a, b) { return a + b.v; }, 0);
+    host.innerHTML = '';
+    var hb = LT.h('div', { class: 'hbars' });
+    m.items.forEach(function (it) {
+      hb.appendChild(LT.h('div', { class: 'hb' },
+        LT.h('span', { class: 'small' }, it.k),
+        LT.h('i', { style: { width: (it.v / full * 100).toFixed(1) + '%' } }),
+        LT.h('b', null, it.v + ' GB')));
+    });
+    host.appendChild(hb);
+    host.appendChild(LT.h('p', { class: 'small', style: { margin: '8px 0 0' } }, 'This recipe totals ≈ <b style="color:var(--hue)">' + tot + ' GB</b>' +
+      (tot < full ? ', saving <b>' + (full - tot) + ' GB (' + Math.round((1 - tot / full) * 100) + '%)</b> over the four-model recipe' : '') + '.'));
+  }
+  show(0);
+});
+
+/* ============ Self-check ============ */
+LT.quiz('q1', { questions: [
+  { q: 'With advantage A>0 (a good action), under what condition is this sample’s gradient stopped by the clip?', opts: ['r < 1−ε', 'r > 1+ε', 'Any r — as long as A>0 it’s stopped'], a: 1,
+    why: 'A>0 wants to raise the probability (push r up). Once r exceeds 1+ε, the clipped term becomes a constant and the min picks the constant — the objective’s gradient with respect to r is 0, and pushing more yields nothing. The reverse direction (r pushed down) isn’t stopped; that’s the asymmetric design.' },
+  { q: 'In RLHF-PPO, why doesn’t the reference model π_ref take part in training?', opts: ['The reference model is too big to train', 'It’s only the KL penalty’s “anchor”; freezing it is what gives a stable distance measure', 'It’s only used at inference'], a: 1,
+    why: 'KL(π‖π_ref) measures “the distance drifted from the start.” The frame of reference must be frozen, or the distance is meaningless — just as “displacement” needs a fixed origin.' },
+  { q: 'In the training log, clip fraction sits near 0 for a long time — most likely it means?', opts: ['Training is extremely healthy', 'Update capacity is being wasted: the policy almost always stays inside the clipping window; maybe ε is too wide or the learning rate too small', 'The reward is hacked'], a: 1,
+    why: 'The healthy range of clip fraction is about 0.1-0.3: it says “most samples normal, a few stopped.” Trending to 0 over time means the clip almost never fires — too much update budget going unspent.' }
+]});
+</script>
+</body>
+</html>

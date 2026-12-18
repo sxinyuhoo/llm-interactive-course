@@ -1,0 +1,395 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Policy Gradient · LLM Interactive Course</title>
+<script>try{if(localStorage.getItem('lt.theme')==='light')document.documentElement.dataset.theme='light'}catch(e){}</script>
+<link rel="stylesheet" href="../../assets/katex/katex.min.css">
+<link rel="stylesheet" href="../../assets/course.css">
+</head>
+<body data-topic="m2-05" data-module="2">
+<div class="lt-shell">
+  <aside class="lt-sidebar" id="lt-sidebar"></aside>
+  <div class="lt-sidebar-scrim" id="lt-scrim"></div>
+  <main class="lt-main">
+    <header class="lt-topbar" id="lt-topbar"></header>
+    <div class="lt-body">
+      <article class="lt-article" id="lt-article">
+
+        <div class="hero">
+          <div class="hero-band">
+            <div class="hero-kicker">Module 2 · RL Foundations · Lesson 17</div>
+            <h1>Policy Gradient</h1>
+            <div class="hero-sub">Learn no value; turn the policy’s knobs directly: make high-return actions more likely next time.</div>
+            <div class="hero-en">Policy Gradient · the log trick, REINFORCE, baselines, and entropy regularization</div>
+          </div>
+          <div class="hero-body">
+            <div class="co co-intuition"><span class="co-tag">In a nutshell</span><p>Value methods first compute “how much each action is worth”, then pick by value; the policy gradient skips the valuation and <strong>tunes the policy parameters directly: the higher a trajectory scores, the more every action along it is nudged up in probability</strong>.</p></div>
+            <div class="co co-note"><span class="co-tag">Prerequisites</span><p>The trajectory and return from <a href="m2-01-rl.html">“Reinforcement Learning Overview”</a>, and the TD error from <a href="m2-04-qlearn.html">“Q-Learning”</a>. This lesson is the direct ancestor of PPO/GRPO in RLHF.</p></div>
+            <div class="co co-analogy"><span class="co-tag">Think of it like</span><p>Tuning a radio: you do not know the internal circuit (the environment model), you can only turn the knobs (the policy parameters) and listen for clarity (the return). <strong>The policy gradient is “whichever direction you turn made the sound louder, keep turning a little more that way”</strong> — except the “sound” is a noisy average score.</p></div>
+          </div>
+        </div>
+
+        <h2>1. You cannot differentiate through the reward — now what?</h2>
+        <p>Supervised learning’s gradient comes from the loss function: the difference between prediction and label can be differentiated directly with respect to the parameters. RL has no such chain — the reward is given by the environment after sampling, with the step “draw a discrete action from a probability distribution” in between. A lottery draw is not differentiable, and the gradient cannot flow back.</p>
+        <p>The policy gradient’s solution is not “make sampling differentiable” but <strong>swap in a differentiable quantity</strong>: do not take the derivative of “reward with respect to the parameters”, but the derivative of “<strong>the probability of the trajectory appearing</strong> with respect to the parameters”, then weight that probability by the return.</p>
+        <p>The goal is the expected return:</p>
+        \[ J(\theta)=\mathbb{E}_{\tau\sim\pi_\theta}\!\left[R(\tau)\right]=\sum_{\tau}P_\theta(\tau)R(\tau) \]
+        <p>A trajectory’s probability is the product of “the action probability at each step”: \( P_\theta(\tau)=\prod_t\pi_\theta(a_t\mid s_t) \). The environment transition probability \( P(s_{t+1}\mid s_t,a_t) \) is in there too, but it does not depend on \( \theta \) and vanishes under differentiation — this is exactly the source of “model-free”: <strong>you need not know the environment, only what choices you made</strong>.</p>
+
+        <h2>2. The log trick and the policy gradient theorem</h2>
+        <p>Differentiating \( P_\theta(\tau) \) gives \( \nabla P=P\nabla\log P \). This identity is the <strong>log-derivative trick</strong>; it turns “the derivative of a probability” into “probability × the derivative of the log”, so the expectation can be written as a sampling average:</p>
+        \[ \nabla_\theta J(\theta)=\mathbb{E}_{\tau\sim\pi_\theta}\!\left[R(\tau)\,\nabla_\theta\log P_\theta(\tau)\right] \]
+        <p>And \( \log P_\theta(\tau)=\sum_t\log\pi_\theta(a_t\mid s_t)+\text{constant} \), so:</p>
+        \[ \nabla_\theta J(\theta)=\mathbb{E}\!\left[\sum_t \nabla_\theta\log\pi_\theta(a_t\mid s_t)\;R(\tau)\right] \]
+        <p>This is the simplest form of the <strong>policy gradient theorem</strong>. It reads in one sentence: <strong>the higher this trajectory’s return, the harder you push up the log-probability of every action along it</strong>; a low return, the opposite.</p>
+        <p>Going one step further, replacing the whole-trajectory \( R(\tau) \) with “the return from step t onward \( G_t \)” is legitimate — because rewards before t have nothing to do with the actions after t. This gives the <strong>causality</strong> version: an action is only responsible for what happens after it. It does not change the expectation but sharply lowers the variance.</p>
+        <div class="co co-math"><span class="co-tag">Why it works</span><p>\( \nabla\log\pi_\theta(a\mid s) \) points in the parameter direction that “makes this action more likely”. Multiply by a positive advantage and the parameters move that way; multiply by a negative one and they move the other way. The return itself acts as the weight for “is this direction right”. The whole method needs no derivative of the reward, only the ability to compute “the log-probability of the chosen action”.</p></div>
+
+        <h2>3. REINFORCE and the baseline: driving down the variance</h2>
+        <p>The plainest implementation is REINFORCE: sample a whole trajectory and update the parameters using its return \( G_t \) as the weight:</p>
+        \[ \theta\leftarrow\theta+\alpha\sum_t G_t\,\nabla_\theta\log\pi_\theta(a_t\mid s_t) \]
+        <p>It is unbiased, but the variance is astonishingly large. The reason is intuitive: doing the same action in the same state, this time the return is 10 and next time 2 — the weights differ fivefold; a lucky sample overshoots the probability, an unlucky one pulls it back. The gradient estimate is like listening for direction in a storm.</p>
+        <p>The remedy is a <strong>baseline</strong>: subtract from the return a quantity \( b(s) \) that depends only on the state and not on the action:</p>
+        \[ \nabla J=\mathbb{E}\!\left[\nabla\log\pi_\theta(a\mid s)\,\bigl(G_t-b(s)\bigr)\right] \]
+        <p>Subtracting a baseline <strong>introduces no bias</strong>, because \( \mathbb{E}_{a\sim\pi}[\nabla\log\pi(a\mid s)]=\nabla\sum_a\pi(a\mid s)=0 \). But it turns “the absolute goodness of this action” into “how much better than average this action is” — the latter is the signal that really deserves rewarding. The most common baseline is the state value \( V(s) \), and subtracting it gives the <strong>advantage</strong> \( A=G-V \).</p>
+        <p>The experiment below plots 200 gradient estimates of the same policy. Toggle “with/without baseline” and watch the point cloud go from a broad scatter to a thin line:</p>
+
+        <div class="widget" id="w1">
+          <div class="w-head"><span class="w-label">Interactive · Baseline and gradient variance</span><span class="w-note">Drag p · toggle the baseline · resample with a fixed seed</span></div>
+          <div class="w-body"></div>
+          <div class="w-foot">How to read: <b>both rows’ means line up with the true gradient (unbiased), but the baseline row is clearly narrower</b>. The baseline does not change the direction, only “how large the jitter is” — the smaller the variance, the more steadily the same learning rate walks.</div>
+        </div>
+
+        <h2>4. Climbing a hill: can the policy gradient actually climb?</h2>
+        <p>Think of the policy as “a blob of probability over the action space”. Each step of the policy gradient moves a little probability mass toward higher-return directions, based on the local slope estimated from the current samples. What it guarantees is <strong>local ascent</strong>, not arrival at the global peak.</p>
+        <p>The landscape below has two peaks: the right one is the main peak (higher), the left one a suboptimal peak. The policy is a softmax over 9 discrete actions; each round samples by the policy, estimates the gradient from the sampled return, and updates the logits. Different initial preferences and learning rates send it to different fates:</p>
+
+        <div class="widget" id="w2">
+          <div class="w-head"><span class="w-label">Interactive · Policy-gradient hill-climbing</span><span class="w-note">Change seed / learning rate / entropy coefficient, run 80 steps</span></div>
+          <div class="w-body"></div>
+          <div class="w-foot">How to read: <b>the cyan vertical bars are the current policy’s probability on each action</b>. Too small a learning rate climbs slowly, too large oscillates; some seeds get stuck on the suboptimal peak on the left — this is not a bug, it is the fixed fate of local methods.</div>
+        </div>
+        <p>Run it by hand a few times and note three things:</p>
+        <ul>
+          <li><strong>The seed decides the outcome</strong>: when the initial preference lands near the left peak, the local gradient pushes the policy left and then it stops.</li>
+          <li><strong>The learning rate has a sweet spot</strong>: too small and 80 steps have not climbed yet; too large and the probability bounces back and forth between the peaks, and the expected return swings wildly.</li>
+          <li><strong>The success rate is not a number but a distribution</strong>: under one set of hyperparameters, how many of 20 seeds land on the main peak is the measure of “is this method stable”.</li>
+        </ul>
+        <details class="reveal">
+          <summary>Take a guess: moving the learning rate from 0.3 to 1.0, will the success rate be higher or lower?</summary>
+          <p>On this toy discrete-softmax landscape, a larger learning rate sometimes jumps out of the suboptimal peak more easily: it keeps more probability mass spread over several actions early on, giving the gradient estimate a “wider field of view”. But push it further and it oscillates or even diverges. There is no universal answer in real problems — which is exactly why the policy gradient needs tuning and why it needs a trust region. <strong>A “bigger step” may help you escape a local pit — or make you jump clean over the optimum.</strong></p>
+        </details>
+
+        <h2>5. Entropy regularization: don’t bet all the probability on one action too early</h2>
+        <p>The policy gradient’s natural tendency is “winner takes all”: once one action’s return is slightly higher, its probability is pushed up repeatedly and the others fade to zero. One lucky sample early on can lock the policy forever onto an action that is not even best.</p>
+        <p><strong>Entropy regularization</strong> adds a policy-entropy term to the objective:</p>
+        \[ J_{\text{ent}}(\theta)=\mathbb{E}[R]+\beta\,\mathcal{H}\bigl(\pi_\theta(\cdot\mid s)\bigr),\qquad \mathcal{H}=-\sum_a\pi(a)\log\pi(a) \]
+        <p>Entropy measures how spread out the distribution is: maximal when all actions are equally likely, zero when everything is bet on one action. Adding this term tells the optimizer “while you score high, do not tighten the choice too hard”. It has three practical benefits:</p>
+        <ul>
+          <li><strong>Prevents premature convergence</strong>: keep exploring early on and avoid being dragged off course by one lucky sample;</li>
+          <li><strong>Preserves diversity</strong>: the same question can get different solutions instead of always repeating;</li>
+          <li><strong>Keeps the gradient steadier</strong>: the probabilities do not approach 0/1, so the log-probability does not blow up.</li>
+        </ul>
+        <p>The cost is “not being decisive”: if \( \beta \) is too large, the policy stays near-uniform and the expected return will not rise; if \( \beta \) is too small, it cannot prevent collapse. In the experiment above, pull β from 0 to 0.3 and watch the cyan probability bars go from “a single spike” to “a small hill” — the return drops, but the entropy rises.</p>
+        <div class="co co-pitfall"><span class="co-tag">Common pitfall</span><p>Treating “high entropy” as “good exploration” is wrong. Entropy measures only how spread out the action distribution is, not whether the exploration is <strong>directed</strong>. A policy that spreads its probability evenly over all the bad actions has high entropy but a poor return. Entropy regularization’s job is “to prevent locking up too early”, not “to replace the reward signal”.</p></div>
+
+        <h2>6. From REINFORCE to Actor-Critic and PPO</h2>
+        <p>REINFORCE’s three pain points correspond to three generations of improvements:</p>
+        <table class="tbl">
+          <tr><th>Problem</th><th>Improvement</th><th>Key idea</th></tr>
+          <tr><td>using the whole-episode return as the weight gives high variance</td><td><strong>Baseline / advantage</strong></td><td>subtract \( V(s) \) and reward only actions “better than expected”</td></tr>
+          <tr><td>the baseline relies on Monte Carlo estimation, which is slow</td><td><strong>Actor-Critic</strong></td><td>learn a separate critic to estimate \( V(s) \) and build the advantage from the TD error; trade bias for variance</td></tr>
+          <tr><td>a batch of data can be used only once, so samples are expensive</td><td><strong>Importance sampling + trust region</strong></td><td>estimate the new policy’s gradient from old-policy data, but keep the probability ratio within a small range (PPO’s clip)</td></tr>
+        </table>
+        <p><strong>Importance sampling</strong> is the key identity for reusing data:</p>
+        \[ \mathbb{E}_{a\sim\pi_\theta}[f(a)]=\mathbb{E}_{a\sim\mu}\!\left[\frac{\pi_\theta(a)}{\mu(a)}f(a)\right] \]
+        <p>It lets you estimate the expectation under the target policy \( \pi_\theta \) using data sampled by the behaviour policy \( \mu \). But the variance of the ratio \( \pi/\mu \) blows up fast as the two policies diverge: once some action is nearly impossible under \( \mu \) and not negligible under \( \pi \), the ratio becomes huge and a single sample can dominate the whole estimate. This is why PPO wants “small steps, several rounds, clipped ratios” (see <a href="m3-03-ppo.html">“PPO”</a>).</p>
+        <p><strong>Actor-Critic</strong> replaces the baseline with a learned critic: the actor picks actions, the critic estimates “how much this state can get on average”. The advantage is computed from the TD error \( \delta=r+\gamma V(s')-V(s) \) or GAE. The critic is biased, but its variance is far below the Monte Carlo return; this is the mainstream compromise of modern RL.</p>
+
+        <div class="widget" id="w3">
+          <div class="w-head"><span class="w-label">Interactive · Policy-gradient family flip cards</span><span class="w-note">Click to flip</span></div>
+          <div class="w-body"></div>
+          <div class="w-foot">How to read: <b>REINFORCE → Actor-Critic → PPO/GRPO is a continuous chain of improvements</b>, each step fixing a variance, sample-efficiency, or stability problem of the previous one.</div>
+        </div>
+
+        <h2>7. Policy gradients in language models: why RLHF has to use them</h2>
+        <p>A language model generating an answer is a string of “sampling tokens from the vocabulary distribution”. Sampling is discrete, and the reward model gives a single score only at the end. You cannot differentiate that score with respect to the token-sampling operation — the gradient breaks here. The policy gradient does not need this chain: it only needs to compute “the log-probability of the chosen token” and weight by the return to push the probability up or down.</p>
+        <p>See each answer as one trajectory, and the REINFORCE-style update is:</p>
+        \[ \nabla J(\theta)=\mathbb{E}\left[\sum_{t}\nabla_\theta\log\pi_\theta(y_t\mid x,y_{&lt;t})\;A_t\right] \]
+        <p>Here \( A_t \) is this token’s advantage (usually from a critic + GAE, or GRPO’s within-group relative score). A high-scoring whole answer pushes all the tokens’ log-probabilities up together; a low one presses them all down. The finer method uses token-level advantages so that a “key reasoning step” gets a larger weight than “boilerplate”.</p>
+        <table class="tbl">
+          <tr><th>RL concept</th><th>Implementation in an LLM</th><th>Engineering point</th></tr>
+          <tr><td>Policy \( \pi_\theta \)</td><td>the language model + temperature sampling</td><td>the sampling temperature decides the exploration strength</td></tr>
+          <tr><td>Trajectory</td><td>one complete answer</td><td>variable length; must handle EOS and truncation</td></tr>
+          <tr><td>Return / advantage</td><td>reward-model score − KL penalty; GAE or within-group normalization</td><td>the advantage scale must be normalized or the step size drifts</td></tr>
+          <tr><td>Baseline</td><td>the critic value head / GRPO’s group mean</td><td>without a critic, several rollouts for the same prompt act as each other’s baseline</td></tr>
+          <tr><td>Trust region</td><td>PPO clip / KL coefficient</td><td>limits the policy drift of a single update</td></tr>
+        </table>
+        <p><strong>GRPO</strong> is the representative of dropping the critic from this line: sample a group of answers for the same prompt, use the within-group average score as the baseline, and each answer’s advantage = its own score − the group mean. This needs no value network, saves one copy of GPU memory, and avoids the bias of an inaccurate critic. Its cost is that the within-group samples must be diverse enough, or the baseline itself is very noisy.</p>
+        <div class="co co-note"><span class="co-tag">A common misconception</span><p>“REINFORCE is too old and RLHF uses PPO, so there is no need to learn REINFORCE” — PPO’s policy term is just the policy gradient, and the clip merely adds a guardrail to the ratio; GRPO’s policy term is even more directly REINFORCE plus a group baseline. Without understanding where REINFORCE’s variance comes from, you cannot tune PPO’s advantage normalization or KL coefficient.</p></div>
+
+        <h2>8. In production: engineering details of large-scale policy gradients</h2>
+        <p>Running the policy gradient on a multi-billion-parameter model, the algorithm is only a few lines and the rest is numerical and systems work:</p>
+        <ul>
+          <li><strong>Recompute the log-probabilities, do not just store the scores</strong>: record each token’s logprob when sampling, recompute it with the current parameters when updating, and subtract the two to get the importance ratio. The numerical precision of the recompute, mask alignment, and padding handling all directly affect the gradient.</li>
+          <li><strong>Normalize the advantages</strong>: do mean/variance normalization within a batch so that a change in reward scale does not make the effective learning rate jump around.</li>
+          <li><strong>Unify the reward scales</strong>: the scores from the reward model, the rule checker, and the length penalty must be in the same order of magnitude, or one term will dominate the gradient.</li>
+          <li><strong>Monitor entropy and KL</strong>: a sudden drop in entropy usually means the policy has collapsed; a sudden jump in KL means it has drifted from the reference model. Both are “time to brake” signals.</li>
+          <li><strong>Handle long-tail samples</strong>: over-long answers, abnormally high rewards, and repeated tokens can all let a single sample’s gradient overwhelm the whole batch. Commonly truncated, clipped, or normalized by length.</li>
+        </ul>
+        <div class="co co-prod"><span class="co-tag">In production</span><p>The debugging order for the policy gradient: first confirm <b>the reward signal itself has discriminative power</b> (the several answers to the same prompt must not all score the same), then confirm <b>the advantages are not all positive / all negative</b> (otherwise it amounts to scaling up all actions together), and only then tune the learning rate and clip. Reverse the order and you will keep re-failing at the wrong level.</p></div>
+
+        <div class="recap">
+          <h3>Key takeaways</h3>
+          <ul>
+            <li>Discrete sampling is not differentiable, so the policy gradient differentiates “the trajectory probability” instead and weights the log-probability by the return.</li>
+            <li>Policy gradient theorem: \( \nabla J=\mathbb{E}[\sum_t\nabla\log\pi(a_t\mid s_t)A_t] \); the higher the return, the harder the action probabilities are pushed up.</li>
+            <li>REINFORCE is unbiased but high-variance; subtracting a state-only baseline introduces no bias and steadies the estimate, and after subtracting you get the advantage \( A=G-V \).</li>
+            <li>The policy gradient is a local method: seed, learning rate, and landscape together decide whether it lands on the main peak or the suboptimal one.</li>
+            <li>Entropy regularization prevents the policy from locking up too early, but high entropy is not directed exploration; β must be tuned between “decisive” and “diverse”.</li>
+            <li>Importance sampling lets old data be reused, but the ratio’s variance blows up; PPO’s clip is the guardrail added at this step.</li>
+            <li>LLM RLHF can only take the policy gradient: token sampling breaks the gradient and the reward is only at the end; GRPO drops the critic with a within-group baseline.</li>
+          </ul>
+        </div>
+
+        <div class="quiz" id="q1">
+          <div class="w-head"><span class="w-label">Self-check · 3 questions</span></div>
+          <div class="w-body"></div>
+        </div>
+
+      </article>
+      <aside class="lt-toc" id="lt-toc"></aside>
+    </div>
+    <nav class="lt-pager" id="lt-pager"></nav>
+  </main>
+</div>
+<script src="../../assets/katex/katex.min.js"></script>
+<script src="../../assets/katex/auto-render.min.js"></script>
+<script src="../../assets/course.js"></script>
+<script>
+/* ============ w1 Baseline and gradient variance ============ */
+LT.widget('w1', function (root) {
+  var body = root.querySelector('.w-body');
+  var p = 0.5, useBase = true, runId = 0;
+  var sP = LT.range({
+    label: 'Probability p of action 1', min: 0.1, max: 0.9, step: 0.05, value: p,
+    fmt: function (v) { return v.toFixed(2); },
+    oninput: function (v) { p = v; sample(); }
+  });
+  body.appendChild(sP.el);
+  var seg = LT.seg(['No baseline b=0', 'Baseline b=E[R]'], { value: 1, onchange: function (v, i) { useBase = i === 1; draw(); } });
+  var btn = LT.btn('↻ Resample', function () { runId++; sample(); });
+  var row = LT.h('div', { class: 'flexrow', style: { marginBottom: '4px' } }, seg.el, btn);
+  body.appendChild(row);
+  var host = LT.h('div'); body.appendChild(host);
+  var readout = LT.h('div', { class: 'small muted', style: { marginTop: '8px', lineHeight: '1.75' } });
+  body.appendChild(readout);
+  LT.legend(body, [{ color: LT.C.blue, label: 'estimate without baseline' }, { color: LT.C.green, label: 'estimate with baseline' }, { color: LT.C.amber, label: 'true gradient' }]);
+  var ch = LT.chart(host, { h: 240, xr: [-0.15, 0.7], yr: [0, 2], xlabel: 'Gradient estimate from a single sample (w.r.t. logit θ)', ylabel: 'Estimate distribution (jitter)' });
+  var R0 = 0, R1 = 1;
+  function trueGrad() { return p * (1 - p) * (R1 - R0); }
+  function sample() {
+    var noB = [], yesB = [];
+    var rnd = LT.rng(7000 + runId * 31 + Math.round(p * 100));
+    for (var j = 0; j < 200; j++) {
+      var aj = rnd() < p ? 1 : 0;
+      var adv0 = aj ? R1 : R0;
+      noB.push(aj ? (1 - p) * adv0 : -p * adv0);
+      var advb = (aj ? R1 : R0) - (p * R1 + (1 - p) * R0);
+      yesB.push(aj ? (1 - p) * advb : -p * advb);
+    }
+    window.__pgNoB = noB; window.__pgYesB = yesB;
+    draw();
+  }
+  function stats(arr) {
+    var m = 0, v = 0;
+    for (var i = 0; i < arr.length; i++) m += arr[i];
+    m /= arr.length;
+    for (var j = 0; j < arr.length; j++) v += (arr[j] - m) * (arr[j] - m);
+    return { mean: m, std: Math.sqrt(v / arr.length) };
+  }
+  function draw() {
+    var noB = window.__pgNoB || [], yesB = window.__pgYesB || [];
+    var tg = trueGrad();
+    ch.clear(); ch.axes({ xticks: 5, yticks: 2, yfmt: function () { return ''; } });
+    ch.hline(tg, { color: LT.C.amber, dash: [5, 4], label: 'true gradient ' + tg.toFixed(3) });
+    var rnd = LT.rng(99);
+    for (var i = 0; i < noB.length; i++) ch.dot(noB[i], 1.45 + (rnd() - 0.5) * 0.55, { color: LT.C.blue, r: useBase ? 1.5 : 3.0 });
+    var rnd2 = LT.rng(199);
+    for (var j = 0; j < yesB.length; j++) ch.dot(yesB[j], 0.55 + (rnd2() - 0.5) * 0.55, { color: LT.C.green, r: useBase ? 3.0 : 1.5 });
+    ch.text(-0.12, 1.9, 'no baseline', { color: LT.C.blue, size: 11 });
+    ch.text(-0.12, 1.0, 'with baseline', { color: LT.C.green, size: 11 });
+    var s1 = stats(noB), s2 = stats(yesB);
+    readout.innerHTML = 'True gradient \\( p(1-p)(R_1-R_0) \\) = <b>' + tg.toFixed(3) + '</b>. Over 200 samples: no-baseline mean <b>' + s1.mean.toFixed(3) + '</b>, standard deviation <b style="color:var(--bad)">' + s1.std.toFixed(3) + '</b>; ' +
+        'with-baseline mean <b>' + s2.mean.toFixed(3) + '</b>, standard deviation <b style="color:var(--ok)">' + s2.std.toFixed(3) + '</b>.' +
+        '<br>Both means line up with the true gradient (unbiased), but the spread with the baseline is far smaller. When p=0.5 and the baseline equals the average return, the advantage is only ±0.5 and the gradient estimate is almost constant.';
+    if (LT.renderMath) LT.renderMath(readout);
+  }
+  ch.setRedraw(function () { sample(); });
+});
+
+/* ============ w2 Policy-gradient hill-climbing ============ */
+LT.widget('w2', function (root) {
+  var body = root.querySelector('.w-body');
+  var X = [], F = [], NA = 9;
+  for (var i = 0; i < NA; i++) {
+    var x = -3 + 6 * i / (NA - 1);
+    X.push(x);
+    F.push(0.12 + 1.45 * Math.exp(-Math.pow(x - 1.5, 2) / (2 * 0.55 * 0.55)) + 0.95 * Math.exp(-Math.pow(x + 1.2, 2) / (2 * 0.45 * 0.45)));
+  }
+  var SEEDS = [110, 304, 498, 692, 789, 983], SNAME = ['A', 'B', 'C', 'D', 'E', 'F'];
+  var lr = 0.3, beta = 0, seedIdx = 0, iter = 0, z = [], hist = [], x0 = 0, timer = null;
+  var cacheKey = '', cacheRate = -1;
+
+  function softmax(a) {
+    var m = Math.max.apply(null, a), e = a.map(function (v) { return Math.exp(v - m); });
+    var s = e.reduce(function (u, v) { return u + v; }, 0);
+    return e.map(function (v) { return v / s; });
+  }
+  function initZ(seed) {
+    var rnd = LT.rng(seed);
+    var c = -2.8 + 5.6 * rnd();
+    var out = X.map(function (xx) {
+      return 2.2 * Math.exp(-Math.pow(xx - c, 2) / (2 * 0.7 * 0.7)) + 0.25 * LT.gauss(rnd);
+    });
+    return { z: out, c: c };
+  }
+  function entropy(p) {
+    var h = 0;
+    for (var i = 0; i < p.length; i++) if (p[i] > 1e-12) h -= p[i] * Math.log(p[i]);
+    return h;
+  }
+  function policyStats(zz) {
+    var p = softmax(zz), J = 0, mass = 0, am = 0;
+    for (var i = 0; i < NA; i++) { J += p[i] * F[i]; if (X[i] > 0) mass += p[i]; if (p[i] > p[am]) am = i; }
+    return { p: p, J: J, mass: mass, am: am, H: entropy(p) };
+  }
+  function simulate(seed, lr2, beta2, steps) {
+    var init = initZ(seed), zz = init.z.slice();
+    for (var t = 0; t < steps; t++) {
+      var st = policyStats(zz), g = [];
+      for (var i = 0; i < NA; i++) {
+        var pi = st.p[i];
+        g.push(pi * (F[i] - st.J) - beta2 * pi * (Math.log(pi + 1e-12) + st.H));
+      }
+      for (var j = 0; j < NA; j++) zz[j] += lr2 * g[j];
+    }
+    var fin = policyStats(zz);
+    return { J: fin.J, mass: fin.mass, am: fin.am };
+  }
+  function successRate() {
+    var key = lr.toFixed(2) + '|' + beta.toFixed(2);
+    if (key === cacheKey) return cacheRate;
+    var ok = 0;
+    for (var k = 0; k < 20; k++) if (simulate(5000 + k * 131, lr, beta, 80).mass > 0.5) ok++;
+    cacheKey = key; cacheRate = ok;
+    return ok;
+  }
+  function reset() {
+    var init = initZ(SEEDS[seedIdx]);
+    z = init.z.slice(); x0 = init.c; iter = 0; hist = [];
+    if (timer) { clearInterval(timer); timer = null; btnAuto.textContent = '▶ Auto-run'; }
+    draw();
+  }
+  function stepOnce() {
+    var st = policyStats(z);
+    hist.push(st.J);
+    var g = [];
+    for (var i = 0; i < NA; i++) {
+      var pi = st.p[i];
+      g.push(pi * (F[i] - st.J) - beta * pi * (Math.log(pi + 1e-12) + st.H));
+    }
+    for (var j = 0; j < NA; j++) z[j] += lr * g[j];
+    iter++;
+  }
+  function runN(n) {
+    for (var k = 0; k < n; k++) stepOnce();
+    draw();
+  }
+
+  var seg = LT.seg(SNAME.map(function (s) { return 'Seed ' + s; }), {
+    onchange: function (v, i) { seedIdx = i; reset(); }
+  });
+  body.appendChild(seg.el);
+  var sL = LT.range({
+    label: 'Learning rate', min: 0.05, max: 1, step: 0.05, value: lr,
+    fmt: function (v) { return v.toFixed(2); },
+    oninput: function (v) { lr = v; cacheKey = ''; draw(); }
+  });
+  var sB = LT.range({
+    label: 'Entropy coefficient β', min: 0, max: 0.3, step: 0.01, value: beta,
+    fmt: function (v) { return v.toFixed(2); },
+    oninput: function (v) { beta = v; cacheKey = ''; draw(); }
+  });
+  body.appendChild(sL.el); body.appendChild(sB.el);
+  var ctl = LT.h('div', { class: 'flexrow' });
+  var btn20 = LT.btn('Run 20 steps', function () { runN(20); });
+  var btn80 = LT.btn('Run 80 steps', function () { runN(80); }, { kind: 'primary' });
+  var btnAuto = LT.btn('▶ Auto-run', function () {
+      if (timer) { clearInterval(timer); timer = null; btnAuto.textContent = '▶ Auto-run'; return; }
+      btnAuto.textContent = '⏸ Pause';
+    timer = setInterval(function () { stepOnce(); draw(); }, 90);
+  });
+  var btnReset = LT.btn('↺ Reset', function () { reset(); }, { sm: true });
+  ctl.appendChild(btn20); ctl.appendChild(btn80); ctl.appendChild(btnAuto); ctl.appendChild(btnReset);
+  body.appendChild(ctl);
+
+  var host1 = LT.h('div'); body.appendChild(host1);
+  var host2 = LT.h('div', { style: { marginTop: '8px' } }); body.appendChild(host2);
+  var readout = LT.h('div', { class: 'small muted', style: { marginTop: '8px', lineHeight: '1.75' } });
+  body.appendChild(readout);
+
+  var ch1 = LT.chart(host1, { h: 230, xr: [-3, 3], yr: [0, 1.85], xlabel: 'Action position x (9 discrete actions)', ylabel: 'Reward landscape / policy probability' });
+  var ch2 = LT.chart(host2, { h: 120, xr: [0, 80], yr: [0, 1.8], xlabel: 'Iteration steps', ylabel: 'Expected return J' });
+  function draw() {
+    var st = policyStats(z);
+    ch1.clear(); ch1.axes({ xticks: 6, yticks: 4, xfmt: function (v) { return String(Math.round(v)); } });
+    var terr = X.map(function (xx, i) { return [xx, F[i]]; });
+    ch1.area(terr, { color: LT.C.green, alpha: 0.10 });
+    ch1.line(terr, { color: LT.C.green, width: 2 });
+    for (var i = 0; i < NA; i++) {
+      ch1.line([[X[i], 0], [X[i], st.p[i] * 1.5]], { color: LT.C.cyan, width: 3, alpha: 0.75 });
+      ch1.dot(X[i], st.p[i] * 1.5, { color: LT.C.cyan, r: 3 });
+    }
+    ch1.dot(X[st.am], st.p[st.am] * 1.5, { color: LT.C.amber, r: 5, ring: LT.cssvar('--panel') });
+    ch1.text(-3.0, 1.72, 'Main peak', { color: LT.C.green, size: 11 });
+    ch1.text(-1.9, 1.12, 'Suboptimal peak', { color: LT.C.slate, size: 11 });
+    ch2.clear(); ch2.axes({ xticks: 4, yticks: 2 });
+    ch2.hline(1.57, { color: LT.C.slate, dash: [4, 4] });
+    if (hist.length) ch2.line(hist.map(function (v, k) { return [k, v]; }), { color: LT.C.amber, width: 1.8 });
+    var rate = successRate();
+    readout.innerHTML = 'Seed ' + SNAME[seedIdx] + ' (initial preference x₀ = ' + x0.toFixed(2) + ') · iterated <b>' + iter + '</b> steps · J = <b>' + st.J.toFixed(3) + '</b> · entropy H = <b>' + st.H.toFixed(3) + '</b> · probability mass on the main peak <b>' + st.mass.toFixed(2) + '</b>' +
+        '<br>The action the current policy prefers most is at x = <b>' + X[st.am].toFixed(1) + '</b> (' + (X[st.am] > 0 ? 'main-peak side' : 'suboptimal-peak side') + '). Under the current hyperparameters, <b style="color:var(--hue)">' + rate + '/20</b> of the seeds end up on the main peak.' +
+        (st.mass < 0.5 && iter >= 20 ? '<br><span style="color:var(--bad)">This seed is stuck on the suboptimal peak: the local gradient on the left is nearly 0 and it is hard to jump out on its own. Try another seed or a larger learning rate.</span>' : '');
+  }
+  ch1.setRedraw(draw);
+  ch2.setRedraw(function () { draw(); });
+  reset();
+});
+
+/* ============ w3 Policy-gradient family flip cards ============ */
+LT.flip('w3', [
+  { f: 'REINFORCE', b: 'Sample the whole trajectory and update with the return G_t × ∇logπ. Unbiased and the simplest to implement, but high variance and low sample efficiency.' },
+  { f: 'Baseline', b: 'Subtract from the return a state-only b(s), usually V(s). Introduces no bias and sharply cuts the variance; after subtracting you get the advantage A=G−V.' },
+  { f: 'Actor-Critic', b: 'The actor produces the policy, the critic learns V(s) as the baseline; the advantage uses the TD error or GAE. A little bias buys a large drop in variance — the modern mainstream.' },
+  { f: 'Importance sampling', b: 'Estimate the expectation of the target policy π from data of the behaviour policy μ, with weight π/μ. It can reuse old data, but the ratio’s variance blows up as the policies diverge.' },
+  { f: 'PPO', b: 'Policy gradient + probability-ratio clipping: allow a batch of data several rounds of updates, but cap each action’s probability change within ±ε to prevent blowing up in one step.' },
+  { f: 'GRPO', b: 'A critic-free PPO variant: sample a group of answers for the same prompt, use the within-group average score as the baseline, advantage = own score − group mean.' }
+]);
+
+/* ============ Self-check ============ */
+LT.quiz('q1', {
+  questions: [
+    { q: 'What does the log trick in the policy gradient essentially do?', opts: ['it makes the reward differentiable', 'it rewrites “the gradient of the trajectory probability” as “probability × the gradient of the log probability”, so it can be estimated by a sampling average', 'it makes the learning rate decay automatically'], a: 1,
+        why: '∇P = P∇logP is an identity. It turns differentiating the probability into differentiating the log probability, so the expectation can be written as the average of “sampled trajectory × ∇logπ”. The reward is still not differentiable, but it no longer needs to be.' },
+    { q: 'Subtracting a state-only baseline b(s), why does it not bias the gradient estimate?', opts: ['because b(s) is small', 'because the expectation of ∇logπ over the action distribution is 0, so the subtracted term has zero expectation', 'because the baseline equals the return'], a: 1,
+        why: 'E_{a∼π}[∇logπ(a|s)] = ∇Σ_a π(a|s) = ∇1 = 0. So subtracting b(s)∇logπ has expectation 0; the mean is unchanged, but each term’s jitter shrinks. The baseline affects only the variance, not the expectation.' },
+    { q: 'Why can LLM RLHF not directly “backpropagate through the reward”, and must use the policy gradient?', opts: ['because the reward model is not differentiable', 'because tokens are sampled from a discrete distribution; the sampling operation itself is not differentiable and the gradient breaks at the sampling step', 'because the language model has too many parameters'], a: 1,
+        why: 'The reward model is usually differentiable; the break is at the operation “draw a discrete token from a softmax distribution”: sampling is not differentiable and the reward’s gradient with respect to the token cannot reach the parameters. The policy gradient bypasses this step, building the gradient only from “the log-probability of the chosen token” and the return/advantage.' }
+  ]
+});
+</script>
+</body>
+</html>

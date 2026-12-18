@@ -1,0 +1,468 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Building Blocks: Tokenization · Normalization · Positions · Loss · LLM Interactive Course</title>
+<script>try{if(localStorage.getItem('lt.theme')==='light')document.documentElement.dataset.theme='light'}catch(e){}</script>
+<link rel="stylesheet" href="../../assets/katex/katex.min.css">
+<link rel="stylesheet" href="../../assets/course.css">
+</head>
+<body data-topic="m1-01" data-module="1">
+<div class="lt-shell">
+  <aside class="lt-sidebar" id="lt-sidebar"></aside>
+  <div class="lt-sidebar-scrim" id="lt-scrim"></div>
+  <main class="lt-main">
+    <header class="lt-topbar" id="lt-topbar"></header>
+    <div class="lt-body">
+      <article class="lt-article" id="lt-article">
+
+        <div class="hero">
+          <div class="hero-band">
+            <div class="hero-kicker">Module 1 · LLM Training Pipeline · Lesson 01</div>
+            <h1>Building Blocks: Tokenization · Normalization · Positions · Loss</h1>
+            <div class="hero-sub">Every Transformer is assembled from these few parts — know the parts first, and the whole machine becomes legible.</div>
+            <div class="hero-en">Building Blocks · tokens / norm / position / loss</div>
+          </div>
+          <div class="hero-body">
+            <div class="co co-intuition"><span class="co-tag">In a nutshell</span><p>A model never sees text — it sees a stream of integers and a pile of vectors. <strong>Tokenization</strong> sets the smallest unit it works with, <strong>normalization</strong> keeps the numeric scale steady, <strong>position</strong> tells it who comes before whom, and <strong>loss</strong> points it in the direction it should learn. These four ideas run through every lesson that follows.</p></div>
+            <div class="co co-note"><span class="co-tag">Prerequisites</span><p>All you need is a basic feel for vector dot products, softmax, and gradient descent. This lesson assumes you have never trained a model yourself, and every magnitude is either given with its basis or marked “for illustration.”</p></div>
+            <div class="co co-analogy"><span class="co-tag">Think of it like</span><p>Prepping a meal: first cut the ingredients into pieces that fit the pot (tokenization), season each piece to normal saltiness (normalization), label which course it belongs to (position), and finally set an “is it tasty?” scoring rule (loss). Skip any step and the meal never reaches the table.</p></div>
+          </div>
+        </div>
+
+        <h2>A parts list: what a Transformer is built from</h2>
+        <p>First, the big picture. A decoder-only model (GPT and Llama belong to this family) has only these stops from start to finish:</p>
+        <p class="mono small" style="line-height:2.2">
+          <span class="pill">Raw text</span> → tokenize → <span class="pill">token ids</span> → embedding lookup → <span class="pill">positional encoding</span> →(normalization · attention · FFN)<span class="pill">×N layers</span> → output head → <span class="pill">softmax</span> → <span class="pill">loss</span>
+        </p>
+        <p>Break open that middle cluster and the real “parts” number no more than six: <strong>tokenizer</strong>, <strong>embedding table</strong>, <strong>normalization</strong>, <strong>positional encoding</strong>, <strong>activation function</strong>, <strong>loss function</strong>. How attention and FFN are “put together” is next lesson’s job; here we get to know each part, because they show up on every page again.</p>
+        <div class="co co-idea"><span class="co-tag">One observation</span><p>Over sixty years these parts have been swapped out many times, but the pattern is consistent: <strong>the ideas barely changed; the implementations kept getting cheaper, smoother, and more general</strong>. Today’s mainstream stack — byte-level BPE, RMSNorm, RoPE, SwiGLU — is the product of this round of “getting cheaper.”</p></div>
+
+        <h2>Tokenization: cutting text into pieces the model can eat</h2>
+        <p>A model cannot see text. The first step is <strong>tokenization</strong>: chop the string into <strong>tokens</strong> drawn from a fixed vocabulary, then map each to an integer id. A token is a <strong>subword</strong> sitting between “character” and “word,” because the two extremes do not work:</p>
+        <ul>
+          <li><strong>By character</strong>: a tiny vocabulary (a hundred-odd symbols), never “unknown,” but sequences get absurdly long — “unbelievable” costs 12 tokens, attention’s \( O(T^2) \) cost explodes, and the model has to relearn spelling.</li>
+          <li><strong>By word</strong>: short sequences, but the vocabulary balloons to millions, any typo or new word becomes \( \langle\text{unk}\rangle \) (an “unknown” placeholder), and the link among “run / running / ran” is lost.</li>
+          <li><strong>Subwords (the compromise everyone uses)</strong>: keep frequent words whole (“the”, “model”), split rare ones into reusable fragments (“tokeniz” + “ation”). A fixed vocabulary of 30k–200k can represent any string.</li>
+        </ul>
+        <p>How the vocabulary is “learned” comes in four mainstream recipes, differing only in their <strong>merge criterion</strong>:</p>
+        <table class="tbl">
+          <tr><th>Algorithm</th><th>Direction</th><th>Merge / keep criterion</th><th>Continuation marker</th><th>Representative</th></tr>
+          <tr><td>BPE</td><td>bottom-up (merge)</td><td>merge the <b>most frequent</b> adjacent pair</td><td>—</td><td>GPT-2 (original), RoBERTa</td></tr>
+          <tr><td>WordPiece</td><td>bottom-up (merge)</td><td>merge the pair with the <b>highest likelihood gain</b>: \\( \frac{\text{freq}(a,b)}{\text{freq}(a)\,\text{freq}(b)} \\)</td><td><code>##</code> prefix</td><td>BERT, DistilBERT</td></tr>
+          <tr><td>Unigram</td><td>top-down (prune)</td><td>prune the token whose removal costs the least corpus likelihood</td><td><code>▁</code> marks word start</td><td>T5, ALBERT</td></tr>
+          <tr><td>Byte-level BPE</td><td>bottom-up (on bytes)</td><td>merge the most frequent <b>byte pair</b></td><td><code>Ġ</code> marks leading space</td><td>GPT-3/4, Llama 3</td></tr>
+        </table>
+        <p>Of the four, the one worth remembering is <strong>Byte-level BPE</strong>: it merges over <strong>raw bytes</strong>, not Unicode characters. Because there are only 256 bytes and all of them join the base vocabulary, <strong>there is never an \( \langle\text{unk}\rangle \)</strong> — any emoji, any language, any binary-like string can be represented. Try switching among these modes:</p>
+        <div class="widget" id="w1">
+          <div class="w-head"><span class="w-label">Interactive · tokenizer toy</span><span class="w-note">Edit text · switch mode · fixed vocab, reproducible</span></div>
+          <div class="w-body"></div>
+          <div class="w-foot">How to read: <b>switch among BPE / WordPiece / Byte level and watch the same sentence get sliced</b>. Frequent words stay whole, rare words break into subwords, numbers and punctuation cost extra tokens; at the Byte level, emoji and Chinese spread into several bytes — exactly the price and the guarantee of “never out of vocabulary.”</div>
+        </div>
+        <details class="reveal">
+          <summary>Take a guess: for the same meaning, does Chinese or English use more tokens?</summary>
+          <p>Generally <strong>Chinese costs more tokens</strong>. Vocabularies are mostly trained on English corpora, so a common English word is often a single token, while one Chinese character may take one or more tokens in many tokenizers; for low-resource languages like Hindi or Thai the gap is even larger — often 2–4 times English. That directly means: with the same context window, non-English users fit less content and pay more. This is not the model being “dumb”; it is the vocabulary keeping the books.</p>
+        </details>
+        <div class="co co-pitfall"><span class="co-tag">Common pitfall</span><p>The tokenizer is a front-end <strong>fixed before training and then frozen</strong>: switching it is switching a pair of “eyes.” Many seemingly mystical model behaviors trace back here — billing by token, weak spelling and arithmetic (the model sees chunks, not letters, so it cannot count the r’s in strawberry), case sensitivity, and extra charges for emoji and indentation.</p></div>
+        <div class="co co-note"><span class="co-tag">Don’t be fooled by the name</span><p><strong>SentencePiece is a library, not a fifth algorithm</strong>. It turns spaces into the symbol <code>▁</code>, skips pre-tokenization, and runs either BPE or Unigram inside. So “T5 uses SentencePiece” and “T5 uses Unigram” say two different things: the first is the tool, the second the criterion.</p></div>
+
+        <h2>Embeddings and normalization: vectors go in, the scale stays put</h2>
+        <p>Tokens come out as a string of integer ids. Each id pulls a row of the <strong>embedding matrix</strong> \( E\in\mathbb{R}^{V\times d} \) — a \( d \)-dimensional vector — and that vector is the real input to the first Transformer block. This row is <strong>learned</strong>, so words with similar meaning drift closer during training (the classic king − man + woman ≈ queen geometry). A common parameter-saving trick is <strong>weight tying</strong>: the input embedding and the output projection share the same \( V\times d \) matrix.</p>
+        <p>Why <strong>normalization</strong>? When you stack dozens of layers, small perturbations in early layers get amplified layer by layer, activation scales run wild, and gradients either explode or vanish. A normalization layer sits before each sublayer and pulls each position’s vector back into a controlled range, smoothing the loss surface and allowing higher learning rates. Note that it <strong>normalizes over the feature dimension</strong>, not across the batch — so behavior is identical whether the batch size is 1 or 1000 (which is why it beats the BatchNorm common in CNNs).</p>
+        <p><strong>LayerNorm</strong> subtracts the mean, divides by the standard deviation, then applies a learned scale \( \gamma \) and a learned shift \( \beta \); <strong>RMSNorm</strong> simply drops both the mean subtraction and \( \beta \), scaling only by the root mean square:</p>
+        \[ \mathrm{LN}(x)=\gamma\cdot\frac{x-\mu}{\sqrt{\sigma^2+\varepsilon}}+\beta,\qquad \mathrm{RMSNorm}(x)=g\cdot\frac{x}{\sqrt{\mathrm{mean}(x^2)+\varepsilon}} \]
+        <p>The intuition for dropping those two steps: <strong>“mean-centering” turned out not to be necessary</strong>. The cost is that RMSNorm loses shift invariance — the experiment below lets you see the difference firsthand:</p>
+        <div class="widget" id="w2">
+          <div class="w-head"><span class="w-label">Interactive · LayerNorm vs RMSNorm</span><span class="w-note">Drag the slider · add the same constant to every element</span></div>
+          <div class="w-body"></div>
+          <div class="w-foot">How to read: <b>the LayerNorm row of bars does not budge</b> (it subtracts the mean first, so it only cares about the vector’s “shape”); <b>the RMSNorm row shifts along with the constant</b> (it does not subtract the mean, so the constant leaks in). The two share one scale, so bar heights are directly comparable.</div>
+        </div>
+        <div class="co co-math"><span class="co-tag">Why RMSNorm is faster</span><p>It saves one mean computation and one vector subtraction, roughly 15–20% faster in practice; and “centering” contributes almost nothing to final quality. So the vast majority of open models after LLaMA default to RMSNorm — <strong>the same stability, a cheaper bill</strong>.</p></div>
+
+        <h2>Position: letting the model know who comes first</h2>
+        <p>Self-attention is itself <strong>permutation-invariant</strong>: no matter how you shuffle the tokens, it computes the same thing, because it has no notion of “before” or “after.” Without position injected, “dog bites man” and “man bites dog” look identical to it. Position must be added explicitly; there are three common schemes:</p>
+        <table class="tbl">
+          <tr><th>Scheme</th><th>How it’s added</th><th>Encodes</th><th>Long-context extrapolation</th><th>Representative</th></tr>
+          <tr><td>Learnable absolute position</td><td>one trainable vector per position, added to the embedding</td><td>absolute position</td><td>poor (unseen new positions were never trained)</td><td>BERT, GPT-2</td></tr>
+          <tr><td>Sinusoidal encoding</td><td>a fixed bank of sine / cosine waves, added to the input</td><td>absolute (but smooth)</td><td>limited</td><td>original Transformer</td></tr>
+          <tr><td>RoPE (rotation)</td><td><b>rotate</b> the Q and K vectors by an angle that depends on position</td><td>relative position</td><td>good, the modern default</td><td>LLaMA, most modern LLMs</td></tr>
+        </table>
+        <p><strong>Sinusoidal encoding</strong> is the most intuitive: a bank of waves at different frequencies gives each position a unique “fingerprint” — low-frequency dimensions change slowly and encode coarse long-range position, high-frequency dimensions change fast and encode fine local order.</p>
+        \[ \mathrm{PE}(p,2i)=\sin\!\Bigl(p/10000^{\,2i/d}\Bigr),\qquad \mathrm{PE}(p,2i+1)=\cos\!\Bigl(p/10000^{\,2i/d}\Bigr) \]
+        <div class="widget" id="w3">
+          <div class="w-head"><span class="w-label">Interactive · positional-encoding heatmap</span><span class="w-note">Drag the position · watch its “fingerprint” change</span></div>
+          <div class="w-body"></div>
+          <div class="w-foot">How to read: <b>each row is one position’s fingerprint, each column is one dimension’s wave</b>. The left side (low dimensions) oscillates fast and handles local order; the right side (high dimensions) barely moves and handles long-range position. Drag the slider to highlight a row — the curve below is its fingerprint.</div>
+        </div>
+        <p><strong>RoPE</strong> takes a different tack: instead of “adding” a position vector, it pairs each Q and K vector into 2-D points in a plane and rotates them by an angle \( m\theta_i \) tied to position, with each dimension pair having its own frequency \( \theta_i=\text{base}^{-2i/d} \) (base was originally 10000). The beauty of rotation: once two vectors each turn by an angle, their angle only depends on the <strong>difference</strong> of the turns — that is, only on the <strong>difference</strong> of positions:</p>
+        \[ \bigl\langle R_m\,q,\; R_n\,k\bigr\rangle=\bigl\langle q,\; R_{n-m}\,k\bigr\rangle \]
+        <p>So the dot product naturally encodes <strong>relative distance</strong>, costs no extra parameters, and extrapolates better. Remember the division of labor: <strong>pairs with small \( i \) rotate fast and handle local order; pairs with large \( i \) rotate slowly and handle long range</strong> — long-context methods adjust exactly the frequencies between these two bands.</p>
+        <div class="co co-analogy"><span class="co-tag">Think of it like</span><p>Position encoding is like handing numbered tags to people in a queue: learnable positions are “name badges customized per number” (a number never seen before cannot be issued), sinusoidal encoding is “stripes painted by height” (anyone can be painted, but the information is limited), and RoPE is “each person turns by an angle set by their tag” (it only cares about the <strong>difference</strong> in angles, not the absolute tag).</p></div>
+
+        <h2>Activations, output, and loss: from scores to probabilities to what to learn</h2>
+        <p>An FFN must have a <strong>nonlinear activation</strong>: otherwise two stacked linear layers \( W_2(W_1x) \) are still a linear map, and a 100-layer network expresses at most one layer’s worth. Three common activations differ in how they treat negatives:</p>
+        <ul>
+          <li><strong>ReLU</strong> \( \max(0,x) \): cheap and sparse, but a neuron stuck in the negative region has a gradient of forever 0 (the “dead ReLU”).</li>
+          <li><strong>GELU</strong> \( x\cdot\Phi(x) \): weights the input by the probability that a standard normal is below it — smooth, keeps a bit of negative signal near 0, the BERT/GPT-era default.</li>
+          <li><strong>SiLU / Swish</strong> \( x\cdot\sigma(\beta x) \): a smooth ReLU; the larger \( \beta \), the closer to ReLU — it is the base of the gated unit SwiGLU.</li>
+        </ul>
+        <div class="widget" id="w4">
+          <div class="w-head"><span class="w-label">Interactive · activations compared</span><span class="w-note">Drag β · watch SiLU converge to ReLU</span></div>
+          <div class="w-body"></div>
+          <div class="w-foot">How to read: <b>ReLU cuts sharp at 0</b>; GELU and SiLU are smooth and keep a little flux in the negative region (easier to train). Turn β up and SiLU looks more and more like ReLU — that is “gating” made controllable.</div>
+        </div>
+        <p><strong>SwiGLU</strong> assembles the gating idea into the FFN: one branch produces content, another produces a “how much to let through” gate; multiply them, then pass through an output projection. At the same parameter count it learns more, at the cost of one extra weight matrix — today it is a de facto standard.</p>
+        \[ \mathrm{SwiGLU}(x)=\bigl(\mathrm{Swish}(xW_1)\odot xW_3\bigr)W_2 \]
+        <p>The final layer’s vector (generation only reads the last position) passes through the <strong>output head (LM head)</strong> — a \( d\times V \) projection, often weight-tied to the embedding matrix — then a softmax gives the probability distribution over the whole vocabulary for the next word.</p>
+        <p>So which direction does the model learn in? <strong>Cross-entropy</strong> measures “how surprised the model is by the right answer”:</p>
+        \[ H(p,q)=-\sum_i p_i\log q_i=H(p)+D_{\mathrm{KL}}(p\,\|\,q) \]
+        <p>Reading: cross-entropy = the target’s own entropy + the KL divergence between the model distribution and the target distribution, where \( D_{\mathrm{KL}}\ge 0 \) and is 0 only when \( q=p \). When the target is <strong>one-hot</strong> (a single correct answer), \( H(p)=0 \), and cross-entropy, KL, and negative log-likelihood all <strong>collapse to the same number</strong> \( -\log q(\text{correct}) \) — exactly what pretraining and SFT minimize. When the target is a <strong>soft distribution</strong> (distillation, or RLHF’s “don’t drift from the reference model” penalty), you are matching a whole distribution. Pull the model’s confidence by hand:</p>
+        <div class="widget" id="w5">
+          <div class="w-head"><span class="w-label">Interactive · cross-entropy and KL</span><span class="w-note">Drag “the model’s probability on the correct class” · switch target type</span></div>
+          <div class="w-body"></div>
+          <div class="w-foot">How to read: <b>cross-entropy is the quantity you minimize; KL is the part of it you can actually push down</b>. With a one-hot target the entropy is 0, so cross-entropy = KL = −log q; with a soft target you can see the entropy is nonzero. The more confidently wrong you force the model, the faster KL climbs.</div>
+        </div>
+        <div class="co co-warn"><span class="co-tag">A detail that ambushes you</span><p>KL is <strong>asymmetric</strong>. The forward \( D_{\mathrm{KL}}(p\|q) \) is “coverage-seeking”: putting low probability where \( p \) is high gets punished hard, so \( q \) spreads out to cover all of \( p \)’s support; the reverse \( D_{\mathrm{KL}}(q\|p) \) is “mode-seeking”: \( q \) tends to collapse onto one high-probability region. Which direction distillation uses, and which RLHF uses in reverse, produce completely different behavior — which is why the distillation lesson picks the direction deliberately.</p></div>
+        <p>Two neighbors worth remembering: <strong>perplexity</strong> \( =\exp(\text{cross-entropy}) \), readable as “how many options the model is torn between,” the headline metric for pretraining; <strong>residual connections</strong> (adding the sublayer input straight back to the output, \( y=x+\text{Sublayer}(x) \)) open a direct path for gradients and are the precondition for stacking 100+ layers; and <strong>dropout</strong>, once used everywhere, has largely bowed out in web-scale pretraining — the data is so large the model rarely sees the same passage twice, so overfitting is not the bottleneck.</p>
+
+        <h2>In production: the standard parts list for modern models</h2>
+        <p>Mapping this lesson’s parts onto the mainstream open models of 2024–2026 (Llama, Qwen, DeepSeek, Mistral, etc.), the recipe turns out to be highly uniform:</p>
+        <table class="tbl">
+          <tr><th>Component</th><th>Modern default</th><th>Why</th></tr>
+          <tr><td>Tokenization</td><td>Byte-level BPE (Llama 3 vocabulary 128k)</td><td>256 bytes as a floor, so no input is ever OOV</td></tr>
+          <tr><td>Normalization</td><td>RMSNorm</td><td>just as stable, one fewer mean, ~15% faster</td></tr>
+          <tr><td>Position</td><td>RoPE (some push base past 500k)</td><td>relative, extrapolable, remappable for long context</td></tr>
+          <tr><td>Activation / FFN</td><td>SwiGLU gating</td><td>higher quality at equal parameters; already a de facto standard</td></tr>
+          <tr><td>Loss</td><td>cross-entropy (next token); in SFT only on the answer span</td><td>consistent with pretraining; the mask controls “who to learn from”</td></tr>
+        </table>
+        <div class="co co-prod"><span class="co-tag">In production</span><p>In a real training run none of these parts change again; what changes is the systems layer: parallel sharding, activation recomputation, mixed precision, KV-cache management. So “changing the scaling law is worth less than changing the data, and changing the data is worth less than getting these parts matched up first” — once a tokenizer ships it is frozen, and choosing wrong is almost unrecoverable, so teams verify the vocabulary’s token efficiency on the target languages / code / numbers again and again before committing.</p></div>
+
+        <div class="recap">
+          <h3>Key takeaways</h3>
+          <ul>
+            <li>The model only eats numbers: the tokenizer cuts text into subwords, maps them to ids, and the embedding table turns them into vectors.</li>
+            <li>Subwords are the compromise: character sequences get too long and whole-word vocabularies explode, so subwords balance length and coverage.</li>
+            <li>BPE merges the most frequent pair, WordPiece merges the highest-likelihood-gain pair (<code>##</code> marks continuation), Unigram prunes top-down, and Byte-level BPE works on bytes and is never OOV.</li>
+            <li>SentencePiece is a library, not an algorithm; Chinese / code / emoji / numbers all tend to cost extra tokens.</li>
+            <li>LayerNorm subtracts the mean (shift-invariant); RMSNorm does not but is cheaper — the modern default is RMSNorm.</li>
+            <li>Position must be injected explicitly: sinusoidal encoding gives a fingerprint, RoPE writes “relative distance” into the dot product via rotation.</li>
+            <li>Nonlinearity enables depth; SwiGLU is a handy gated FFN; cross-entropy = entropy + KL, and the three coincide for one-hot; perplexity = e^cross-entropy.</li>
+          </ul>
+        </div>
+
+        <div class="quiz" id="q1">
+          <div class="w-head"><span class="w-label">Self-check · 3 questions</span></div>
+          <div class="w-body"></div>
+        </div>
+
+      </article>
+      <aside class="lt-toc" id="lt-toc"></aside>
+    </div>
+    <nav class="lt-pager" id="lt-pager"></nav>
+  </main>
+</div>
+<script src="../../assets/katex/katex.min.js"></script>
+<script src="../../assets/katex/auto-render.min.js"></script>
+<script src="../../assets/course.js"></script>
+<script>
+/* ============ w1 Tokenizer toy ============ */
+LT.widget('w1', function (root) {
+  var body = root.querySelector('.w-body');
+  var MARK = '\u2581';
+  var CORPUS = [
+    ['the', 42], ['transformer', 12], ['token', 26], ['tokens', 18], ['tokenizer', 9],
+    ['tokenization', 6], ['model', 30], ['models', 17], ['text', 24], ['process', 13],
+    ['processing', 8], ['learn', 16], ['learning', 12], ['lower', 10], ['lowest', 6],
+    ['new', 22], ['newer', 7], ['newest', 5], ['position', 11], ['value', 15],
+    ['vector', 12], ['attention', 10], ['fast', 14], ['faster', 7], ['fastest', 6],
+    ['cat', 18], ['cats', 9], ['dog', 17], ['dogs', 8], ['run', 15], ['running', 10]
+  ];
+  function toSeq(w) { return (MARK + w).split(''); }
+  function rankOf(ms) { var r = {}; ms.forEach(function (m, i) { r[m[0] + '\u0000' + m[1]] = i; }); return r; }
+  function learn(n, crit) {
+    var seqs = CORPUS.map(function (c) { return { p: toSeq(c[0]), f: c[1] }; });
+    var merges = [];
+    for (var step = 0; step < n; step++) {
+      var pc = {}, sc = {}, key, i;
+      for (var s = 0; s < seqs.length; s++) {
+        var seq = seqs[s].p, f = seqs[s].f;
+        for (i = 0; i < seq.length; i++) sc[seq[i]] = (sc[seq[i]] || 0) + f;
+        for (i = 0; i + 1 < seq.length; i++) { key = seq[i] + '\u0000' + seq[i + 1]; pc[key] = (pc[key] || 0) + f; }
+      }
+      var best = null, bv = -Infinity;
+      Object.keys(pc).forEach(function (k) {
+        var v;
+        if (crit === 'bpe') { v = pc[k]; }
+        else { var a = k.split('\u0000'); v = pc[k] / ((sc[a[0]] || 1) * (sc[a[1]] || 1)); }
+        if (v > bv) { bv = v; best = k; }
+      });
+      if (!best || pc[best] < 2) break;
+      var ab = best.split('\u0000'); merges.push(ab);
+      var mg = ab[0] + ab[1];
+      for (var s2 = 0; s2 < seqs.length; s2++) {
+        var p = seqs[s2].p, out = [], j = 0;
+        while (j < p.length) {
+          if (j + 1 < p.length && p[j] === ab[0] && p[j + 1] === ab[1]) { out.push(mg); j += 2; }
+          else { out.push(p[j]); j++; }
+        }
+        seqs[s2].p = out;
+      }
+    }
+    return merges;
+  }
+  var bpeRank = rankOf(learn(90, 'bpe'));
+  var wpRank = rankOf(learn(90, 'wp'));
+  function applyMerges(chars, rank) {
+    var p = chars.slice();
+    while (true) {
+      var best = Infinity, bi = -1;
+      for (var i = 0; i + 1 < p.length; i++) {
+        var r = rank[p[i] + '\u0000' + p[i + 1]];
+        if (r != null && r < best) { best = r; bi = i; }
+      }
+      if (bi < 0) break;
+      p.splice(bi, 2, p[bi] + p[bi + 1]);
+    }
+    return p;
+  }
+  function utf8(str) {
+    var out = [];
+    for (var i = 0; i < str.length; i++) {
+      var c = str.charCodeAt(i);
+      if (c < 128) out.push(c);
+      else if (c < 2048) out.push(192 | (c >> 6), 128 | (c & 63));
+      else if (c >= 0xD800 && c < 0xDC00 && i + 1 < str.length) {
+        var c2 = str.charCodeAt(i + 1), cp = 0x10000 + ((c - 0xD800) << 10) + (c2 - 0xDC00); i++;
+        out.push(240 | (cp >> 18), 128 | ((cp >> 12) & 63), 128 | ((cp >> 6) & 63), 128 | (cp & 63));
+      } else out.push(224 | (c >> 12), 128 | ((c >> 6) & 63), 128 | (c & 63));
+    }
+    return out;
+  }
+  function byteLabel(b) { if (b === 32) return '\u2423'; if (b >= 33 && b < 127) return String.fromCharCode(b); return '0x' + b.toString(16).toUpperCase(); }
+  function classify(t) {
+    var s = t.replace(/^[\u2581#]+/, '');
+    if (!s) return 'tok-sub';
+    if (/^[0-9]+$/.test(s)) return 'tok-num';
+    if (/[\u4e00-\u9fff]/.test(s)) return 'tok-word';
+    if (!/[\p{L}\p{N}]/u.test(s)) return 'tok-punct';
+    return s.length >= 2 ? 'tok-word' : 'tok-sub';
+  }
+  function tokenize(text, mode) {
+    var cps = Array.from(text);
+    var toks = [], i = 0, n = cps.length, cur = '';
+    function flushRun() {
+      if (!cur) return;
+      if (mode === 'byte') {
+        utf8(cur).forEach(function (b) { toks.push({ text: byteLabel(b), cls: (b >= 128 ? 'tok-num' : 'tok-sub') }); });
+      } else {
+        var rank = mode === 'wp' ? wpRank : bpeRank;
+        var pieces = applyMerges(Array.from(MARK + cur), rank).filter(function (p) { return p !== MARK; });
+        if (!pieces.length) pieces = Array.from(cur);
+        pieces.forEach(function (p, idx) {
+          var base = p.replace(/^[\u2581]+/, '');
+          var disp = (mode === 'wp' && idx > 0) ? '##' + base : base;
+          toks.push({ text: disp, cls: classify(p) });
+        });
+      }
+      cur = '';
+    }
+    while (i < n) {
+      var ch = cps[i];
+      if (/\s/.test(ch)) {
+        var ws = '';
+        while (i < n && /\s/.test(cps[i])) { ws += cps[i]; i++; }
+        flushRun();
+        if (ws.length >= 2 || /[\n\t]/.test(ws)) {
+          toks.push({ text: ws.replace(/\n/g, '\u23ce').replace(/\t/g, '\u2192').replace(/ /g, '\u00b7'), cls: 'tok-punct' });
+        }
+        continue;
+      }
+      if (/[\p{L}\p{N}]/u.test(ch)) { cur += ch; i++; continue; }
+      flushRun();
+      toks.push({ text: ch, cls: 'tok-punct' });
+      i++;
+    }
+    flushRun();
+    return toks;
+  }
+  var DEF = 'Transformer 处理文本，512 tokens \uD83D\uDE80';
+  var inp = LT.h('input', { type: 'text', value: DEF, style: { width: '100%', boxSizing: 'border-box', background: 'var(--panel-2)', border: '1px solid var(--border)', borderRadius: '10px', color: 'var(--text)', fontFamily: 'var(--mono)', fontSize: '14px', padding: '9px 12px', marginBottom: '10px' } });
+  body.appendChild(inp);
+  var mode = 'bpe';
+  var seg = LT.seg(['BPE', 'WordPiece', 'Byte level'], { onchange: function (v, i) { mode = i === 1 ? 'wp' : (i === 2 ? 'byte' : 'bpe'); render(); } });
+  var ctl = LT.h('div', { class: 'flexrow', style: { marginBottom: '10px' } }, seg.el);
+  body.appendChild(ctl);
+  var chipHost = LT.h('div'); body.appendChild(chipHost);
+  var readout = LT.h('div', { class: 'small', style: { marginTop: '10px' } }); body.appendChild(readout);
+  function render() {
+    var text = inp.value;
+    chipHost.innerHTML = '';
+    var toks = tokenize(text, mode);
+    if (!toks.length) { chipHost.appendChild(LT.h('p', { class: 'muted small' }, 'Input is empty — type something.')); readout.textContent = ''; return; }
+    LT.chips(chipHost, toks);
+    var chars = Array.from(text.replace(/\s/g, '')).length;
+    var ratio = chars / Math.max(1, toks.length);
+    readout.innerHTML = 'tokens <b style="color:var(--hue)">' + toks.length + '</b> · chars (whitespace stripped) ' + chars + ' · avg <b>' + ratio.toFixed(2) + '</b> chars/token' +
+      (mode === 'byte' ? ' <span class="muted">(byte view: anything non-ASCII spreads into multiple bytes)</span>' : '');
+  }
+  inp.addEventListener('input', render);
+  render();
+});
+
+/* ============ w2 LayerNorm vs RMSNorm ============ */
+LT.widget('w2', function (root) {
+  var body = root.querySelector('.w-body');
+  var X0 = [2.0, -1.0, 0.5, 3.0, -0.5];
+  var EPS = 1e-5;
+  var s = LT.range({ label: 'Add a constant c to every element', min: -3, max: 3, step: 0.1, value: 0, fmt: function (v) { return (v >= 0 ? '+' : '') + v.toFixed(1); }, oninput: draw });
+  body.appendChild(s.el);
+  var host = LT.h('div', { style: { marginTop: '6px' } }); body.appendChild(host);
+  var readout = LT.h('div', { class: 'small muted', style: { marginTop: '10px' } }); body.appendChild(readout);
+  function ln(x) {
+    var m = x.reduce(function (a, b) { return a + b; }, 0) / x.length;
+    var v = x.reduce(function (a, b) { return a + (b - m) * (b - m); }, 0) / x.length;
+    return x.map(function (b) { return (b - m) / Math.sqrt(v + EPS); });
+  }
+  function rms(x) {
+    var ms = x.reduce(function (a, b) { return a + b * b; }, 0) / x.length;
+    return x.map(function (b) { return b / Math.sqrt(ms + EPS); });
+  }
+  function bars(host, label, arr, color, maxAbs) {
+    host.appendChild(LT.h('div', { class: 'small', style: { margin: '12px 0 2px' } }, label));
+    var wrap = LT.h('div', { class: 'flexrow', style: { alignItems: 'flex-start', gap: '8px', marginTop: '4px' } });
+    arr.forEach(function (v) {
+      var hPct = Math.min(40, Math.abs(v) / maxAbs * 40);
+      var col = LT.h('div', { style: { position: 'relative', width: '40px', height: '110px' } });
+      col.appendChild(LT.h('div', { style: { position: 'absolute', left: '4px', width: '30px', height: hPct.toFixed(1) + 'px', top: (v >= 0 ? (44 - hPct) : 44).toFixed(1) + 'px', borderRadius: '5px', background: v >= 0 ? color : LT.C.red, opacity: '0.85' } }));
+      col.appendChild(LT.h('div', { style: { position: 'absolute', left: '0', right: '0', top: '44px', borderTop: '1px solid var(--border)' } }));
+      col.appendChild(LT.h('div', { style: { position: 'absolute', left: '0', right: '0', top: '90px', textAlign: 'center', fontSize: '10px', color: 'var(--text-3)', fontFamily: 'var(--mono)' } }, v.toFixed(2)));
+      wrap.appendChild(col);
+    });
+    host.appendChild(wrap);
+  }
+  function draw() {
+    var c = s.value();
+    var x = X0.map(function (v) { return v + c; });
+    var l = ln(x), r = rms(x);
+    var maxAbs = 0.6;
+    [x, l, r].forEach(function (arr) { arr.forEach(function (v) { maxAbs = Math.max(maxAbs, Math.abs(v)); }); });
+    host.innerHTML = '';
+    bars(host, 'Input x (constant added: ' + (c >= 0 ? '+' : '') + c.toFixed(1) + ')', x, LT.C.slate, maxAbs);
+    bars(host, 'LayerNorm output (mean subtracted → shift-invariant)', l, LT.C.blue, maxAbs);
+    bars(host, 'RMSNorm output (mean not subtracted → shifts along)', r, LT.C.violet, maxAbs);
+    var mu = x.reduce(function (a, b) { return a + b; }, 0) / x.length;
+    var rmsv = Math.sqrt(x.reduce(function (a, b) { return a + b * b; }, 0) / x.length);
+    readout.innerHTML = 'Input mean μ = <b>' + mu.toFixed(3) + '</b> · RMS = <b>' + rmsv.toFixed(3) + '</b>. As you drag c: <span style="color:var(--hue)">the LayerNorm row of values stays exactly the same</span>, while the RMSNorm row shifts as a whole.';
+  }
+  draw();
+});
+
+/* ============ w3 Positional-encoding heatmap ============ */
+LT.widget('w3', function (root) {
+  var body = root.querySelector('.w-body');
+  var P = 16, D = 32;
+  function pe(p, i) { var k = Math.floor(i / 2), w = Math.pow(10000, -2 * k / D); return (i % 2 === 0) ? Math.sin(p * w) : Math.cos(p * w); }
+  var rowLab = []; for (var p = 0; p < P; p++) rowLab.push(String(p));
+  var g = LT.makeGrid(body, { r: P, c: D, rowLab: rowLab, cellPx: 15 });
+  var s = LT.range({ label: 'Position m', min: 0, max: P - 1, step: 1, value: 3, fmt: function (v) { return String(v | 0); }, oninput: draw });
+  body.appendChild(s.el);
+  var chHost = LT.h('div', { style: { marginTop: '8px' } }); body.appendChild(chHost);
+  var ch = LT.chart(chHost, { h: 190, xr: [-0.5, D - 0.5], yr: [-1.1, 1.1], xlabel: 'dim i', ylabel: 'PE value' });
+  function draw() {
+    var m = Math.round(s.value());
+    for (var i = 0; i < P; i++) {
+      for (var j = 0; j < D; j++) {
+        var v = pe(i, j), cell = g.cells[i][j];
+        var pct = Math.round(Math.abs(v) * 82 + 6);
+        cell.style.background = v >= 0
+          ? 'color-mix(in srgb, var(--hue) ' + pct + '%, var(--panel-3))'
+          : 'color-mix(in srgb, ' + LT.C.red + ' ' + pct + '%, var(--panel-3))';
+        cell.title = 'position ' + i + ' · dim ' + j + ' = ' + v.toFixed(3);
+        cell.style.outline = (i === m) ? '1px solid ' + LT.cssvar('--text-3') : '';
+      }
+    }
+    var pts = []; for (var jj = 0; jj < D; jj++) pts.push([jj, pe(m, jj)]);
+    ch.clear(); ch.axes({ xticks: 8, yticks: 2 });
+    ch.hline(0, { color: LT.cssvar('--border'), width: 1 });
+    ch.line(pts, { color: LT.C.cyan, width: 2 });
+    ch.text(D - 1, pe(m, D - 2), 'fingerprint of position ' + m, { color: LT.C.cyan, align: 'right', dy: -8 });
+  }
+  ch.setRedraw(draw);
+});
+
+/* ============ w4 Activations compared ============ */
+LT.widget('w4', function (root) {
+  var body = root.querySelector('.w-body');
+  var beta = 1.0;
+  var s = LT.range({ label: 'Swish β', min: 0.2, max: 4, step: 0.1, value: 1, fmt: function (v) { return v.toFixed(1); }, oninput: function (v) { beta = v; draw(); } });
+  body.appendChild(s.el);
+  LT.legend(body, [{ color: LT.C.amber, label: 'ReLU' }, { color: LT.C.blue, label: 'GELU' }, { color: LT.C.cyan, label: 'SiLU / Swish' }]);
+  var chHost = LT.h('div'); body.appendChild(chHost);
+  var ch = LT.chart(chHost, { h: 230, xr: [-5, 5], yr: [-1.1, 5.4], xlabel: 'input x', ylabel: 'output' });
+  function gelu(x) { return 0.5 * x * (1 + Math.tanh(Math.sqrt(2 / Math.PI) * (x + 0.044715 * x * x * x))); }
+  function silu(x) { return x / (1 + Math.exp(-beta * x)); }
+  function draw() {
+    ch.clear(); ch.axes({ xticks: 5, yticks: 7 });
+    ch.hline(0, { color: LT.cssvar('--border'), width: 1 });
+    var relu = [], g = [], si = [];
+    for (var x = -5; x <= 5.0001; x += 0.1) { relu.push([x, Math.max(0, x)]); g.push([x, gelu(x)]); si.push([x, silu(x)]); }
+    ch.line(relu, { color: LT.C.amber, width: 2 });
+    ch.line(g, { color: LT.C.blue, width: 2 });
+    ch.line(si, { color: LT.C.cyan, width: 2.4 });
+    ch.dot(-2, silu(-2), { color: LT.C.cyan, r: 4, ring: '#fff' });
+    ch.text(-4.8, 5.0, 'β = ' + beta.toFixed(1), { color: LT.C.cyan, size: 13 });
+  }
+  ch.setRedraw(draw);
+});
+
+/* ============ w5 Cross-entropy and KL ============ */
+LT.widget('w5', function (root) {
+  var body = root.querySelector('.w-body');
+  var q = 0.6, target = 'onehot';
+  var s = LT.range({ label: 'model probability on the correct class q', min: 0.05, max: 1, step: 0.01, value: 0.6, fmt: function (v) { return v.toFixed(2); }, oninput: function (v) { q = v; draw(); } });
+  body.appendChild(s.el);
+  var seg = LT.seg(['one-hot target', 'soft-label target'], { onchange: function (v, i) { target = i === 1 ? 'soft' : 'onehot'; draw(); } });
+  body.appendChild(LT.h('div', { class: 'flexrow', style: { marginBottom: '6px' } }, seg.el));
+  var host = LT.h('div'); body.appendChild(host);
+  var readout = LT.h('div', { class: 'small', style: { marginTop: '10px' } }); body.appendChild(readout);
+  var CLS = ['correct', 'B', 'C', 'D'];
+  function barsRow(host, label, dist, pickIdx, color) {
+    host.appendChild(LT.h('div', { class: 'small', style: { margin: '8px 0 0' } }, label));
+    var vb = LT.h('div', { class: 'vbars' });
+    dist.forEach(function (v, i) {
+      var d = LT.h('div', { class: 'vb' + (i === pickIdx ? ' pick' : '') });
+      d.appendChild(LT.h('i', { style: { height: (Math.max(2, v * 100)).toFixed(1) + '%' } }));
+      d.appendChild(LT.h('span', null, CLS[i] + ' ' + (v * 100).toFixed(0) + '%'));
+      vb.appendChild(d);
+    });
+    host.appendChild(vb);
+  }
+  function draw() {
+    var p = (target === 'soft') ? [0.7, 0.2, 0.07, 0.03] : [1, 0, 0, 0];
+    var rem = Math.max(0, 1 - q);
+    var qd = [q, rem * 0.5, rem * 0.3, rem * 0.2].map(function (v) { return Math.max(v, 1e-6); });
+    var H = 0, Hq = 0;
+    for (var i = 0; i < 4; i++) { if (p[i] > 0) { H -= p[i] * Math.log(p[i]); Hq -= p[i] * Math.log(qd[i]); } }
+    var KL = Hq - H, ppl = Math.exp(Hq);
+    host.innerHTML = '';
+    barsRow(host, 'Target distribution p', p, 0, LT.C.slate);
+    barsRow(host, 'Model distribution q', qd, 0, LT.C.blue);
+    readout.innerHTML = 'cross-entropy H(p,q) = <b style="color:var(--hue)">' + Hq.toFixed(3) + '</b> | target entropy H(p) = ' + H.toFixed(3) + ' | KL(p‖q) = <b>' + KL.toFixed(3) + '</b> | perplexity = <b>' + ppl.toFixed(2) + '</b>' +
+      (target === 'onehot' ? ' <span class="muted">(one-hot: H(p)=0, the three coincide = −log q)</span>' : ' <span class="muted">(soft labels: KL is the slice you can turn down)</span>');
+  }
+  draw();
+});
+
+/* ============ Self-check ============ */
+LT.quiz('q1', { questions: [
+  { q: 'What is the key difference between BPE’s and WordPiece’s merge criteria?', opts: ['BPE merges the most frequent adjacent pair; WordPiece merges the pair with the highest likelihood gain (relative frequency)', 'BPE works on bytes, WordPiece on characters', 'They are identical; only the continuation marker differs'], a: 0,
+    why: 'BPE looks only at absolute frequency, repeatedly merging the most common adjacent pair; WordPiece looks at relative frequency freq(a,b)/(freq(a)·freq(b)), preferring pairs that “show up together often but rarely apart,” so it leans toward more meaningful units and marks continuation pieces with ##.' },
+  { q: 'Why does byte-level BPE never produce an “unknown” token?', opts: ['Because its vocabulary is huge', 'Because it splits by UTF-8 bytes, and all 256 bytes are in the base vocabulary, so any character can be broken into known bytes', 'Because it learns new words online'], a: 1,
+    why: 'There are only 256 bytes, all in the base vocabulary, so any emoji, any language, any binary-like string can be broken into known bytes — no input falls outside the vocabulary, so there is no ⟨unk⟩. The cost is that emoji and Chinese often spread into several bytes and cost more tokens.' },
+  { q: 'If you add the same constant to every element, what happens to LayerNorm’s and RMSNorm’s outputs?', opts: ['Neither changes', 'LayerNorm stays the same (it subtracts the mean first); RMSNorm changes (it does not subtract the mean)', 'Both shift along with the constant'], a: 1,
+    why: 'LayerNorm subtracts the mean and then divides by the standard deviation, canceling a uniform shift, so it is shift-invariant; RMSNorm skips the mean subtraction and scales only by the RMS, so the constant leaks into the output. Because centering contributes little to quality, modern models prefer the cheaper RMSNorm.' }
+]});
+</script>
+</body>
+</html>

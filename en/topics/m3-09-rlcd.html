@@ -1,0 +1,230 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RLCD & System One Models · LLM Interactive Course</title>
+<script>try{if(localStorage.getItem('lt.theme')==='light')document.documentElement.dataset.theme='light'}catch(e){}</script>
+<link rel="stylesheet" href="../../assets/katex/katex.min.css">
+<link rel="stylesheet" href="../../assets/course.css">
+</head>
+<body data-topic="m3-09" data-module="3">
+<div class="lt-shell">
+  <aside class="lt-sidebar" id="lt-sidebar"></aside>
+  <div class="lt-sidebar-scrim" id="lt-scrim"></div>
+  <main class="lt-main">
+    <header class="lt-topbar" id="lt-topbar"></header>
+    <div class="lt-body">
+      <article class="lt-article" id="lt-article">
+
+        <div class="hero">
+          <div class="hero-band">
+            <div class="hero-kicker">Module 3 · Alignment / RLHF · Lesson 26</div>
+            <h1>RLCD &amp; System One Models</h1>
+            <div class="hero-sub">Let the model output “decisions with honest confidence,” not just a stretch of text.</div>
+            <div class="hero-en">Reinforcement Learning for Calibrated Decisions · letting code safely trust the model’s “confidence”</div>
+          </div>
+          <div class="hero-body">
+            <div class="co co-intuition"><span class="co-tag">In a nutshell</span><p>The earlier lessons of this module taught the model to “phrase things better, get problems more right.” But if the downstream is a piece of <b>code</b> — one that uses the model’s output to route tickets, block transactions, or decide whether to raise an alarm — what the code really needs isn’t a pretty sentence but a <b>trustworthy “confidence”</b>: if the model says it’s 80% sure, it should really be right about eight times out of ten.</p></div>
+            <div class="co co-note"><span class="co-tag">Prerequisites</span><p><a href="m3-01-rewardmodels.html">Reward Models</a> and <a href="m3-02-rlhf.html">RLHF</a> are about “optimizing text quality”; this lesson adds a third objective — optimizing “calibrated probabilities.” You may also want to revisit <a href="m3-06-rlvr.html">RLVR</a>.</p></div>
+            <div class="co co-analogy"><span class="co-tag">Think of it like</span><p>A chat assistant is like a friend: he says “I think it’s like this,” you weigh it for yourself, and a mistake isn’t fatal. RLCD, by contrast, is aimed at a <b>switchboard operator</b>: a routinized role; he says “I can take this ticket,” and the system really takes it. A friend can be vague; an operator cannot — the confidence he states must be the accuracy he delivers.</p></div>
+          </div>
+        </div>
+
+        <h2>Why chat can tolerate miscalibration and software can’t</h2>
+        <p>First, clear up “calibration.” When a model says “I’m 0.8 confident,” if you collect all judgments of this kind and tally them, the actual correct fraction should come out near 80% — such confidence is called <b>well-calibrated</b>. Conversely, a model that keeps insisting it is “very sure” yet is right less than half the time is called <b>overconfident</b>.</p>
+        <p>Why does chat tolerate it? Because a person stands in between: however confidently you put it, the reader weighs it himself; a mistake at most draws a jab. But once <b>the downstream is code</b>, that layer of “human weighing” is gone: code only branches on the confidence you give it — above the threshold it auto-approves, otherwise it hands off to a human. Now confidence is not a figure of speech but <b>a directly executed number</b>. If the number is meaningless, the code takes the wrong branch.</p>
+        <p>Take a guess: is a higher-accuracy model automatically more worth trusting its confidence?</p>
+
+        <details class="reveal">
+          <summary>Take a guess: does a more accurate model have more trustworthy confidence?</summary>
+          <p>Not necessarily. Accuracy and calibration are <b>two different things</b>. A model can be very accurate yet still overconfident — it says 0.99 on questions it gets right and 0.95 on questions it gets wrong, averaging ninety percent, yet within the “99% sure” band only eighty percent may actually be right. Conversely, a model with middling accuracy but good calibration has every confidence band you can take at face value — and for a system that “branches on the threshold,” the latter is often the more useful. Accuracy governs “how often it’s right on average”; calibration governs “whether your stated confidence can be taken at face value.”</p>
+        </details>
+
+        <h2>System 1 / System 2 / System One: don’t mix up the three terms</h2>
+        <p>The names look alike; they point to different things:</p>
+        <table class="tbl">
+          <tr><th>Name</th><th>Origin and meaning</th></tr>
+          <tr><td>System 1</td><td>A cognitive-psychology concept: the fast, intuitive, effortless mode of thinking.</td></tr>
+          <tr><td>System 2</td><td>The other mode in the same framework: slow, deliberate, requiring effortful reasoning.</td></tr>
+          <tr><td>System One</td><td>Here it means something else entirely: a class of models that <b>don’t generate text but return typed decisions</b> (“One” isn’t “number one” but refers to the single, typed kind).</td></tr>
+        </table>
+        <p>The problem a “System One model” solves isn’t “think fast or slow” but “<b>what type of thing does it output</b>.” An ordinary language model spits out a stretch of free text; a System One model spits out a structured decision — for example, “pick an option, tag a category, attach a score.” Its value is that downstream code can consume this decision directly, without parsing natural language.</p>
+        <div class="co co-warn"><span class="co-tag">Naming note</span><p>The abbreviation RLCD <b>has two common referents</b> — don’t mix them up: one is what this lesson covers, “Reinforcement Learning for <b>Calibrated Decisions</b>”; the other is, in some literature, “Reinforcement Learning from <b>Contrastive Distillation</b>,” a different technical line. Seeing the abbreviation, first check which phrase it expands to.</p></div>
+
+        <h2>What RLCD is: a post-training objective that rewards “honest probabilities”</h2>
+        <p>Put this module’s three objectives side by side and the difference is clear at a glance:</p>
+        <ul>
+          <li><strong>RLHF</strong> optimizes “text quality” — answers that are more likeable, more harmless, more helpful.</li>
+          <li><strong>RLVR</strong> optimizes “correctness rate” — on tasks with checkable answers, pushing up the fraction that are “done right.”</li>
+          <li><strong>RLCD</strong> optimizes “calibration” — making the model attach <b>honest confidence</b> to each decision: say 0.8, and it should be right eight times in ten.</li>
+        </ul>
+        <p>The key is the word “honest.” RLCD’s reward asks not only “did you choose correctly” but also “<b>does your stated confidence match your actual accuracy</b>.” This means two things are rewarded: getting a high-stakes judgment right and giving it high confidence; and, when unsure, <b>honestly saying you’re unsure</b> — even if that costs you weight, it is encouraged more than “bluffing certainty.” This “reward calibration” objective is in line with the idea of proper scoring rules (see below) that has long existed in machine learning.</p>
+        <div class="co co-idea"><span class="co-tag">An insight</span><p>Calibration has a counterintuitive sweet spot: <b>a model that honestly says “I’m not sure” is actually more trustworthy</b>. Because its high-confidence band really does carry high accuracy, the system dares to auto-handle the “high confidence” band hands-off. Calibration’s value isn’t “being more accurate” but “making that number usable.”</p></div>
+
+        <h2>How to measure calibration: reliability diagrams, ECE, Brier</h2>
+        <p>To optimize “confidence” as a metric you first have to be able to <b>measure</b> it. The classic plot is the <b>reliability diagram</b>: bin all predictions by confidence (0-10%, 10-20%, …) and check whether each bin’s <b>average predicted confidence</b> lines up with its <b>actual accuracy</b>. The diagonal = perfect calibration. <b>ECE (Expected Calibration Error)</b> takes each bin’s “confidence − actual accuracy,” takes the absolute value, weights it by the bin’s sample size, and sums — one number summarizing “how far off the diagonal it is.” Another common one is the <b>Brier score</b>: average the squared error between “predicted probability” and “actual outcome (0 or 1),” penalizing both “inaccuracy” and “miscalibration.”</p>
+        <p>Below, run a calibration lab yourself: drag the temperature to “sharpen” or “flatten” the confidence of the same batch of predictions, and watch how the reliability diagram changes and how ECE moves. (“Temperature” here is a simplified metaphor: the more confidently a model is trained, the sharper it often becomes.)</p>
+
+        <div class="widget" id="w1">
+          <div class="w-head"><span class="w-label">Interactive · Calibration-plot lab</span><span class="w-note">Drag the temperature · watch the reliability plot and ECE</span></div>
+          <div class="w-body"></div>
+          <div class="w-foot">How to read: <b>the closer the points are to the diagonal, the better the calibration</b>. At temperature = 1 the model’s confidence ≈ the true probability and ECE is smallest; move either way (more confident or more conservative) and the points drift off the diagonal, raising ECE.</div>
+        </div>
+
+        <h2>Putting calibrated confidence to work: threshold routing and human fallback</h2>
+        <p>Once calibration stands up, the usage is direct: set a <b>threshold</b> for each decision — high enough confidence goes to the system to handle automatically; not high enough hands off to a human. The threshold isn’t arbitrary; it directly decides two things: the <b>coverage ratio of automatic handling</b> (how much labor is saved) and the <b>error ratio within automatic handling</b> (how much is let through wrongly). Route the same batch of confidence-tagged decisions by threshold and see this trade-off for yourself:</p>
+
+        <div class="widget" id="w2">
+          <div class="w-head"><span class="w-label">Interactive · Confidence-threshold routing</span><span class="w-note">Drag the threshold · watch the auto rate and error rate</span></div>
+          <div class="w-body"></div>
+          <div class="w-foot">How to read: <b>the higher the threshold, the lower the auto rate, the lower the error rate, and the more hands off to a human (higher cost)</b>. Only a well-calibrated model makes this trade-off curve smooth and usable; with a badly calibrated model, no threshold adjustment feels comfortable.</div>
+        </div>
+
+        <div class="widget" id="w3">
+          <div class="w-head"><span class="w-label">Interactive · Three objectives compared (flip cards)</span><span class="w-note">Click a card to flip</span></div>
+          <div class="w-body"></div>
+          <div class="w-foot">How to read: <b>RLHF governs “saying it well,” RLVR governs “getting it right,” RLCD governs “saying it accurately (honest confidence)”</b> — the three objectives can stack, but don’t expect one to substitute for another.</div>
+        </div>
+
+        <p>Connect these two components and you get the full picture of System One: the model returns a <b>typed decision</b> (what it picked, which class, with a score), and downstream code uses a <b>calibrated threshold</b> to decide automatic or hand off. RLCD trains the first half (making that score honest); threshold routing is the second half (putting that honesty to use).</p>
+
+        <h2>In production: treating “confidence” as a usable signal</h2>
+        <div class="co co-prod"><span class="co-tag">In production</span><p>To really put calibrated confidence to work, teams usually do four things: <b>① hold out a calibration set</b> — never evaluate calibration on training data, or it self-flatters; <b>② plot a reliability diagram and report ECE</b> — turn “is the confidence honest” into a trackable release metric; <b>③ set the threshold from data, not from gut feel</b> — sweep thresholds on the hold-out set, back out the auto rate from “how much error is acceptable,” then do the labor math; <b>④ add monitoring and drift alerts</b> — when data shifts, calibration quietly degrades and the threshold must be retuned along with it.</p></div>
+        <p>A concrete example is a typed-decision model: what it returns is no longer a passage but a structure like “<b>option + category + score</b>” — pick an option, tag a category, attach a calibrated confidence. One thing it especially stresses is “<b>don’t claim what you aren’t claiming</b>”: when unsure, explicitly mark a low score and hand it to a human, rather than papering it over with a confident sentence. This contrasts sharply with “chat can be vague.”</p>
+        <div class="co co-pitfall"><span class="co-tag">Common pitfall / candor</span><p>This lesson’s field is very new, with limited public evidence. <b>To be clear</b>: RLCD’s exact reward form hasn’t been fully disclosed, and the product examples here are mostly vendor self-reports that should be treated as “pending independent verification”; the idea of “rewarding calibration with proper scoring rules,” however, has long been supported by peer-reviewed work. This lesson keeps “established ideas” and “vendor claims” apart — do the same when you cite them.</p></div>
+
+        <div class="recap">
+          <h3>Key takeaways</h3>
+          <ul>
+            <li>Calibration = saying 0.8 confidence and actually being right eight times in ten; it’s a separate thing from accuracy — more accurate isn’t the same as more calibrated.</li>
+            <li>Chat can tolerate miscalibration (a person stands guard); software can’t (code branches directly on confidence).</li>
+            <li>System 1 / System 2 are the two modes of thinking, fast and slow; System One refers to a model that “returns typed decisions” — don’t mix them up.</li>
+            <li>Three objectives: RLHF optimizes text quality, RLVR optimizes correctness rate, RLCD optimizes “whether confidence is honest.”</li>
+            <li>Measuring calibration: reliability diagram (confidence vs actual accuracy) + ECE + Brier; sharpening temperature-style raises ECE.</li>
+            <li>The usage is threshold routing: the higher the threshold, the lower the auto rate, the lower the error rate, and the more hand-offs; good calibration is what makes the curve usable.</li>
+            <li>Production points: hold out a calibration set, report ECE, set thresholds from data, monitor drift; the field is very new and vendor claims need independent verification.</li>
+          </ul>
+        </div>
+
+        <div class="quiz" id="q1">
+          <div class="w-head"><span class="w-label">Self-check · 3 questions</span></div>
+          <div class="w-body"></div>
+        </div>
+
+      </article>
+      <aside class="lt-toc" id="lt-toc"></aside>
+    </div>
+    <nav class="lt-pager" id="lt-pager"></nav>
+  </main>
+</div>
+<script src="../../assets/katex/katex.min.js"></script>
+<script src="../../assets/katex/auto-render.min.js"></script>
+<script src="../../assets/course.js"></script>
+<script>
+/* ============ w1 calibration-plot lab ============ */
+LT.widget('w1', function (root) {
+  var body = root.querySelector('.w-body');
+  var N = 400, NB = 10;
+  var rnd = LT.rng(20260901);
+  var zs = [], us = [], corr = [], i;
+  for (i = 0; i < N; i++) { zs.push(LT.gauss(rnd)); us.push(rnd()); }
+  for (i = 0; i < N; i++) { var p0 = 1 / (1 + Math.exp(-zs[i])); corr.push(us[i] < p0 ? 1 : 0); }
+  function confOf(z, T) { return 1 / (1 + Math.exp(-z / T)); }
+  var T0 = 1;
+  var sT = LT.range({ label: 'Temperature (sharper = more confident)', min: 0.3, max: 3, step: 0.05, value: 1, fmt: function (v) { return v.toFixed(2); }, oninput: function (v) { T0 = v; draw(); } });
+  body.appendChild(sT.el);
+  var chartHost = LT.h('div');
+  body.appendChild(chartHost);
+  var readout = LT.h('div', { class: 'small', style: { marginTop: '8px' } });
+  body.appendChild(readout);
+  var ch = LT.chart(chartHost, { h: 300, xr: [0, 1], yr: [0, 1], xlabel: 'Predicted confidence (bin mean)', ylabel: 'Actual accuracy' });
+  function draw() {
+    var bins = [];
+    for (var b = 0; b < NB; b++) bins.push({ n: 0, sc: 0, sa: 0 });
+    for (i = 0; i < N; i++) {
+      var c = confOf(zs[i], T0);
+      var bi = Math.min(NB - 1, Math.floor(c * NB));
+      bins[bi].n++; bins[bi].sc += c; bins[bi].sa += corr[i];
+    }
+    var ece = 0, pts = [];
+    for (var b2 = 0; b2 < NB; b2++) {
+      var bn = bins[b2];
+      if (bn.n === 0) continue;
+      var mc = bn.sc / bn.n, ma = bn.sa / bn.n;
+      ece += (bn.n / N) * Math.abs(ma - mc);
+      pts.push({ x: mc, y: ma, n: bn.n });
+    }
+    ch.clear(); ch.axes({ xticks: 5, yticks: 5 });
+    ch.line([[0, 0], [1, 1]], { color: LT.C.slate, width: 1.6, dash: [5, 4] });
+    ch.text(0.72, 0.6, 'perfect-calibration line', { color: LT.C.slate, size: 11, dx: 4, dy: -4 });
+    pts.forEach(function (pt) {
+      ch.dot(pt.x, pt.y, { r: 3 + Math.sqrt(pt.n) * 0.7, color: LT.C.cyan, ring: '#fff' });
+    });
+    readout.innerHTML = 'Temperature T = <b>' + T0.toFixed(2) + '</b> | ECE = <b style="color:' + (ece < 0.04 ? 'var(--ok, #34d399)' : ece < 0.09 ? 'var(--warn,#fbbf24)' : 'var(--bad, #f87171)') + '">' + (ece * 100).toFixed(1) + '%</b> (lower is better-calibrated). ' +
+      (T0 < 0.95 ? 'Currently biased “confident”: the confidence is sharper than the true probability and the points sit below the diagonal overall — overstating.' : T0 > 1.05 ? 'Currently biased “conservative”: the confidence is squeezed toward the middle and the points sit above the diagonal overall — underestimating.' : 'Currently close to calibrated: the points basically hug the perfect-calibration line.');
+  }
+  ch.setRedraw(draw);
+});
+
+/* ============ w2 threshold routing ============ */
+LT.widget('w2', function (root) {
+  var body = root.querySelector('.w-body');
+  var N = 500;
+  var rnd = LT.rng(20260101);
+  var conf = [], corr = [], i;
+  for (i = 0; i < N; i++) { var c = rnd(); conf.push(c); corr.push(rnd() < c ? 1 : 0); }
+  var tau = 0.7;
+  var sT = LT.range({ label: 'Auto-handling threshold τ', min: 0, max: 1, step: 0.02, value: 0.7, fmt: function (v) { return v.toFixed(2); }, oninput: function (v) { tau = v; draw(); } });
+  body.appendChild(sT.el);
+  var chartHost = LT.h('div');
+  body.appendChild(chartHost);
+  var legendHost = LT.h('div');
+  body.appendChild(legendHost);
+  var readout = LT.h('div', { class: 'small', style: { marginTop: '8px' } });
+  body.appendChild(readout);
+  var ch = LT.chart(chartHost, { h: 260, xr: [0, 1], yr: [0, 1], xlabel: 'Threshold τ', ylabel: 'Proportion' });
+  LT.legend(legendHost, [{ color: LT.C.green, label: 'Auto-handling rate (coverage)' }, { color: LT.C.red, label: 'Error rate (errors within auto)' }]);
+  function stats(t) {
+    var auto = 0, wrongAuto = 0, human = 0, wrongHuman = 0;
+    for (var k = 0; k < N; k++) {
+      if (conf[k] >= t) { auto++; if (!corr[k]) wrongAuto++; }
+      else { human++; if (!corr[k]) wrongHuman++; }
+    }
+    return { auto: auto, autoRate: auto / N, wrongAuto: wrongAuto, errRate: auto ? wrongAuto / auto : 0, humanRate: human / N, wrongHumanRate: human ? wrongHuman / human : 0 };
+  }
+  function draw() {
+    ch.clear(); ch.axes({ xticks: 5, yticks: 5 });
+    var cov = [], err = [];
+    for (var t = 0; t <= 1.0001; t += 0.02) { var s = stats(t); cov.push([t, s.autoRate]); err.push([t, s.errRate]); }
+    ch.line(cov, { color: LT.C.green, width: 2.4 });
+    ch.line(err, { color: LT.C.red, width: 2.4 });
+    ch.vline(tau, { dash: [3, 3], color: LT.C.slate });
+    var s = stats(tau);
+    ch.dot(tau, s.autoRate, { color: LT.C.green, r: 4, ring: '#fff' });
+    ch.dot(tau, s.errRate, { color: LT.C.red, r: 4, ring: '#fff' });
+    readout.innerHTML = 'Threshold τ = <b>' + tau.toFixed(2) + '</b>: auto-handled <b style="color:var(--ok, #34d399)">' + (s.autoRate * 100).toFixed(1) + '%</b> (' + s.auto + '/' + N + ' items), of which mis-routed <b style="color:var(--bad, #f87171)">' + (s.errRate * 100).toFixed(1) + '%</b>; handed to human <b>' + (s.humanRate * 100).toFixed(1) + '%</b> (the human side itself is <b>' + (s.wrongHumanRate * 100).toFixed(1) + '%</b> wrong, caught by the human).' +
+      (tau < 0.5 ? 'Threshold low: high auto rate, but more mis-routes.' : tau > 0.85 ? 'Threshold high: very low mis-route rate, but a heavy human load.' : 'In the middle: trading off “save labor” against “mis-route less.”');
+  }
+  ch.setRedraw(draw);
+});
+
+/* ============ w3 three objectives compared (flip cards) ============ */
+LT.flip('w3', [
+  { f: 'RLHF', b: 'Optimizes “text quality.” Uses human (or AI) preference pairs to train the model to make answers more likeable, more helpful, more harmless. Measured by: win rate, human rating, spot-checks.' },
+  { f: 'RLVR', b: 'Optimizes “correctness rate.” The reward comes from a verifiable program (answer matching / unit tests), pushing up the fraction “done right.” Measured by: accuracy on each benchmark.' },
+  { f: 'RLCD', b: 'Optimizes “whether confidence is honest.” The reward asks not just right or wrong but “does your stated confidence match your actual accuracy.” Measured by: reliability diagram, ECE, Brier.' }
+]);
+
+/* ============ self-check ============ */
+LT.quiz('q1', { questions: [
+  { q: 'What is the most accurate description of “well-calibrated”?', opts: ['The model has high accuracy', 'When the model says it’s 0.8 confident, that kind of judgment is really right about eighty percent of the time', 'The model is never overconfident'], a: 1,
+    why: 'Calibration is about “how well confidence matches true accuracy”: collect judgments of the same kind and the actually-correct fraction within the 0.8-confidence band should be near 80%. It’s a separate thing from accuracy — a model can be very accurate yet still overconfident.' },
+  { q: 'Why can chat tolerate miscalibration while a system where “code consumes the output directly” cannot?', opts: ['Chat users are more forgiving (a person stands guard), whereas code branches directly on confidence, so a meaningless number takes the wrong branch', 'Because code computes faster than a person', 'Because chat doesn’t need confidence'], a: 0,
+    why: 'In chat a person stands in between and weighs the truth; in a system the code only auto-approves or hands off by the confidence threshold you give it — confidence becomes a directly executed number and must be calibrated to mean anything.' },
+  { q: 'In threshold routing, what happens when you raise the auto-handling threshold?', opts: ['The auto-handling rate rises', 'The auto-handling rate falls, the error rate falls, and the hand-off ratio rises (human cost rises)', 'ECE automatically drops to 0'], a: 1,
+    why: 'Only high-confidence decisions get auto-approved: the higher the threshold, the fewer can be automated (coverage↓), but the fewer mistakes within the automated set (error↓), so the more samples hand off to a human (cost↑). Good calibration is what makes this trade-off curve smooth and usable.' }
+]});
+</script>
+</body>
+</html>

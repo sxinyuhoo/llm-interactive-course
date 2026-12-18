@@ -1,0 +1,269 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>The Post-training Landscape · LLM Interactive Course</title>
+<script>try{if(localStorage.getItem('lt.theme')==='light')document.documentElement.dataset.theme='light'}catch(e){}</script>
+<link rel="stylesheet" href="../../assets/katex/katex.min.css">
+<link rel="stylesheet" href="../../assets/course.css">
+</head>
+<body data-topic="m1-08" data-module="1">
+<div class="lt-shell">
+  <aside class="lt-sidebar" id="lt-sidebar"></aside>
+  <div class="lt-sidebar-scrim" id="lt-scrim"></div>
+  <main class="lt-main">
+    <header class="lt-topbar" id="lt-topbar"></header>
+    <div class="lt-body">
+      <article class="lt-article" id="lt-article">
+
+        <div class="hero">
+          <div class="hero-band">
+            <div class="hero-kicker">Module 1 · LLM Training Pipeline · Lesson 08</div>
+            <h1>The Post-training Landscape</h1>
+            <div class="hero-sub">Pre-training grows the “capability”; post-training decides “which behavior gets expressed” — with very little data, turning a continuation engine into an assistant.</div>
+            <div class="hero-en">Post-training · SFT → preference optimization → safety → distillation</div>
+          </div>
+          <div class="hero-body">
+            <div class="co co-intuition"><span class="co-tag">In a nutshell</span><p>Pre-training gave the model all the knowledge, but it trained it into a “document continuation engine” — ask it a question and it often <b>asks you several more back</b>, because that is how questions and answers sit side by side in web text. What post-training does is <b>draw out</b> that latent capability and <b>straighten it</b> into useful behavior.</p></div>
+            <div class="co co-note"><span class="co-tag">Prerequisites</span><p>This lesson is the overview map of post-training; the next one, <a href="m1-09-sft.html">Supervised Fine-tuning (SFT)</a>, details the first step. Module 2 and 3’s <a href="m3-02-rlhf.html">RLHF</a> and <a href="m3-03-ppo.html">PPO</a> come back to the preference optimization that follows the second step.</p></div>
+            <div class="co co-analogy"><span class="co-tag">Think of it like</span><p>An erudite old professor who cannot make small talk: pre-training had him read every book, while post-training is a few dozen hours of “social etiquette” — teaching him when to answer, when to refuse, when to use a tool, and when to stop talking.</p></div>
+          </div>
+        </div>
+
+        <h2>From “continuation engine” to “assistant”</h2>
+        <p>A base model is essentially a next-token predictor, not an assistant. Give it a question and it may answer, or it may toss a few more questions back — both are common in web text. Post-training turns it into an assistant that follows instructions, holds a conversation, uses tools, refuses when it should, and stops when it is done.</p>
+        <p>Compared with post-training’s data volume, pre-training is astronomically larger: post-training uses only <b>thousands to a few million</b> samples, while pre-training is trillions of tokens. The <strong>LIMA paper</strong> (Zhou et al., 2023) pushed this to the extreme with its “superficial alignment hypothesis”: almost all of a model’s knowledge comes from pre-training, and alignment mainly teaches it <b>which format and style</b> to answer in. The view is contested — today’s large-scale RL genuinely does teach models <b>new skills</b>, such as long chain-of-thought reasoning — but it explains one fact: why so little data can shift perception so much.</p>
+        <p>Why is it so cheap? Because pre-training already stuffed “all possible continuations” into the distribution; post-training simply <b>picks out the branch we want and amplifies it</b>. Like a big can of paint that is already mixed: post-training just drops in a few drops of the directional color — minimal cost, huge perceptual change. That is also why the bottleneck for a post-training team is often not compute but <b>data taste</b>.</p>
+
+        <details class="reveal">
+          <summary>Take a guess: why does a well-trained base model sometimes answer your question with more questions?</summary>
+          <p>Because it only learned “how to continue text”, not “how to be an assistant”. In the text of web pages, forums and Q&amp;A sites, a question followed by more questions, comments and links is all very common. Facing a sentence, a base model is only doing “the most natural continuation” — it treats the “question” as a piece of text to be continued, not a request to be answered. Straightening out this step is exactly SFT’s job.</p>
+        </details>
+
+        <h2>The standard recipe: three steps</h2>
+        <p>The classic post-training template has just three steps: teach the format, then teach the preference, then reinforce. Walk through each stage’s inputs, goal, product, and its easiest pitfall:</p>
+
+        <div class="widget" id="w1">
+          <div class="w-head"><span class="w-label">Interactive · Post-training pipeline</span><span class="w-note">Click “Next” to step through</span></div>
+          <div class="w-body"></div>
+          <div class="w-foot">How to read: <b>each stage consumes the previous stage’s product</b> — the SFT’d policy generates preference data, the preference data trains the reward model, and the reward model drives RL. The glue in between is rejection sampling.</div>
+        </div>
+
+        <p>Beyond the three steps, a real pipeline hangs one more segment on each end: up front, a <strong>mid-training</strong> step (also called annealing, upsampling high-quality math, code and instruction data at the tail of pre-training); toward the back, safety fine-tuning, distillation and deployment. The whole chain:</p>
+        <p class="mono small" style="line-height:2.2">
+          <span class="pill">Pre-training</span> → <span class="pill">mid-training annealing</span> → <span class="pill">SFT</span> → <span class="pill">reward model</span> → <span class="pill">preference optimization</span> → <span class="pill">safety / eval</span> → <span class="pill">distillation / deployment</span>
+        </p>
+
+        <h2>Real recipes are evolving</h2>
+        <p>“Three steps” is just the template. Look at a few published recipes and you can see how it grew — toggle through them:</p>
+
+        <div class="widget" id="w2">
+          <div class="w-head"><span class="w-label">Interactive · Recipe comparator</span><span class="w-note">Pick a lab · see its stage pipeline and highlights</span></div>
+          <div class="w-body"></div>
+          <div class="w-foot">How to read: <b>the recurring pattern is “SFT first, then iterate with preference or RL, glue with rejection sampling, and use RLVR wherever answers are verifiable”</b>.</div>
+        </div>
+
+        <div class="co co-note"><span class="co-tag">Pattern summary</span><p>Pulling out the commonalities from the comparison above: <b>① SFT leads off</b>; <b>② the preference / RL stage repeats round after round</b> (Llama 2 ran five rounds, Llama 3 six); <b>③ rejection sampling glues adjacent stages together</b>; <b>④ wherever answers are verifiable, use RLVR</b> (math, code).</p></div>
+
+        <h2>Rejection sampling: the glue between stages</h2>
+        <p><strong>Rejection-sampling fine-tuning (also called best-of-N fine-tuning or expert iteration)</strong> is the most common connecting step: for each prompt, <b>sample several answers</b> from the current best model, score them with a reward model or verifier, <b>keep only the best few</b>, then train on them again as ordinary SFT data.</p>
+        <p>Its cleverness: <b>it uses a reward signal yet has none of RL’s instability</b> — the training step is plain supervised learning. Feel the diminishing returns of best-of-N for yourself:</p>
+
+        <div class="widget" id="w3">
+          <div class="w-head"><span class="w-label">Interactive · Rejection-sampling lab (best-of-N)</span><span class="w-note">Drag N · fixed seed, reproducible</span></div>
+          <div class="w-body"></div>
+          <div class="w-foot">How to read: <b>the larger N, the higher the quality of the best sample picked out, but with diminishing marginal returns</b> — the curve flattens quickly. That is its ceiling.</div>
+        </div>
+        <p>A concrete example: for a math problem, sampling 16 times may get it right only 2 times; pick out those two correct solutions and put them back in as SFT data, and next time the model is more likely to get it right in one shot. Over several rounds, the correct solution is slowly “lifted” within the distribution. The cost is that each problem needs many candidates generated, and sampling cost grows linearly with N — so N should be set near the knee where returns start to flatten.</p>
+
+        <div class="co co-warn"><span class="co-tag">Its ceiling</span><p>Rejection sampling <b>can only learn from successes</b> — it filters out failing samples and never analyzes why they failed. And best-of-N’s ceiling is “the best result the model itself can produce”: if the model simply cannot produce the correct solution, no amount of extra sampling will pick it out. This is exactly why pipelines usually follow it with DPO or RL — those methods also <b>learn from failures</b>.</p></div>
+
+        <h2>Why recipes iterate, and model merging</h2>
+        <p>A preference dataset or reward model is made <b>from the outputs of one particular model</b>, and describes only that model. Once the policy grows stronger, the mistakes it makes are different ones, showing up in places the old data never covered — the old data no longer fits the new model. So the recipe runs over and over: generate with the latest model → collect new preferences or verification samples on its outputs → retrain → evaluate → go again. RLHF calls this <strong>iterative / online training</strong>. Llama 2 iterated five rounds, Llama 3 six.</p>
+        <p>Sitting right next to this process is a nearly free technique: <strong>model merging</strong> — combine the weights of several fine-tuned models directly, with no training at all. It works because models fine-tuned from the same base sit close together in weight space, so their interpolation still lands in a region that performs well:</p>
+        \[ \theta_{\text{merged}}=\theta_{\text{base}}+\sum_i \lambda_i\,(\theta_i-\theta_{\text{base}}) \]
+        <p>Reading it: treat “fine-tuned − base” as an additive <strong>task vector</strong>, and add it back to the base weighted by \\( \lambda_i \\). Drag \\( \lambda \\) and see what happens when you mix two skills together:</p>
+
+        <div class="widget" id="w4">
+          <div class="w-head"><span class="w-label">Interactive · Model merging (task vectors)</span><span class="w-note">Drag the mixing coefficient λ</span></div>
+          <div class="w-body"></div>
+          <div class="w-foot">How to read: <b>merging is not a “have it both ways” magic trick</b> — whoever λ leans toward gets stronger and the other side drops off; but at a balanced point, both sides look “decent”. Methods like TIES/DARE are designed specifically to reduce the interference that arises during merging.</div>
+        </div>
+
+        <p>A few common names in the merging family: <strong>weight averaging / model soups</strong> (Wordtsman et al.) averages several models fine-tuned from the same base, often beating the best single one and at no extra inference cost; <strong>task arithmetic</strong> (Ilharco et al.) adds task vectors to gain a skill and subtracts to remove a behavior; <strong>TIES-merging</strong> trusts only the part of the update whose signs agree and prunes the scattered changes, while <strong>DARE</strong> randomly drops most of the task vector and scales the rest back up — all of them tackle the same problem: interference during merging.</p>
+
+        <h2>Safety fine-tuning and over-refusal</h2>
+        <p>Safety is trained with the same toolkit: SFT samples of safe answers, a separate safety reward model, adversarial “red-team” prompts, and written-out principles (Constitutional AI). The hard part is not the training but the <b>degree</b>. Safety training that is too weak and the model helps with genuinely harmful requests; too strong and it starts <b>over-refusing</b> — turning down requests that sound dangerous but are harmless, like “how do I kill a Python process?”. Benchmarks like XSTest specifically measure this, and Llama 2 tracked a “false refusal rate” right alongside its safety metrics. Safety training can also drag down general capability — that is what RLHF calls the <strong>alignment tax</strong>.</p>
+        <p>There is also a hidden cost: alignment done for safety can incidentally weaken general capability or creative diversity. One industry practice is to mix a little pre-training data into the RL stage (as in InstructGPT’s PPO-ptx), or to use model merging to average the weights of a “safe version” and a “capable version”, to get as much of both as possible.</p>
+        <div class="co co-pitfall"><span class="co-tag">Common pitfall</span><p>Understanding “safety” as “refuse more”. The real dilemma is a <b>pair of metrics</b>: drive down the harmful-compliance rate and hold down the over-refusal rate. Watch only one and the other is sure to worsen. Pre-release evaluation must look at both together (see <a href="m3-08-safety.html">Safety &amp; Red-Teaming</a>).</p></div>
+
+        <h2>In production: what modern pipelines are still adding</h2>
+        <p>The standard three steps are just the skeleton. Today’s big pipelines stack more stages on top, and increasingly they are <b>iterative</b> (multiple rounds of collecting preference data + optimization):</p>
+        <table class="tbl">
+          <tr><th>New stage</th><th>What it does</th><th>Typical example</th></tr>
+          <tr><td>mid-training (annealing)</td><td>Upsample high-quality math/code/instruction data at the tail of pre-training while the learning rate decays</td><td>Most frontier labs</td></tr>
+          <tr><td>Reasoning RL (RLVR)</td><td>Train long chain-of-thought on verifiable answers</td><td>DeepSeek-R1</td></tr>
+          <tr><td>Tool / agent training</td><td>Train on tool-call traces and sandboxed environments</td><td>See “Agents &amp; Tool Use”</td></tr>
+          <tr><td>Long context</td><td>A dedicated stretch of continued training on long documents</td><td>See “Long-Context Scaling”</td></tr>
+          <tr><td>Distillation</td><td>Train a smaller model on a stronger model’s outputs</td><td>See “Knowledge Distillation”</td></tr>
+        </table>
+        <div class="co co-prod"><span class="co-tag">In production</span><p>A practical maxim: <b>post-training does not change what a model “knows”, it decides how it “performs”.</b> A few thousand carefully chosen good samples can greatly shift perceived quality without touching the underlying knowledge. So teams pour their energy into <b>data quality, decontamination, style consistency</b> — not model size.</p></div>
+
+        <div class="recap">
+          <h3>Key takeaways</h3>
+          <ul>
+            <li>Pre-training grows the capability; post-training decides which behavior gets expressed; it uses thousands to a few million samples to put trillions of tokens of learned knowledge to work.</li>
+            <li>The standard three steps: SFT (learn the format) → reward model (learn preferences) → preference optimization (RLHF/DPO/GRPO). mid-training annealing hangs in front and safety/distillation behind.</li>
+            <li>Real recipes iterate repeatedly (Llama 2 five rounds, Llama 3 six), because preference data describes “the model that generated it”, and any change to the policy forces a refresh.</li>
+            <li>Rejection sampling = best-of-N fine-tuning: sample many, score and keep the best, use them as SFT data; it uses a reward signal without RL, at the cost of learning only from successes and having its ceiling capped by the model’s own.</li>
+            <li>Model merging: task vectors \\( \theta_i-\theta_{\text{base}} \\) added weighted; weight averaging often beats a single model, TIES/DARE handle interference.</li>
+            <li>The safety-training dilemma: too weak and there is no floor, too strong and it over-refuses; you must watch the harmful-compliance rate and the false-refusal rate together, and guard against the alignment tax.</li>
+          </ul>
+        </div>
+
+        <div class="quiz" id="q1">
+          <div class="w-head"><span class="w-label">Self-check · 3 questions</span></div>
+          <div class="w-body"></div>
+        </div>
+
+      </article>
+      <aside class="lt-toc" id="lt-toc"></aside>
+    </div>
+    <nav class="lt-pager" id="lt-pager"></nav>
+  </main>
+</div>
+<script src="../../assets/katex/katex.min.js"></script>
+<script src="../../assets/katex/auto-render.min.js"></script>
+<script src="../../assets/course.js"></script>
+<script>
+/* ============ w1 Post-training pipeline ============ */
+(function () {
+  function flow(list) {
+    return list.map(function (x, i) { return (i ? '<span class="muted"> → </span>' : '') + '<span class="pill">' + x + '</span>'; }).join('');
+  }
+  LT.stepper('w1', {
+    title: '',
+    steps: [
+      { label: '① SFT: learn the assistant format', html: '<p>Use high-quality (prompt → response) demonstrations to teach the model “how to answer an instruction, and to stop when done”. Mechanically it is the same cross-entropy objective as pre-training, only with new data and the loss computed on the assistant’s answer alone.</p><p class="mono small">' + flow(['demo data', 'masked loss', 'instruction-following policy']) + '</p><p class="muted small">Details in the next lesson, SFT.</p>' },
+      { label: '② Reward model: distill preferences into a score', render: function (st) { st.innerHTML = '<p>Have annotators (or an AI) choose the better of two answers to the same prompt, and train a “base + scalar head” model that turns “which one do people prefer” into a computable score.</p><p class="mono small">' + flow(['paired preferences', 'Bradley-Terry', 'scalar reward']) + '</p>'; } },
+      { label: '③ Preference optimization: align the policy to the score', render: function (st) { st.innerHTML = '<p>Use RLHF (PPO) or its offline cousin DPO, or GRPO for verifiable tasks, to optimize the policy. The objective usually carries a constraint of “don’t drift too far from the reference model”.</p><p class="mono small">' + flow(['policy π', 'max reward − KL', 'a better policy']) + '</p>'; } },
+      { label: '④ Safety / eval', render: function (st) { st.innerHTML = '<p>Train “what to refuse” with safety SFT and safety preference pairs, while guarding “don’t over-refuse” with the false-refusal rate; run benchmarks and red-teaming, measuring ASR and over-refusal rate.</p>'; } },
+      { label: '⑤ Distillation / deployment', render: function (st) { st.innerHTML = '<p>Distill capability from a stronger teacher into a smaller student, or merge and quantize the weights before shipping. Loop back to ②③ — because as the policy grows stronger, the mistakes it makes change too.</p><p class="mono small">' + flow(['teacher outputs', 'distill/merge/quantize', 'ship']) + '</p>'; } }
+    ]
+  });
+})();
+
+/* ============ w2 Recipe comparator ============ */
+LT.widget('w2', function (root) {
+  var body = root.querySelector('.w-body');
+  var recipes = [
+    { name: 'InstructGPT', steps: ['SFT', 'reward model', 'PPO'], note: 'The original template; PPO mixes in pre-training gradients (PPO-ptx) to limit capability regression.' },
+    { name: 'Llama 2-Chat', steps: ['SFT', 'preference→RM→rejection sampling ×5', 'PPO added in the final round'], note: 'Five rounds of iteration, with two separate reward models for helpfulness and safety.' },
+    { name: 'Llama 3', steps: ['RM→rejection sampling→SFT→DPO ×6', 'weight averaging'], note: 'DPO replaces PPO, with weight averaging across models from different runs of each stage.' },
+    { name: 'Tülu 3', steps: ['SFT', 'DPO (on/off-policy mix)', 'RLVR'], note: 'A fully open recipe, ending with a stretch of RL on verifiable rewards.' },
+    { name: 'DeepSeek-R1', steps: ['cold-start SFT', 'reasoning RL (GRPO)', 'rejection-sampling SFT', 'all-task RL'], note: 'Reasoning ability is learned mainly through RL (see “Reasoning Model Training”).' }
+  ];
+  var seg = LT.seg(recipes.map(function (r) { return r.name; }), { onchange: function (v, i) { show(i); } });
+  body.appendChild(seg.el);
+  var host = LT.h('div', { style: { marginTop: '12px' } }); body.appendChild(host);
+  function show(i) {
+    var r = recipes[i];
+    host.innerHTML = '';
+    var fr = LT.h('div', { style: { lineHeight: '2.2' } });
+    r.steps.forEach(function (s, k) {
+      if (k) fr.appendChild(LT.h('span', { class: 'muted' }, ' → '));
+      fr.appendChild(LT.h('span', { class: 'pill' }, s));
+    });
+    host.appendChild(fr);
+    host.appendChild(LT.h('p', { class: 'small', style: { margin: '8px 0 0' } }, 'Highlights: ' + r.note));
+  }
+  show(0);
+});
+
+/* ============ w3 Rejection-sampling lab ============ */
+LT.widget('w3', function (root) {
+  var body = root.querySelector('.w-body');
+  var rnd = LT.rng(20260808);
+  var P = 40, K = 64;
+  var samples = [], rmax = [];
+  for (var p = 0; p < P; p++) {
+    var mu = 0.30 + rnd() * 0.55;           // base quality level of the model for each problem (varies by difficulty)
+    var arr = [], run = 0;
+    for (var k = 0; k < K; k++) {
+      var val = mu + LT.gauss(rnd) * 0.14;
+      val = LT.clamp(val, 0, 1);
+      arr.push(val);
+      if (val > run) run = val;
+      if (k === 0) rmax[p] = [run]; else rmax[p].push(run);
+    }
+    samples.push(arr);
+  }
+  var N = 8;
+  var sN = LT.range({ label: 'Number of sampled answers N', min: 1, max: 64, step: 1, value: 8, fmt: function (v) { return v + ' samples'; }, oninput: function (v) { N = v; draw(); } });
+  body.appendChild(sN.el);
+  var host = LT.h('div', { style: { marginTop: '8px' } }); body.appendChild(host);
+  var readout = LT.h('div', { class: 'small', style: { marginTop: '8px' } }); body.appendChild(readout);
+  var ch = LT.chart(host, { h: 230, xr: [1, 64], yr: [0, 1], xlabel: 'N (answers sampled per problem)', ylabel: 'quality of the best pick' });
+  function bestN(n) { var s = 0, i; for (i = 0; i < P; i++) s += rmax[i][n - 1]; return s / P; }
+  function draw() {
+    ch.clear(); ch.axes({ xticks: 6, yticks: 4, xfmt: function (v) { return v.toFixed(0); }, yfmt: function (v) { return v.toFixed(2); } });
+    var pts = [], i;
+    for (i = 1; i <= K; i++) pts.push([i, bestN(i)]);
+    ch.line(pts, { color: LT.C.blue, width: 2.4 });
+    ch.vline(N, { dash: [3, 3], color: LT.C.amber, label: 'N=' + N });
+    ch.dot(N, bestN(N), { color: LT.C.amber, r: 5, ring: '#fff' });
+    // average base quality as a reference line
+    var avg = samples.reduce(function (a, arr) { return a + arr.reduce(function (x, y) { return x + y; }, 0) / arr.length; }, 0) / P;
+    ch.hline(avg, { dash: [4, 4], color: LT.C.slate, label: 'no filtering (baseline ' + avg.toFixed(2) + ')' });
+    readout.innerHTML = 'N = <b>' + N + '</b>: average quality of the pick ≈ <b style="color:var(--hue)">' + bestN(N).toFixed(3) + '</b> (baseline ' + avg.toFixed(3) + '). ' +
+      'Going from N=1 to N=' + N + ' improves it by about ' + ((bestN(N) - bestN(1)) * 100).toFixed(1) + ' percentage points; each extra sample later on adds less and less.';
+  }
+  ch.setRedraw(draw);
+});
+
+/* ============ w4 Model merging ============ */
+LT.widget('w4', function (root) {
+  var body = root.querySelector('.w-body');
+  var lam = 0.5;
+  var s = LT.range({ label: 'Mixing coefficient λ (leaning toward task A)', min: 0, max: 1, step: 0.05, value: 0.5, fmt: function (v) { return v.toFixed(2); }, oninput: function (v) { lam = v; draw(); } });
+  body.appendChild(s.el);
+  var host = LT.h('div', { style: { marginTop: '10px' } }); body.appendChild(host);
+  var readout = LT.h('div', { class: 'small', style: { marginTop: '8px' } }); body.appendChild(readout);
+  function draw() {
+    var A = 0.5 + 0.5 * lam, B = 0.5 + 0.5 * (1 - lam);
+    var avg = (A + B) / 2;
+    host.innerHTML = '';
+    var hb = LT.h('div', { class: 'hbars' });
+    [{ k: 'score on task A', v: A, c: LT.C.blue }, { k: 'score on task B', v: B, c: LT.C.green },
+     { k: 'average of the two', v: avg, c: LT.C.amber }].forEach(function (it) {
+      hb.appendChild(LT.h('div', { class: 'hb' }, LT.h('span', { class: 'small' }, it.k),
+        LT.h('i', { style: { width: (it.v * 100).toFixed(1) + '%' } }), LT.h('b', null, it.v.toFixed(2))));
+    });
+    host.appendChild(hb);
+    readout.innerHTML = 'λ = <b>' + lam.toFixed(2) + '</b>: task A ' + A.toFixed(2) + ', task B ' + B.toFixed(2) +
+      ', average <b style="color:var(--hue)">' + avg.toFixed(2) + '</b>. ' +
+      (Math.abs(lam - 0.5) < 0.01 ? 'Balanced point: both are “usable” but neither hits its solo peak.' :
+        (lam > 0.5 ? 'Leaning toward A, B is dropping off.' : 'Leaning toward B, A is dropping off.'));
+  }
+  draw();
+});
+
+/* ============ Self-check ============ */
+LT.quiz('q1', { questions: [
+  { q: 'What determines the “ceiling” of rejection-sampling (best-of-N) fine-tuning?',
+    opts: ['The size of the reward model', 'The best result the current model can produce itself — it learns only from successes, so solutions it cannot produce cannot be picked out', 'The number of samples; more is higher'],
+    a: 1,
+    why: 'Rejection sampling samples many and keeps only the best for SFT, which is essentially “learning only from successes”. If the model cannot produce a certain class of correct solution, no amount of extra sampling will pick it out. And it never analyzes why things failed — which is why pipelines usually follow it with DPO/RL, methods that can learn from failures.' },
+  { q: 'Why does a post-training recipe iterate round after round instead of running once?',
+    opts: ['Because compute arrives in installments', 'Because preference/reward data describes “the model that generated it”; once the policy grows stronger it makes new mistakes and enters regions the old data never covered', 'Because you need to rack up enough training steps'],
+    a: 1,
+    why: 'A preference dataset or reward model is made from the outputs of one version of the model. After the policy updates, it makes new mistakes in places the old data never covered, and the old preferences stop fitting it. So the loop “generate with the latest model → collect new preferences → retrain” runs over and over; Llama 2 ran five rounds, Llama 3 six.' },
+  { q: 'In safety fine-tuning, what does “over-refusal is also a failure” mean?',
+    opts: ['The model does not refuse hard enough', 'Refusing requests that sound dangerous but are harmless (like “how do I kill a process”), costing usability', 'The tone when refusing is not polite enough'],
+    a: 1,
+    why: 'Safety training that is too weak helps genuinely harmful requests; too strong and it starts falsely refusing harmless ones — these are two ends of the same seesaw. So pre-release you must track the harmful-compliance rate and the false-refusal rate together (e.g. XSTest); watch only one and the other is sure to worsen.' }
+]});
+</script>
+</body>
+</html>

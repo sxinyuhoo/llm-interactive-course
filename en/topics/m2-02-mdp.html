@@ -1,0 +1,419 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Markov Decision Process (MDP) · LLM Interactive Course</title>
+<script>try{if(localStorage.getItem('lt.theme')==='light')document.documentElement.dataset.theme='light'}catch(e){}</script>
+<link rel="stylesheet" href="../../assets/katex/katex.min.css">
+<link rel="stylesheet" href="../../assets/course.css">
+</head>
+<body data-topic="m2-02" data-module="2">
+<div class="lt-shell">
+  <aside class="lt-sidebar" id="lt-sidebar"></aside>
+  <div class="lt-sidebar-scrim" id="lt-scrim"></div>
+  <main class="lt-main">
+    <header class="lt-topbar" id="lt-topbar"></header>
+    <div class="lt-body">
+      <article class="lt-article" id="lt-article">
+
+        <div class="hero">
+          <div class="hero-band">
+            <div class="hero-kicker">Module 2 · RL Foundations · Lesson 14</div>
+            <h1>Markov Decision Process (MDP)</h1>
+            <div class="hero-sub">Write “making a decision” as a five-tuple, then iterate one equation over and over to reach the optimal policy.</div>
+            <div class="hero-en">Markov Decision Process · states, transitions, rewards, discounting, and the Bellman equation</div>
+          </div>
+          <div class="hero-body">
+            <div class="co co-intuition"><span class="co-tag">In a nutshell</span><p>The MDP is RL’s “problem statement”: <strong>what states there are, what actions are possible, how the world changes once you act, how much it scores when it changes, and how much the future is discounted</strong>. Write these five things down clearly and the rest is solving an equation.</p></div>
+            <div class="co co-note"><span class="co-tag">Prerequisites</span><p>The interaction loop and credit assignment from the previous lesson, <a href="m2-01-rl.html">“Reinforcement Learning Overview”</a>. This lesson writes that loop as a mathematical object you can compute with.</p></div>
+            <div class="co co-analogy"><span class="co-tag">Think of it like</span><p>Like writing the rulebook for a board game: positions (states), legal moves (actions), how the board changes after a move (transitions), how win/loss is scored (rewards), and whether the near future matters more (discounting). Only once the rulebook is written can you discuss “how to play best”.</p></div>
+          </div>
+        </div>
+
+        <h2>1. The five-tuple: writing a decision problem down clearly</h2>
+        <p>Every problem in RL is ultimately written as the same object — a <strong>Markov Decision Process (MDP)</strong>. It is not an algorithm but a “problem statement”. The statement is made of five things:</p>
+        <table class="tbl">
+          <tr><th>Symbol</th><th>Name</th><th>Meaning</th><th>Grid example</th></tr>
+          <tr><td class="mono">S</td><td>State set</td><td>all the situations the agent can be in</td><td>20 cells (walls removed)</td></tr>
+          <tr><td class="mono">A</td><td>Action set</td><td>the choices available in each state</td><td>up, right, down, left</td></tr>
+          <tr><td class="mono">P</td><td>Transition function</td><td>\( P(s'\mid s,a) \): the probability of landing in s' after doing a in s</td><td>slippery ice: 80% go as intended, 10% each drift sideways</td></tr>
+          <tr><td class="mono">R</td><td>Reward function</td><td>the expected immediate score for this step</td><td>goal +1, trap −1, otherwise −0.04 per step</td></tr>
+          <tr><td class="mono">γ</td><td>Discount factor</td><td>the conversion rate for future rewards, \( 0\le\gamma&lt;1 \)</td><td>0.95: a point ten steps away counts as only about 0.6</td></tr>
+        </table>
+        <p>Write it as \( \mathcal{M}=(S,A,P,R,\gamma) \). There are three details that are easy to skip over, yet decide success or failure:</p>
+        <ul>
+          <li><strong>Transitions are probabilistic</strong>, not deterministic. The same action can land in different outcomes because the ground is slippery, the opponent reacts, the user behaves. Writing uncertainty into \( P \) is how the algorithm avoids holding a false sense of certainty about the world.</li>
+          <li><strong>Rewards can depend on the transition outcome</strong>. Writing it as \( R(s,a,s') \) is more general: for the same “move right”, the score for stepping into the goal and into a trap is, of course, different.</li>
+          <li><strong>The per-step cost is a design choice</strong>. If only the goal gives +1 and everything else is 0, then “taking the long way” and “taking the shortest path” score the same, and the policy has no incentive to hurry. A small negative score per step is equivalent to telling the agent “time is a cost too”.</li>
+        </ul>
+        <p>Flip through the five cards first and bind each symbol to a concrete object:</p>
+
+        <div class="widget" id="w1">
+          <div class="w-head"><span class="w-label">Interactive · Five-tuple flip cards</span><span class="w-note">Click a card to flip it</span></div>
+          <div class="w-body"></div>
+          <div class="w-foot">How to read: <b>writing an MDP is picking these five things out of reality</b>. Pick wrong (a state missing information, a misplaced reward) and no algorithm, however elegant, can save you.</div>
+        </div>
+
+        <h2>2. The Markov property: the current state is enough</h2>
+        <p>The one in the five-tuple most easily waved away as a “mathematical assumption” is the <strong>Markov property</strong>:</p>
+        \[ P(s_{t+1}\mid s_t,a_t)=P(s_{t+1}\mid s_0,a_0,\dots,s_t,a_t) \]
+        <p>Read it as: <strong>given the current state, no longer history can supply extra information about the next step</strong>. The future depends only on the present, not on how you got here.</p>
+        <p>This does not mean the world truly has no memory; it means <strong>we define the “state” large enough to pack in all the useful history</strong>. The state of a billiard ball is not just its position but also its velocity — otherwise two balls at the same position facing opposite directions would be treated as the same situation; the state of a stock is not just one price curve but also the financials, the news, and the position you hold; the state of a multi-turn dialogue is not the last sentence but the whole conversation.</p>
+        <p>The Markov property is crucial because it makes the problem <strong>solvable</strong>: the value function only needs the state as its argument and need not condition on the whole history; only then can the Bellman equation fold “the future” into “the value of the next state”. Without it, every history would need its own value estimate and no amount of samples would ever be enough.</p>
+        <details class="reveal">
+          <summary>Take a guess: in chess, two positions have the exact same piece placement, but one king can still castle and the other cannot. If the state recorded only the piece placement, what would go wrong?</summary>
+          <p>Two positions that “look the same” have different sets of future moves (one allows castling, the other does not), so they are really two different states. Merge them and the value function can only learn the average of the two, and the policy will waver on the castling question. The right move is to put “castling rights, en-passant rights, the fifty-move counter” into the state together — precisely why chess programs’ state representation has a few more fields than the board picture.</p>
+        </details>
+        <div class="co co-pitfall"><span class="co-tag">Common pitfall</span><p>“The model just cannot learn” is sometimes not a network that is too small but a state missing a key variable. Then the same state corresponds to two different futures, the value function is forced to fit an average, and the policy naturally hesitates. First check whether the state has the history it should, then suspect the model’s capacity.</p></div>
+
+        <h2>3. Return, discount, and value: γ is your “farsightedness”</h2>
+        <p>Starting from time t, discounting and summing all future rewards gives the <strong>return</strong>:</p>
+        \[ G_t=r_t+\gamma r_{t+1}+\gamma^2 r_{t+2}+\cdots=\sum_{k=0}^{\infty}\gamma^k r_{t+k} \]
+        <p>The discount factor \( \gamma \) does two things. Mathematically, it makes the infinite series converge (with bounded rewards, \( \gamma&lt;1 \) guarantees a finite return); semantically, it expresses “a future point is less reliable than a present one” — the environment is stochastic, the model has errors, and the longer you delay the greater the uncertainty. \( \gamma=0 \) is utterly myopic, looking only one step ahead; \( \gamma\to 1 \) values the future nearly as much as the present.</p>
+        <p>A useful rule of thumb: <strong>the effective horizon is about \( 1/(1-\gamma) \) steps</strong>. \( \gamma=0.9 \) looks about 10 steps ahead, \( \gamma=0.99 \) about 100. It is not a hard cutoff but “the weight of anything farther is already small enough to ignore”.</p>
+        <p>With the return in hand we can define the <strong>value function</strong>:</p>
+        \[ V^{\pi}(s)=\mathbb{E}_{\pi}\!\left[G_t\mid s_t=s\right],\qquad Q^{\pi}(s,a)=\mathbb{E}_{\pi}\!\left[G_t\mid s_t=s,a_t=a\right] \]
+        <p>\( V \) answers “standing in this state and following policy \( \pi \), how much can I get on average”; \( Q \) answers “do this action first, then follow \( \pi \), how much can I get on average”. \( Q \) has one extra action dimension — exactly the tool for comparing “which action is better in this state”.</p>
+        <p>Below is a corridor 7 steps from the goal. The goal gives +1, each step costs −0.1. Drag γ and watch how the value of each position changes — note that the farther cells turn negative first: <strong>if the hope of reaching the goal is too slim, every extra step is a net loss</strong>.</p>
+
+        <div class="widget" id="w2">
+          <div class="w-head"><span class="w-label">Interactive · Discount factor and state value</span><span class="w-note">Drag γ · policy fixed to always go right</span></div>
+          <div class="w-body"></div>
+          <div class="w-foot">How to read: <b>the smaller γ, the more value is decided by the near term, and the V of far states trends to 0 or even negative</b>; the larger γ, the farther the goal reward can “light up”.</div>
+        </div>
+
+        <h2>4. The Bellman equation: value refers to itself</h2>
+        <p>The return is an infinitely long sum, impossible to compute directly. Bellman (Richard Bellman) gave a folding trick: <strong>the value of a state = the immediate reward + the discounted value of the next state</strong>. In expectation form:</p>
+        \[ V^{\pi}(s)=\sum_{a}\pi(a\mid s)\sum_{s'}P(s'\mid s,a)\Bigl[R(s,a,s')+\gamma V^{\pi}(s')\Bigr] \]
+        <p>The optimal version swaps “average over the policy” for “pick the best action”:</p>
+        \[ V^{*}(s)=\max_{a}\sum_{s'}P(s'\mid s,a)\Bigl[R(s,a,s')+\gamma V^{*}(s')\Bigr] \]
+        <p>Note that \( V \) appears on both sides of the equation. This is not a circular definition but a <strong>fixed-point equation</strong>: the optimal value is the fixed point of the Bellman operator, reachable by iterating from any initial value. Each operation of “weighted-sum the values of all branches, add the immediate reward, then take the max” is called one <strong>Bellman backup</strong>.</p>
+        <div class="co co-math"><span class="co-tag">Why iteration converges</span><p>The Bellman optimality operator \( T \) is a \( \gamma \)-contraction: for any two value tables, \( \lVert TV_1-TV_2\rVert_\infty\le\gamma\lVert V_1-V_2\rVert_\infty \). Each iteration shrinks the error to at least \( \gamma \) times its previous size. With \( \gamma&lt;1 \) it necessarily converges to a unique fixed point; the closer \( \gamma \) is to 1, the slower the convergence — which also explains why long-horizon tasks are harder to train.</p></div>
+        <p>The grid world below is a complete MDP: a 5×4 grid, walls impassable, the top-right goal +1, a trap in the middle −1, −0.04 per step; actions follow the intent 80% of the time and drift left/right 10% each (slippery ice). <strong>Click “Iterate one step” to do one synchronous backup, click any cell to see its Q-values for the four actions</strong>. Watch how value spreads out from the goal ring by ring and how the arrows emerge:</p>
+
+        <div class="widget" id="w3">
+          <div class="w-head"><span class="w-label">Interactive · Value-iteration grid</span><span class="w-note">Single step / auto · click a cell to inspect · drag γ to reset</span></div>
+          <div class="w-body"></div>
+          <div class="w-foot">How to read: <b>every round, all cells update at once (synchronous backup)</b>; the number is V and the arrow at the top-right is the current greedy action. Value first grows in the cells nearest the goal, then spreads outward ring by ring — that is “information diffusing through the state space”.</div>
+        </div>
+
+        <h2>5. Solving with a known model: policy iteration and value iteration</h2>
+        <p>If \( P \) and \( R \) are both known (like the grid above), such problems are called “planning”, and there are two classic solutions.</p>
+        <p><strong>Policy iteration</strong> alternates two steps: first <strong>policy evaluation</strong> — compute the current policy’s value exactly (solve a linear system, or iterate to convergence); then <strong>policy improvement</strong> — in each state, pick the action with the largest \( Q(s,a) \). Because states and actions are finite, each improvement is strictly better or unchanged, so it necessarily stops at the optimal policy in finitely many steps. It takes few iterations but each evaluation is expensive.</p>
+        <p><strong>Value iteration</strong> is lazier: it does not evaluate the current policy to the end, but does a <strong>single</strong> backup and immediately goes greedy, compressing “evaluation” and “improvement” into one step:</p>
+        \[ V_{k+1}(s)=\max_{a}\sum_{s'}P(s'\mid s,a)\Bigl[R(s,a,s')+\gamma V_k(s')\Bigr] \]
+        <p>It is equivalent to “policy iteration that evaluates only one step”, with convergence rate \( \gamma^k \). It is the common choice in practice because it is simple to implement and cheap per round; convergence is judged by whether \( \max_s|V_{k+1}(s)-V_k(s)| \) drops below a threshold.</p>
+        <p>The experiment above is value iteration. Try two things: set γ to 0.8 and value spreads faster but is more myopic, and the policy may prefer to detour around the trap rather than take the short path; set γ to 0.99 and the far goal’s pull grows stronger, but the number of rounds needed to converge clearly increases. <strong>γ controls both “how far you look” and “how long you compute”</strong> — the two faces of the same coin that are most easily overlooked.</p>
+
+        <h2>6. The state is not everything: partial observability</h2>
+        <p>In reality an agent often cannot see the full state, only noisy, partial observations. Then the model upgrades to a <strong>Partially Observable Markov Decision Process (POMDP)</strong>: on top of the five-tuple it adds an observation function \( O(o\mid s,a) \). The agent cannot read \( s \) directly; from the observation sequence it can only maintain a <strong>belief</strong> — “which states I might be in right now, and how likely each is”.</p>
+        <p>In engineering there are three common treatments:</p>
+        <ul>
+          <li><strong>Pack the history into the state</strong>: stack several consecutive frames, or splice the last few rounds of dialogue into the prompt. Simple and effective, at the cost of a bigger state.</li>
+          <li><strong>Use a policy with memory</strong>: the hidden state of an RNN or Transformer itself carries the job of “history compression”.</li>
+          <li><strong>Maintain an explicit belief</strong>: run particle filtering or probabilistic inference, then treat the belief as the state. Elegant theory, complex engineering.</li>
+        </ul>
+        <div class="co co-warn"><span class="co-tag">Seen through the LLM lens</span><p>The context window is the model’s state. In a multi-turn dialogue, trimming away early constraints to save tokens means manufacturing a non-Markov state by hand: the model cannot see the requirement “answer only in Chinese”, so it “forgets”. This is not poor memory but a state design that threw the information away. A reliable system pins key constraints in the system prompt instead of hoping the model remembers the whole history.</p></div>
+
+        <h2>7. In production: writing an MDP for an LLM</h2>
+        <p>When writing RLHF as an MDP, five design decisions directly affect whether training is stable:</p>
+        <table class="tbl">
+          <tr><th>Design item</th><th>Common practice</th><th>Consequence of getting it wrong</th></tr>
+          <tr><td>State</td><td>prompt + generated token prefix; padding and mask aligned</td><td>the value network sees padding-corrupted context and V estimates are distorted</td></tr>
+          <tr><td>Action</td><td>the next token (a vocabulary distribution); or the whole answer (bandit view)</td><td>a sequence-level action allows no token-level credit assignment</td></tr>
+          <tr><td>Reward</td><td>a reward-model score at the end; per-token KL; length penalty as needed</td><td>reward given only at the end yet spread evenly per token gives noisy gradients</td></tr>
+          <tr><td>Discount γ</td><td>finite episodes often use 1.0; long-horizon tasks use about 0.99</td><td>γ too small and the model only cares about the ending, not the earlier argument</td></tr>
+          <tr><td>Termination</td><td>distinguish “natural end EOS” from “truncated by length”</td><td>treating truncation as termination systematically underestimates the value target</td></tr>
+        </table>
+        <p>The last one especially deserves unpacking. When an episode is forcibly truncated by hitting the maximum length, there is in fact still a chance of earning more reward afterwards — we just did not let it finish generating. Treat it as “a natural end, with zero return afterwards” and the value network learns “the tail of a long answer is worthless”, and the advantage estimate shifts along with it. The right move is to <strong>bootstrap with \( \gamma V(s_T) \) at the truncation point</strong>, discounting “the unfinished future” back in. This detail is a frequent bug hotspot in open-source RLHF implementations.</p>
+        <div class="co co-prod"><span class="co-tag">In production</span><p>Before tuning RL, write the MDP out as a table for a colleague: what is in the state, what the action is, at what moment the reward is given, how the episode ends. Many “the model won’t obey” problems can be spotted at this step as modeling errors rather than algorithm problems.</p></div>
+
+        <div class="recap">
+          <h3>Key takeaways</h3>
+          <ul>
+            <li>MDP = \( (S,A,P,R,\gamma) \): states, actions, transition probabilities, rewards, discounting; it is a problem statement, not an algorithm.</li>
+            <li>The Markov property = the current state already summarizes all history useful for the future; it is the precondition for the value function depending only on the state and for the Bellman equation to recurse.</li>
+            <li>Return is the discounted sum of rewards; γ both guarantees convergence and expresses farsightedness, with an effective horizon of about \( 1/(1-\gamma) \) steps.</li>
+            <li>\( V(s) \) is the value of a state, \( Q(s,a) \) is the value of doing some action first; the Bellman equation folds the return into “immediate reward + discounted future”.</li>
+            <li>The Bellman optimality operator contracts the error by a factor γ; the closer γ is to 1, the slower the convergence.</li>
+            <li>With a known model: policy iteration (evaluate fully, then improve) or value iteration (one backup then greedy); the latter is this page’s grid experiment.</li>
+            <li>In an LLM’s MDP the context is the state; truncating history or treating a length cutoff as termination both manufacture non-Markovianity and value bias.</li>
+          </ul>
+        </div>
+
+        <div class="quiz" id="q1">
+          <div class="w-head"><span class="w-label">Self-check · 3 questions</span></div>
+          <div class="w-body"></div>
+        </div>
+
+      </article>
+      <aside class="lt-toc" id="lt-toc"></aside>
+    </div>
+    <nav class="lt-pager" id="lt-pager"></nav>
+  </main>
+</div>
+<script src="../../assets/katex/katex.min.js"></script>
+<script src="../../assets/katex/auto-render.min.js"></script>
+<script src="../../assets/course.js"></script>
+<script>
+/* ============ w1 Five-tuple flip cards ============ */
+LT.flip('w1', [
+  { f: 'S · state set', b: 'Every situation the agent might be in. The state must hold “everything useful for the future”; omit a key variable and the Markov property breaks. In the grid, the 20 cells it can stand on.' },
+  { f: 'A · action set', b: 'The choices available in each state. In the grid: up, right, down, left; in an LLM: every token in the vocabulary. The action space can be discrete or continuous.' },
+  { f: 'P · transition function', b: 'P(s′|s,a): the probability of where the world lands after the action. Slippery ice, the opponent’s response, the user’s behaviour all live here. Determinism is just a special case.' },
+  { f: 'R · reward function', b: 'The immediate score of a step, often written R(s,a,s′). Goal +1, trap −1, −0.04 per step — the shape of the reward directly determines the policy’s preferences.' },
+  { f: 'γ · discount factor', b: 'The conversion rate for future rewards. Small γ = myopic, large γ = farsighted; it decides both the effective horizon (about 1/(1−γ) steps) and the iteration’s convergence speed.' }
+]);
+
+/* ============ w2 Discount factor and state value ============ */
+LT.widget('w2', function (root) {
+  var body = root.querySelector('.w-body');
+  var gamma = 0.9, MAXD = 7;
+  var sG = LT.range({
+    label: 'Discount γ', min: 0.5, max: 0.99, step: 0.01, value: 0.9,
+    fmt: function (v) { return v.toFixed(2); },
+    oninput: function (v) { gamma = v; draw(); }
+  });
+  body.appendChild(sG.el);
+  var host = LT.h('div'); body.appendChild(host);
+  var readout = LT.h('div', { class: 'small muted', style: { marginTop: '8px', lineHeight: '1.75' } });
+  body.appendChild(readout);
+  var ch = LT.chart(host, { h: 225, xr: [0, MAXD + 1], yr: [-0.75, 1.05], xlabel: 'Steps from the goal d (policy: always go right)', ylabel: 'State value V' });
+  function valueAt(d) {
+    if (d === 0) return 0;
+    var disc = Math.pow(gamma, d);
+    var cost = 0, p = 1;
+    for (var k = 0; k < d; k++) { cost += 0.1 * p; p *= gamma; }
+    return disc - cost;
+  }
+  function draw() {
+    ch.clear();
+    ch.axes({ xticks: 8, yticks: 4 });
+    ch.hline(0, { color: LT.cssvar('--border'), width: 1.2 });
+    var bars = [];
+    for (var d = 1; d <= MAXD; d++) {
+      var v = valueAt(d);
+      bars.push({ x0: d + 0.14, x1: d + 0.86, v: v, color: v >= 0 ? LT.C.green : LT.C.red });
+    }
+    ch.bars(bars);
+    for (var d2 = 1; d2 <= MAXD; d2++) {
+      var v2 = valueAt(d2);
+      ch.text(d2 + 0.5, v2 >= 0 ? v2 + 0.05 : v2 - 0.05, v2.toFixed(2), {
+        color: v2 >= 0 ? LT.C.green : LT.C.red, align: 'center', size: 10
+      });
+    }
+    var horizon = 1 / (1 - gamma);
+    readout.innerHTML = 'Effective horizon ≈ <b>' + horizon.toFixed(1) + '</b> steps. The start value 7 steps from the goal is <b>V = ' + valueAt(7).toFixed(3) + '</b>, ' +
+        'at 3 steps away <b>' + valueAt(3).toFixed(3) + '</b>, at 1 step away <b>' + valueAt(1).toFixed(3) + '</b>.' +
+      (valueAt(MAXD) < 0
+                ? '<br>The start value is already negative: every step loses 0.1, while the goal’s +1 is discounted by <b>γ<sup>7</sup> = ' + Math.pow(gamma, 7).toFixed(2) + '</b> down to a sliver, so walking to the end is worse than staying put.' 
+                : '<br>The start value is positive: the goal’s +1, once discounted, still covers the 7-step travel cost, so it is worth walking.');
+  }
+  ch.setRedraw(draw);
+});
+
+/* ============ w3 Value-iteration grid ============ */
+LT.widget('w3', function (root) {
+  var body = root.querySelector('.w-body');
+  var COLS = 5, ROWS = 4;
+  var MAP = [
+    ['', '', '', '', 'G'],
+    ['', 'W', '', 'T', ''],
+    ['', '', '', 'W', ''],
+    ['S', '', '', '', '']
+  ];
+  var DIRS = [[-1, 0], [0, 1], [1, 0], [0, -1]];
+  var DNAME = ['Up', 'Right', 'Down', 'Left'], ARROW = ['↑', '→', '↓', '←'];
+  var GAMMA = 0.95, V = [], iter = 0, lastDelta = [], sel = null, timer = null;
+
+  function type(r, c) {
+    if (r < 0 || r >= ROWS || c < 0 || c >= COLS) return 'W';
+    return MAP[r][c];
+  }
+  function isTerm(t) { return t === 'G' || t === 'T'; }
+  function idx(r, c) { return r * COLS + c; }
+  function stepCell(r, c, a) {
+    var nr = r + DIRS[a][0], nc = c + DIRS[a][1];
+    if (nr < 0 || nr >= ROWS || nc < 0 || nc >= COLS || MAP[nr][nc] === 'W') return [r, c];
+    return [nr, nc];
+  }
+  function qValue(r, c, a, Vv) {
+    var q = 0, probs = [0.8, 0.1, 0.1], acts = [a, (a + 3) % 4, (a + 1) % 4];
+    for (var k = 0; k < 3; k++) {
+      var t = stepCell(r, c, acts[k]), tr = t[0], tc = t[1], tp = MAP[tr][tc];
+      var rew = tp === 'G' ? 1 : tp === 'T' ? -1 : -0.04;
+      var nextV = isTerm(tp) ? 0 : Vv[idx(tr, tc)];
+      q += probs[k] * (rew + GAMMA * nextV);
+    }
+    return q;
+  }
+  function bestAction(r, c, Vv) {
+    var b = 0, bq = -1e9, qs = [];
+    for (var a = 0; a < 4; a++) { qs.push(qValue(r, c, a, Vv)); if (qs[a] > bq) { bq = qs[a]; b = a; } }
+    return { a: b, q: bq, qs: qs };
+  }
+  function reset() {
+    V = []; lastDelta = [];
+    for (var i = 0; i < COLS * ROWS; i++) { V.push(0); lastDelta.push(0); }
+    iter = 0; sel = null;
+    if (timer) { clearInterval(timer); timer = null; }
+    btnAuto.textContent = '▶ Auto-iterate';
+    render();
+  }
+  function sweep() {
+    var nV = V.slice(), delta = 0, dl = [];
+    for (var i = 0; i < COLS * ROWS; i++) dl.push(0);
+    for (var r = 0; r < ROWS; r++) {
+      for (var c = 0; c < COLS; c++) {
+        var tp = MAP[r][c];
+        if (tp === 'W' || isTerm(tp)) continue;
+        var b = bestAction(r, c, V);
+        nV[idx(r, c)] = b.q;
+        var d = Math.abs(b.q - V[idx(r, c)]);
+        dl[idx(r, c)] = d;
+        if (d > delta) delta = d;
+      }
+    }
+    V = nV; lastDelta = dl; iter++;
+    render();
+    return delta;
+  }
+  function pathInfo() {
+    var r = 3, c = 0, out = [], seen = 0;
+    while (!isTerm(MAP[r][c]) && seen < 30) {
+      var b = bestAction(r, c, V);
+      out.push(ARROW[b.a]);
+      var t = stepCell(r, c, b.a);
+      if (t[0] === r && t[1] === c) break;
+      r = t[0]; c = t[1]; seen++;
+    }
+    return { arrows: out.join(' '), n: out.length };
+  }
+
+  var sG = LT.range({
+    label: 'Discount γ', min: 0.8, max: 0.99, step: 0.01, value: GAMMA,
+    fmt: function (v) { return v.toFixed(2); },
+    oninput: function (v) { GAMMA = v; reset(); }
+  });
+  body.appendChild(sG.el);
+  var ctrls = LT.h('div', { class: 'flexrow', style: { marginBottom: '10px' } });
+  var btnStep = LT.btn('Iterate one step', function () { sweep(); }, { kind: 'primary' });
+  var btn10 = LT.btn('Run 10 steps', function () { for (var i = 0; i < 10; i++) sweep(); });
+  var btnAuto = LT.btn('▶ Auto-iterate', function () {
+      if (timer) { clearInterval(timer); timer = null; btnAuto.textContent = '▶ Auto-iterate'; return; }
+      btnAuto.textContent = '⏸ Pause';
+    timer = setInterval(function () {
+      var d = sweep();
+          if (d < 1e-4) { clearInterval(timer); timer = null; btnAuto.textContent = '▶ Auto-iterate'; }
+    }, 520);
+  });
+  var btnReset = LT.btn('↺ Reset', function () { reset(); }, { sm: true });
+  ctrls.appendChild(btnStep); ctrls.appendChild(btn10); ctrls.appendChild(btnAuto); ctrls.appendChild(btnReset);
+  body.appendChild(ctrls);
+
+  var wrap = LT.h('div', { class: 'grid2', style: { alignItems: 'start' } });
+  var grid = LT.h('div', { style: { display: 'grid', gridTemplateColumns: 'repeat(5, 1fr)', gap: '4px' } });
+  var cells = [], valEls = [], arEls = [];
+  for (var r0 = 0; r0 < ROWS; r0++) {
+    for (var c0 = 0; c0 < COLS; c0++) {
+      var cell = LT.h('div', {
+        style: {
+          position: 'relative', aspectRatio: '1', borderRadius: '7px', border: '1px solid var(--border)',
+          display: 'flex', alignItems: 'center', justifyContent: 'center', fontFamily: 'var(--mono)',
+          fontSize: '11px', cursor: 'pointer', overflow: 'hidden', background: 'var(--panel-3)'
+        }
+      });
+      var ve = LT.h('span', { style: { fontSize: '11px', color: 'var(--text)' } });
+      var ae = LT.h('span', { style: { position: 'absolute', top: '1px', right: '4px', fontSize: '13px', color: 'var(--hue)', lineHeight: '1' } });
+      cell.appendChild(ve); cell.appendChild(ae);
+      (function (rr, cc) {
+        cell.addEventListener('click', function () { sel = { r: rr, c: cc }; render(); });
+      })(r0, c0);
+      cells.push(cell); valEls.push(ve); arEls.push(ae);
+      grid.appendChild(cell);
+    }
+  }
+  var side = LT.h('div');
+  var inspect = LT.h('div', { class: 'small', style: { lineHeight: '1.7', minHeight: '150px' } });
+  var stats = LT.h('div', { class: 'small muted', style: { marginTop: '8px', lineHeight: '1.75' } });
+  side.appendChild(LT.h('div', { class: 'small', style: { marginBottom: '4px', color: 'var(--text-2)', fontWeight: '600' } }, 'Single-cell Bellman backup'));
+  side.appendChild(inspect);
+  wrap.appendChild(grid); wrap.appendChild(side);
+  body.appendChild(wrap);
+  body.appendChild(stats);
+
+  function render() {
+    var maxAbs = 0.05;
+    for (var i = 0; i < V.length; i++) maxAbs = Math.max(maxAbs, Math.abs(V[i]));
+    for (var r = 0; r < ROWS; r++) {
+      for (var c = 0; c < COLS; c++) {
+        var k = idx(r, c), tp = MAP[r][c], cell = cells[k];
+        if (tp === 'W') {
+          cell.style.background = 'var(--panel-3)';
+          cell.style.borderColor = 'var(--border-soft)';
+          valEls[k].textContent = '';
+          arEls[k].textContent = '';
+          continue;
+        }
+        if (isTerm(tp)) {
+          cell.style.background = tp === 'G'
+            ? 'color-mix(in srgb, var(--ok) 24%, var(--panel-3))'
+            : 'color-mix(in srgb, var(--bad) 22%, var(--panel-3))';
+          valEls[k].textContent = tp === 'G' ? 'Goal' : 'Trap';
+          valEls[k].style.fontSize = '10px';
+          arEls[k].textContent = '';
+        } else {
+          var v = V[k], a = Math.min(1, Math.abs(v) / maxAbs);
+          var tone = v >= 0 ? 'var(--hue)' : 'var(--bad)';
+          cell.style.background = 'color-mix(in srgb, ' + tone + ' ' + Math.round(6 + a * 34) + '%, var(--panel-3))';
+          valEls[k].textContent = v.toFixed(2);
+          valEls[k].style.fontSize = '11px';
+          var b = bestAction(r, c, V);
+          var spread = Math.max.apply(null, b.qs) - Math.min.apply(null, b.qs);
+          arEls[k].textContent = spread > 1e-5 ? ARROW[b.a] : '';
+        }
+        cell.style.borderColor = lastDelta[k] > 1e-3 ? 'var(--warn)' : 'var(--border)';
+        if (sel && sel.r === r && sel.c === c) cell.style.borderColor = 'var(--hue)';
+      }
+    }
+    // single-cell inspection
+    if (!sel) {
+      inspect.innerHTML = '<span class="muted">Click any cell on the left to see its four Q-values under the current V, and the backup result after taking the max.</span>';
+    } else {
+      var tp2 = MAP[sel.r][sel.c];
+      if (tp2 === 'W') inspect.innerHTML = 'Wall: impassable, has no value.';
+      else if (isTerm(tp2)) inspect.innerHTML = (tp2 === 'G' ? 'Goal' : 'Trap') + ': the episode ends here and no further reward follows, so V is fixed at 0 (the reward for entering was already accounted for in the transition).';
+      else {
+        var bb = bestAction(sel.r, sel.c, V);
+        var rows = '';
+        for (var a2 = 0; a2 < 4; a2++) {
+          rows += '<tr><td>' + DNAME[a2] + '</td><td class="num">' + bb.qs[a2].toFixed(3) + '</td><td>' + (a2 === bb.a ? '<span style="color:var(--hue)">← max</span>' : '') + '</td></tr>';
+        }
+        inspect.innerHTML = 'Cell (' + sel.c + ',' + sel.r + ') · current V = <b>' + V[idx(sel.r, sel.c)].toFixed(3) + '</b>' +
+            '<table class="tbl" style="margin:6px 0"><tr><th>Action</th><th class="num">Q = R + γΣPV′</th><th></th></tr>' + rows + '</table>' +
+            'Backup: V ← max Q = <b style="color:var(--hue)">' + bb.q.toFixed(3) + '</b>';
+      }
+    }
+    var p = pathInfo();
+    stats.innerHTML = 'Iterations <b>' + iter + '</b> · max change this round <b>' + (iter ? Math.max.apply(null, lastDelta).toFixed(4) : '0.0000') + '</b>' +
+        ' · start V = <b>' + V[idx(3, 0)].toFixed(3) + '</b>' +
+        '<br>start greedy path (' + p.n + ' steps): <span class="mono">' + (p.arrows || '—') + '</span>';
+  }
+  reset();
+});
+
+/* ============ Self-check ============ */
+LT.quiz('q1', {
+  questions: [
+    { q: 'Why does the “Markov property” make a decision problem solvable?', opts: ['because it guarantees the reward is always positive', 'because it makes the future depend only on the current state, so the value function need not take the whole history as input and the Bellman equation can recurse', 'because it guarantees the environment is deterministic'], a: 1,
+        why: 'The Markov property compresses “the future depends on the whole history” into “the future depends only on the current state”. The value function then needs to be defined only on states, and the Bellman equation can fold the long return into “immediate reward + value of the next state”, so samples can be reused. It has nothing to do with whether rewards are positive or whether the environment is deterministic.' },
+    { q: 'What are the two most direct consequences of moving the discount factor γ from 0.9 to 0.99?', opts: ['the effective horizon lengthens and value iteration converges slower', 'the effective horizon shortens and convergence speeds up', 'rewards grow and the action space grows'], a: 0,
+        why: 'The effective horizon is about 1/(1−γ): 0.9 is about 10 steps, 0.99 about 100. At the same time the Bellman operator’s contraction rate is exactly γ, so the closer γ is to 1, the more slowly each iteration shrinks the error and the more rounds convergence needs.' },
+    { q: 'What is the core difference between value iteration and policy iteration?', opts: ['value iteration needs no reward function', 'value iteration does a single backup and immediately goes greedy each time, whereas policy iteration evaluates the current policy to convergence first', 'policy iteration works only for continuous actions'], a: 1,
+        why: 'Policy iteration = full policy evaluation + policy improvement, with few rounds but an expensive one each; value iteration truncates evaluation to one Bellman backup and immediately takes the max to improve, cheap per round but many rounds. Both converge to the same optimal value.' }
+  ]
+});
+</script>
+</body>
+</html>

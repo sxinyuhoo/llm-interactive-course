@@ -1,0 +1,377 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Quantization &amp; Serving · LLM Interactive Course</title>
+<script>try{if(localStorage.getItem('lt.theme')==='light')document.documentElement.dataset.theme='light'}catch(e){}</script>
+<link rel="stylesheet" href="../../assets/katex/katex.min.css">
+<link rel="stylesheet" href="../../assets/course.css">
+</head>
+<body data-topic="m4-05" data-module="4">
+<div class="lt-shell">
+  <aside class="lt-sidebar" id="lt-sidebar"></aside>
+  <div class="lt-sidebar-scrim" id="lt-scrim"></div>
+  <main class="lt-main">
+    <header class="lt-topbar" id="lt-topbar"></header>
+    <div class="lt-body">
+      <article class="lt-article" id="lt-article">
+
+        <div class="hero">
+          <div class="hero-band">
+            <div class="hero-kicker">Module 4 · Reasoning &amp; Inference · Lesson 31</div>
+            <h1>Quantization &amp; Serving</h1>
+            <div class="hero-sub">Inference doesn’t need training-grade precision: store a few fewer bits and let requests queue up neatly on the GPU, and one card can serve several times as many people.</div>
+            <div class="hero-en">Quantization &amp; Serving · Bit width, memory traffic, prefill/decode &amp; continuous batching</div>
+          </div>
+          <div class="hero-body">
+            <div class="co co-intuition"><span class="co-tag">In a nutshell</span><p>Model weights don’t all have to be stored in 16 bits. Represent every number with fewer bits (quantization) and the model gets smaller and reads faster; then <strong>batch requests of different lengths dynamically at every step</strong> so the GPU doesn’t sit waiting for the slowest one. Together the two decide “whether a 70B needs eight cards or one, and whether one card serves five people or five hundred”.</p></div>
+            <div class="co co-note"><span class="co-tag">Prerequisites</span><p><a href="m4-01-decoding.html">Decoding &amp; Sampling</a> + <a href="m4-03-speculative.html">Speculative Decoding</a>. This lesson turns the “decode memory bottleneck” and the KV cache, mentioned repeatedly before, into a real engineering balance sheet.</p></div>
+            <div class="co co-analogy"><span class="co-tag">Think of it like</span><p>Quantization is like compressing warehouse goods from “16 slots per item” to “4 slots per item” — you move less and faster when picking, but the packing precision drops and labels might be a bit crooked. Continuous batching is like sharing tables at a restaurant: instead of waiting for one table to finish before seating the next, whoever gets up is replaced instantly, so the tables (GPU slots) are never idle.</p></div>
+          </div>
+        </div>
+
+        <h2>Why inference can afford a few fewer bits</h2>
+        <p>Training needs backpropagation, gradient accumulation, and fine-grained numerical updates, so it’s sensitive to precision; inference only needs the forward pass. The forward pass is essentially a pile of matrix multiply-adds, and the weights contain a lot of redundancy, so dropping the lowest few bits usually doesn’t change the output much. So we use quantization to map each floating-point number onto fewer bits.</p>
+        <p>The VRAM math is very direct: weight VRAM ≈ parameter count × bytes per parameter. A 70B model at fp16 (2 bytes) is about 140GB, same for bf16; int8 (1 byte) about 70GB; int4 (half a byte) about 35GB; int2 about 17.5GB. Every halving of bit width halves the weights, and halves the data read per decode step — <strong>for memory-bound decode, throughput can rise almost in proportion to the bit-width cut</strong>.</p>
+
+        <div class="widget" id="w1">
+          <div class="w-head"><span class="w-label">Interactive · Bit width and the VRAM budget</span><span class="w-note">Drag bit width · see the 70B model’s VRAM/quality/throughput</span></div>
+          <div class="w-body"></div>
+          <div class="w-foot">How to read: <b>weight VRAM falls linearly with bit width</b>, but you also have to add KV cache, activations, and runtime overhead. The lower the bit width, the more you save and the bigger the quality loss (illustrative); 4-bit is usually the sweet spot of quality and cost, while 2-bit tends to need more complex algorithms and loses noticeably.</div>
+        </div>
+
+        <details class="reveal">
+          <summary>Take a guess: quantize a 70B model to int4 and VRAM drops from 140GB to 35GB — does that mean you can run long contexts freely on an 80GB card?</summary>
+          <p>No. 35GB is only the weights; the remaining ~45GB has to hold the KV cache, activations, the CUDA context, and temporary buffers. With long contexts the KV cache balloons fast: take a GQA configuration like Llama-3-70B (80 layers, 8 KV heads, head_dim 128) — fp16 KV is about \(2\times 8\times 128\times 80\times 2\approx 0.33\) MB per token, so a single 8k context takes about 2.6GB. 45GB can hold a dozen or so, but as concurrency rises and contexts lengthen, the KV cache fills VRAM before the weights do.</p>
+        </details>
+
+        <h2>How to quantize: PTQ, QAT, and the three main schools</h2>
+        <p>The most basic linear quantization finds a scale factor \(s\) (and an optional zero point \(z\)) and quantizes the weights into integers:</p>
+        \[ q=\mathrm{round}\!\left(\frac{w}{s}\right),\qquad \hat w=q\cdot s \]
+        <p>By the granularity of \(s\), there’s per-tensor (one \(s\) for the whole matrix), per-channel (one \(s\) per row/column), and per-group (one \(s\) per 32/64/128 weights). The finer the granularity, the smaller the error, but the more metadata and the more complex the kernel.</p>
+        <p>By how much training gets involved, there’s <strong>post-training quantization (PTQ)</strong> and <strong>quantization-aware training (QAT)</strong>: PTQ quantizes a trained model directly, using a small calibration set to estimate ranges — cheap and mainstream; QAT simulates quantization error during training (using a straight-through estimator for the round gradient), works better but costs more, and is mostly used for extreme low bit widths.</p>
+        <table class="tbl">
+          <tr><th>Method / format</th><th>Core idea</th><th>Traits</th></tr>
+          <tr><td>GPTQ</td><td>Layer-by-layer, column-by-column quantization; uses second-order information (an approximate Hessian) to compensate the already-quantized error before quantizing the next column</td><td>PTQ; a large model’s 4-bit can be done within hours; small quality loss on large models; mainly GPU-oriented</td></tr>
+          <tr><td>AWQ</td><td>Find the ~1% of “salient weights” by activation magnitude, scale to protect them, then do group quantization</td><td>PTQ, no backprop needed; often more stable for small/medium models at 4-bit; pairs well with inference kernels</td></tr>
+          <tr><td>GGUF / k-quants</td><td>The llama.cpp ecosystem format, mixing bit widths per layer (e.g. Q4_K_M)</td><td>CPU- and Apple-Silicon-friendly; easy to deploy locally; not a single algorithm but a set of formats and kernels</td></tr>
+          <tr><td>FP8 / INT8</td><td>8-bit float or integer with tensor-level scaling; can quantize weights + activations</td><td>Natively supported on newer GPUs with tiny quality loss; suited to high-throughput serving</td></tr>
+        </table>
+        <div class="co co-math"><span class="co-tag">Why 4-bit still works</span><p>Weight distributions are usually bell-shaped, with the vast majority of values clustered near 0 and genuinely large outliers making up only a tiny fraction. Under per-tensor quantization, one outlier blows up the whole scale factor and rounds all the small weights to 0; so real methods all do two things: <b>make the scaling granularity finer (grouping / per-channel)</b>, and <b>protect the outlier channels individually (AWQ’s scaling, GPTQ’s error compensation)</b>.</p></div>
+        <p>Also distinguish FP8 from INT8: both are 8-bit, but FP8 uses a floating-point representation with a wider dynamic range and more tolerance for outliers, suiting direct weight + activation quantization; INT8 is fixed-point and needs more careful scaling and calibration. Newer GPUs differ in their kernel support for the two, so the choice depends on the hardware generation, not just on the number “8-bit”.</p>
+
+        <h2>Where the error comes from: outliers, grouping, and the KV cache</h2>
+        <p>Quantization error comes mainly from three places. The first is <strong>outliers</strong>: a few weights or activations an order of magnitude larger than their peers enlarge the scale factor and leave many small values without resolution. The second is <strong>granularity</strong>: per-tensor quantization saves the most metadata but lets one outlier pollute the whole block; grouped quantization confines the pollution to a small range. The third is <strong>activations and KV</strong>: quantizing only weights (W4A16) is easiest; if activations are quantized too (W8A8 / W4A8), the outlier channels in the activations need smoothing (e.g. SmoothQuant shifts part of the difficulty from activations to weights) or per-token scaling. The KV cache can also be quantized to int8/FP8, but under long contexts the error accumulates and needs separate evaluation.</p>
+        <p>Quality evaluation can’t look only at perplexity. Different tasks are sensitive to quantization to different degrees: math, code, and long-context retrieval tend to be more sensitive than chit-chat; if the calibration set is chosen too narrowly, the quantization parameters overfit that batch and lose points when the domain changes. The reliable approach is: perplexity + multi-task benchmarks + long-context tests + online A/B, watching all four layers.</p>
+
+        <div class="widget" id="w2">
+          <div class="w-head"><span class="w-label">Interactive · Weight-rounding demo</span><span class="w-note">Toggle the quantization strategy · see the reconstruction error</span></div>
+          <div class="w-body"></div>
+          <div class="w-foot">How to read: <b>above are the curves of the original and reconstructed weights, below the absolute error of each weight</b>. Under per-tensor a few outliers inflate the scale and small weights get coarsely rounded; grouping confines the error to small cells; protecting the outlier channels cuts the error down another notch. To make the effect clear, a few exaggerated outliers are planted here (real proportions are usually smaller).</div>
+        </div>
+
+        <h2>The two phases of inference: prefill and decode</h2>
+        <p>A request runs on the GPU in two segments with opposite bottlenecks:</p>
+        <ul>
+          <li><strong>prefill:</strong> compute the whole prompt in parallel in one pass, generating the KV cache. The matrix multiply is \(sequence length \times weights\), compute-intensive; it determines <strong>time to first token (TTFT)</strong>.</li>
+          <li><strong>decode:</strong> after that, each step computes only one new token, the matrix multiply degenerates into matrix × vector, memory-intensive; it determines <strong>per-token latency (TPOT / ITL)</strong> and generation throughput.</li>
+        </ul>
+        <p>At the magnitude of a 70B fp16: prefilling a 2048-token prompt takes about \(2\times 70\times 10^9\times 2048\approx 2.9\times 10^{14}\) FLOP, about 0.29 seconds on roughly 1000 TFLOPS; whereas decode needs only about 140 GFLOP per step (0.14 ms of compute) yet must read 140GB of weights (about 42 ms) — <strong>the same model: prefill computes, decode waits</strong>. This is why long-prompt users wait a long time for the first token while the generation phase feels like “one word squeezed out at a time”.</p>
+        <p>So engineering has “chunked prefill”: cut the long prompt into small chunks and interleave them with requests that are decoding, so one long prefill doesn’t stall other requests’ TPOT.</p>
+
+        <div class="widget" id="w3">
+          <div class="w-head"><span class="w-label">Interactive · prefill / decode phase comparison</span><span class="w-note">Drag the prompt length · see the two bottlenecks</span></div>
+          <div class="w-body"></div>
+          <div class="w-foot">How to read: <b>the longer the prompt, the more prefill’s compute time rises linearly and dominates TTFT</b>; decode’s per-token time barely changes with the prompt and is always floored by the memory time of “moving 140GB of weights”. Order-of-magnitude illustration; the hardware parameters are noted in the chart caption.</div>
+        </div>
+
+        <h2>Continuous batching and PagedAttention</h2>
+        <p>When serving multiple users, the simplest approach is <strong>static batching</strong>: gather a batch of requests and run them together, wait for the longest in the batch to finish, then take the next batch. The problem is that request lengths vary a lot — a short one finishes early but its slot sits idle until the longest ends; newly arrived requests just wait. GPU utilization is therefore low.</p>
+        <p><strong>Continuous batching</strong> lowers the scheduling granularity from “a batch” to “a step”: after each decode step, finished requests leave immediately and new requests in the queue fill the empty slots at once. This way requests of different lengths interleave and coexist, and slots stay as busy as possible. vLLM’s <strong>PagedAttention</strong> further solves KV-cache VRAM fragmentation: it cuts the KV into fixed-size blocks (e.g. 16 tokens a block), uses a page table to map logical positions to non-contiguous physical blocks, allocating on demand and freeing after use; it can also let requests sharing the same system prompt share physical blocks via copy-on-write, doing prefix caching.</p>
+        <p>Why is fragmentation worth solving specifically? Traditional implementations reserve a whole contiguous block of VRAM per request sized to the “maximum possible length”; the unused part can’t be given to others and is hard to reclaim; the paper reports waste ratios up to 60–80%. Blocked page tables squeeze this waste down to single-digit percentages, and the same card can hold several times more KV — that is, several times more concurrency.</p>
+
+        <div class="widget" id="w4">
+          <div class="w-head"><span class="w-label">Interactive · Static vs continuous batching</span><span class="w-note">Drag the slot count · compare the two timelines</span></div>
+          <div class="w-body"></div>
+          <div class="w-foot">How to read: <b>each cell is a time step and the color represents a different request</b>. In static batching the light cells are the padding waste from “waiting for the longest request”, and new requests must wait for the whole batch to end; continuous batching fills in at every step, finishing sooner with higher slot utilization. This simulates decode slots only, ignoring prefill and KV-block details.</div>
+        </div>
+
+        <h2>In production: VRAM budget, SLA, and parallelism</h2>
+        <p>Before shipping, draw up a VRAM budget table: <strong>weights + KV cache + activations/temp buffers + framework overhead</strong>. Take 70B at int4 weights (about 35GB) on a single 80GB card: about 45GB remains; using the earlier 0.33MB/token KV estimate, an 8k context takes 2.6GB each, so in theory a dozen or so fit — but with activations and fragmentation the concurrency you can actually serve stably is often lower. If VRAM falls short, you can use tensor parallelism (split each layer’s matrix across cards, suited to intra-node NVLink), pipeline parallelism (split by layer, crossing nodes but with bubbles), or expert parallelism (MoE-specific).</p>
+        <p>An SLA usually constrains TTFT and TPOT at the same time: TTFT is set mainly by prefill length and queuing, TPOT mainly by decode’s memory traffic and batch size. Tuning trades off among three things: <strong>quantization</strong> cuts VRAM and memory traffic and raises throughput but may lose points; <strong>batch size</strong> raises throughput but pushes up single-request latency; <strong>chunked prefill</strong> smooths TTFT jitter but adds scheduling complexity. No single parameter set suits all traffic, and mature systems switch tiers dynamically with load.</p>
+
+        <div class="co co-prod"><span class="co-tag">In production</span><p>Monitor at least four quantities: <b>TTFT</b>, <b>TPOT</b>, <b>the actual token count of the running batch</b>, and <b>KV cache utilization</b>. If KV utilization sits near the ceiling for a long time, concurrency is stuck on VRAM and you should consider quantizing the KV, shortening contexts, or adding cards; if the batch token count is very low but GPU utilization is also low, it’s usually scheduling or requests arriving too sparsely.</p></div>
+        <div class="co co-pitfall"><span class="co-tag">Common pitfall</span><p>Shipping after only comparing “how much perplexity changed before and after quantization”: math/code/long context can drop much harder. Treating int4 weights as “only 35GB of VRAM”: forgetting the KV grows linearly with concurrency and context. Looking only at average latency: tail latency (P99) is often caused by long prefill or KV fragmentation and needs a separate look.</p></div>
+
+        <div class="recap">
+          <h3>Key takeaways</h3>
+          <ul>
+            <li>Weight VRAM ≈ parameter count × bytes: a 70B drops from 140GB at fp16 to 70GB at int8 and 35GB at int4.</li>
+            <li>PTQ is cheap and mainstream; QAT is for extreme low bit widths; GPTQ quantizes column by column with second-order error compensation, AWQ protects the ~1% salient-by-activation weights.</li>
+            <li>Error comes mainly from outliers, scaling granularity, and activations/KV; group quantization and outlier protection are the key to making 4-bit usable.</li>
+            <li>prefill is compute-intensive and sets TTFT; decode is memory-intensive and sets TPOT; long prompts make prefill more prominent.</li>
+            <li>Continuous batching fills in step by step, cutting the padding waste of static batching; PagedAttention manages the KV with a blocked page table, reducing fragmentation and enabling prefix sharing.</li>
+            <li>The VRAM budget must count weights, KV, activations, and overhead together; the SLA trades off among quantization, batch size, and chunked prefill.</li>
+          </ul>
+        </div>
+
+        <div class="quiz" id="q1">
+          <div class="w-head"><span class="w-label">Self-check · 4 questions</span></div>
+          <div class="w-body"></div>
+        </div>
+
+      </article>
+      <aside class="lt-toc" id="lt-toc"></aside>
+    </div>
+    <nav class="lt-pager" id="lt-pager"></nav>
+  </main>
+</div>
+<script src="../../assets/katex/katex.min.js"></script>
+<script src="../../assets/katex/auto-render.min.js"></script>
+<script src="../../assets/course.js"></script>
+<script>
+/* ============ w1 Bit width and the VRAM budget ============ */
+LT.widget('w1', function (root) {
+  var body = root.querySelector('.w-body');
+  var PRE = [
+    { name: 'FP16', bits: 16, qual: 0.000 },
+    { name: 'FP8', bits: 8, qual: 0.003 },
+    { name: 'INT8', bits: 8, qual: 0.006 },
+    { name: 'INT4', bits: 4, qual: 0.022 },
+    { name: 'INT3', bits: 3, qual: 0.050 },
+    { name: 'INT2', bits: 2, qual: 0.130 }
+  ];
+  var idx = 3;
+  var s = LT.range({ label: 'Weight quantization bit width', min: 0, max: 5, step: 1, value: idx, fmt: function (v) { var p = PRE[Math.round(v)]; return p.name + ' (' + p.bits + ' bit)'; }, oninput: function (v) { idx = Math.round(v); draw(); } });
+  body.appendChild(s.el);
+  var host = LT.h('div', { style: { marginTop: '10px' } });
+  body.appendChild(host);
+  var readout = LT.h('div', { class: 'small', style: { marginTop: '8px', lineHeight: '1.75' } });
+  body.appendChild(readout);
+  function draw() {
+    var p = PRE[idx];
+    var wGB = 70 * p.bits / 8;
+    var overhead = 8; // KV / activations / runtime, rough estimate
+    var total = wGB + overhead;
+    var cards = Math.ceil(total / 80);
+    var mx = 160;
+    host.innerHTML = '';
+    var hb = LT.h('div', { class: 'hbars' });
+    hb.appendChild(LT.h('div', { class: 'hb' }, LT.h('span', null, '70B weights'), LT.h('i', { style: { width: (wGB / mx * 100).toFixed(1) + '%' } }), LT.h('b', null, wGB.toFixed(1) + ' GB')));
+    hb.appendChild(LT.h('div', { class: 'hb' }, LT.h('span', null, 'KV / activations / runtime (rough)'), LT.h('i', { style: { width: (overhead / mx * 100).toFixed(1) + '%', background: LT.C.slate } }), LT.h('b', null, overhead + ' GB')));
+    hb.appendChild(LT.h('div', { class: 'hb' }, LT.h('span', null, 'Total (vs a single 80GB card)'), LT.h('i', { style: { width: Math.min(100, total / mx * 100).toFixed(1) + '%', background: LT.C.amber } }), LT.h('b', null, total.toFixed(1) + ' GB')));
+    host.appendChild(hb);
+    readout.innerHTML = '<b>' + p.name + '</b>: weights ≈ <b>' + wGB.toFixed(1) + ' GB</b>, total ≈ <b>' + total.toFixed(1) + ' GB</b> → single 80GB card ' +
+      (cards <= 1 ? (total > 72 ? '<b style="color:var(--hue)">just barely fits</b> (very little headroom; a slightly larger context/concurrency needs more cards)' : '<b style="color:var(--hue)">fits</b>') : '<b style="color:var(--bad)">doesn’t fit — at least ' + cards + ' cards</b>') +
+      '<br>quality loss (illustrative) ≈ <b>' + (p.qual * 100).toFixed(1) + '%</b>; decode memory traffic is approximated by bit width, theoretical throughput ≈ <b>' + (16 / p.bits).toFixed(1) + '×</b> (relative to fp16). Real quality depends on the model, algorithm, and calibration set.';
+  }
+  draw();
+});
+
+/* ============ w2 Weight-rounding demo ============ */
+LT.widget('w2', function (root) {
+  var body = root.querySelector('.w-body');
+  var N = 64, W = [], rnd = LT.rng(20260216);
+  for (var i = 0; i < N; i++) W.push(LT.gauss(rnd) * 0.85);
+  [7, 23, 46, 55].forEach(function (k) { W[k] = (k === 23 || k === 55) ? -6.6 : 6.2; });
+  var mode = 1; // 0 per-tensor, 1 grouped, 2 outlier protection
+  var seg = LT.seg(['Per-tensor', 'Grouped (every 8)', 'Outlier-channel protection'], { value: 1, onchange: function (v) { mode = v; draw(); } });
+  body.appendChild(seg.el);
+  var chartHost = LT.h('div', { style: { marginTop: '8px' } });
+  body.appendChild(chartHost);
+  var errHost = LT.h('div', { style: { marginTop: '4px' } });
+  body.appendChild(errHost);
+  var legendHost = LT.h('div'); body.appendChild(legendHost);
+  LT.legend(legendHost, [{ color: LT.C.slate, label: 'Original weights' }, { color: LT.C.cyan, label: 'Reconstructed weights (4-bit)' }]);
+  var readout = LT.h('div', { class: 'small', style: { marginTop: '6px' } });
+  body.appendChild(readout);
+  var ch = LT.chart(chartHost, { h: 210, xr: [0, N], yr: [-7.5, 7.5], xlabel: 'Weight index', ylabel: 'Weight value' });
+  var chE = LT.chart(errHost, { h: 130, xr: [0, N], yr: [0, 0.75], xlabel: '', ylabel: 'Absolute error' });
+
+  function quantize() {
+    var r = new Array(N).fill(0), qmax = 7;
+    if (mode === 0) {
+      var mx = Math.max.apply(null, W.map(Math.abs)), s = mx / qmax;
+      for (var i = 0; i < N; i++) { var q = Math.max(-qmax, Math.min(qmax, Math.round(W[i] / s))); r[i] = q * s; }
+    } else if (mode === 1) {
+      for (var g = 0; g < N / 8; g++) {
+        var gm = 0;
+        for (var j = g * 8; j < g * 8 + 8; j++) gm = Math.max(gm, Math.abs(W[j]));
+        var s2 = (gm || 1) / qmax;
+        for (var j2 = g * 8; j2 < g * 8 + 8; j2++) { var q2 = Math.max(-qmax, Math.min(qmax, Math.round(W[j2] / s2))); r[j2] = q2 * s2; }
+      }
+    } else {
+      for (var g2 = 0; g2 < N / 8; g2++) {
+        var gm2 = 0;
+        for (var k = g2 * 8; k < g2 * 8 + 8; k++) if (Math.abs(W[k]) <= 4) gm2 = Math.max(gm2, Math.abs(W[k]));
+        var s3 = (gm2 || 1) / qmax;
+        for (var k2 = g2 * 8; k2 < g2 * 8 + 8; k2++) {
+          if (Math.abs(W[k2]) > 4) r[k2] = W[k2];
+          else { var q3 = Math.max(-qmax, Math.min(qmax, Math.round(W[k2] / s3))); r[k2] = q3 * s3; }
+        }
+      }
+    }
+    return r;
+  }
+  function draw() {
+    var R = quantize(), orig = [], rec = [], errBars = [], mse = 0, mxErr = 0;
+    for (var i = 0; i < N; i++) {
+      orig.push([i + 0.5, W[i]]); rec.push([i + 0.5, R[i]]);
+      var e = Math.abs(R[i] - W[i]); mse += e * e; mxErr = Math.max(mxErr, e);
+      errBars.push({ x0: i + 0.15, x1: i + 0.85, v: e, color: LT.C.violet, alpha: 0.85 });
+    }
+    mse /= N;
+    ch.clear(); ch.axes({ xticks: 4, yticks: 4, xfmt: function (v) { return String(Math.round(v)); }, yfmt: function (v) { return v.toFixed(0); } });
+    ch.line(orig, { color: LT.C.slate, width: 1.3, dash: [3, 3], alpha: 0.8 });
+    ch.line(rec, { color: LT.C.cyan, width: 1.8 });
+    ch.hline(0, { color: LT.cssvar('--border'), width: 1 });
+    chE.clear(); chE.axes({ xticks: 4, yticks: 3, xfmt: function (v) { return String(Math.round(v)); }, yfmt: function (v) { return v.toFixed(2); } });
+    chE.bars(errBars);
+    readout.innerHTML = (mode === 0 ? '<b>Per-tensor</b>: one scale factor inflated by outliers, sacrificing the precision of small weights' : mode === 1 ? '<b>Grouped</b>: one scale per 8 weights, so an outlier pollutes only its own group' : '<b>Outlier-channel protection</b> (a simplification of the AWQ idea): large weights are kept individually, the rest are group-quantized') +
+      ' | MSE = <b style="color:var(--hue)">' + mse.toFixed(4) + '</b>, max error = <b>' + mxErr.toFixed(3) + '</b>';
+  }
+  draw();
+});
+
+/* ============ w3 prefill / decode phase comparison ============ */
+LT.widget('w3', function (root) {
+  var body = root.querySelector('.w-body');
+  var L = 2048;
+  var sL = LT.range({ label: 'Prompt length (tokens)', min: 128, max: 4096, step: 128, value: L, fmt: function (v) { return String(v); }, oninput: function (v) { L = v; draw(); } });
+  body.appendChild(sL.el);
+  var chartHost = LT.h('div', { style: { marginTop: '8px' } });
+  body.appendChild(chartHost);
+  var barHost = LT.h('div', { style: { marginTop: '8px' } });
+  body.appendChild(barHost);
+  var readout = LT.h('div', { class: 'small', style: { marginTop: '8px', lineHeight: '1.75' } });
+  body.appendChild(readout);
+  // 70B fp16; 1000 TFLOPS effective compute; 3.35 TB/s bandwidth
+  var MEM_MS = 140 / 3.35, COMP_PER_TOK = 0.14; // ms
+  var ch = LT.chart(chartHost, { h: 230, xr: [128, 4096], yr: [0, 620], xlabel: 'Prompt length', ylabel: 'prefill time (ms)' });
+  function compMs(l) { return COMP_PER_TOK * l; }
+  function prefillMs(l) { return Math.max(compMs(l), MEM_MS); }
+  function draw() {
+    ch.clear();
+    ch.axes({ xticks: 4, yticks: 4, xfmt: function (v) { return (v / 1000).toFixed(0) + 'k'; }, yfmt: function (v) { return v.toFixed(0); } });
+    var actual = [], comp = [];
+    for (var l = 128; l <= 4096; l += 128) { actual.push([l, prefillMs(l)]); comp.push([l, compMs(l)]); }
+    ch.line(comp, { color: LT.C.slate, width: 1.5, dash: [5, 4] });
+    ch.line(actual, { color: LT.C.amber, width: 2.6 });
+    ch.hline(MEM_MS, { color: LT.C.cyan, dash: [4, 4], label: 'Memory floor ≈ 42ms' });
+    ch.dot(L, prefillMs(L), { color: LT.C.red, r: 5, ring: '#fff' });
+    ch.vline(L, { dash: [4, 4], color: LT.C.red });
+
+    barHost.innerHTML = '';
+    var mx = Math.max(prefillMs(L), MEM_MS, compMs(L));
+    var hb = LT.h('div', { class: 'hbars' });
+    hb.appendChild(LT.h('div', { class: 'hb' }, LT.h('span', null, 'prefill · compute'), LT.h('i', { style: { width: (compMs(L) / mx * 100).toFixed(1) + '%' } }), LT.h('b', null, compMs(L).toFixed(0) + ' ms')));
+    hb.appendChild(LT.h('div', { class: 'hb' }, LT.h('span', null, 'prefill · memory'), LT.h('i', { style: { width: (MEM_MS / mx * 100).toFixed(1) + '%', background: LT.C.cyan } }), LT.h('b', null, MEM_MS.toFixed(0) + ' ms')));
+    hb.appendChild(LT.h('div', { class: 'hb' }, LT.h('span', null, 'decode per token · compute'), LT.h('i', { style: { width: (COMP_PER_TOK / mx * 100).toFixed(2) + '%', background: LT.C.slate } }), LT.h('b', null, COMP_PER_TOK.toFixed(2) + ' ms')));
+    hb.appendChild(LT.h('div', { class: 'hb' }, LT.h('span', null, 'decode per token · memory'), LT.h('i', { style: { width: (MEM_MS / mx * 100).toFixed(1) + '%', background: LT.C.cyan } }), LT.h('b', null, MEM_MS.toFixed(0) + ' ms')));
+    barHost.appendChild(hb);
+    var bottleneck = compMs(L) > MEM_MS ? 'compute-bound' : 'memory-bound';
+    readout.innerHTML = 'prefill ' + L + ' tokens ≈ <b>' + prefillMs(L).toFixed(0) + ' ms</b> (' + bottleneck + ', sets TTFT); decode per token ≈ <b>' + MEM_MS.toFixed(0) + ' ms</b> (compute is only ' + (COMP_PER_TOK / MEM_MS * 100).toFixed(2) + '%, memory-dominated).<br>Order-of-magnitude illustration: 70B fp16, ~1000 TFLOPS effective compute, 3.35 TB/s bandwidth; real values vary with parallelism strategy, kernel, and batch size.';
+  }
+  ch.setRedraw(draw);
+});
+
+/* ============ w4 Static vs continuous batching ============ */
+LT.widget('w4', function (root) {
+  var body = root.querySelector('.w-body');
+  var REQS = [
+    { a: 0, len: 8 }, { a: 0, len: 3 }, { a: 0, len: 5 }, { a: 1, len: 2 },
+    { a: 1, len: 7 }, { a: 2, len: 3 }, { a: 3, len: 4 }, { a: 4, len: 2 }
+  ];
+  var COLORS = [LT.C.blue, LT.C.cyan, LT.C.green, LT.C.amber, LT.C.red, LT.C.violet, LT.C.pink, LT.C.lime];
+  var S = 3;
+  var sS = LT.range({ label: 'Slots (concurrency)', min: 2, max: 4, step: 1, value: S, fmt: function (v) { return String(v); }, oninput: function (v) { S = v; draw(); } });
+  body.appendChild(sS.el);
+  var host = LT.h('div');
+  body.appendChild(host);
+  var readout = LT.h('div', { class: 'small', style: { marginTop: '8px', lineHeight: '1.75' } });
+  body.appendChild(readout);
+
+  function simStatic() {
+    var reqs = REQS.map(function (r, i) { return { id: i, arr: r.a, len: r.len }; }).sort(function (a, b) { return a.arr - b.arr; });
+    var waiting = [], idx = 0, t = 0, timeline = Array.from({ length: S }, function () { return []; });
+    var doneCount = 0;
+    while (doneCount < reqs.length) {
+      while (idx < reqs.length && reqs[idx].arr <= t) waiting.push(reqs[idx++]);
+      if (!waiting.length) { t = reqs[idx].arr; continue; }
+      var take = waiting.splice(0, S), maxLen = 0;
+      take.forEach(function (r) { maxLen = Math.max(maxLen, r.len); });
+      take.forEach(function (r, slot) {
+        for (var k = 0; k < maxLen; k++) timeline[slot][t + k] = { id: r.id, pad: k >= r.len };
+      });
+      t += maxLen;
+      doneCount += take.length;
+    }
+    return { timeline: timeline, makespan: t };
+  }
+  function simCont() {
+    var reqs = REQS.map(function (r, i) { return { id: i, arr: r.a, len: r.len, rem: r.len }; }).sort(function (a, b) { return a.arr - b.arr; });
+    var waiting = [], idx = 0, t = 0, slots = new Array(S).fill(null), doneCount = 0;
+    var timeline = Array.from({ length: S }, function () { return []; });
+    while (doneCount < reqs.length) {
+      while (idx < reqs.length && reqs[idx].arr <= t) waiting.push(reqs[idx++]);
+      for (var s = 0; s < S; s++) if (!slots[s] && waiting.length) slots[s] = waiting.shift();
+      if (slots.every(function (x) { return !x; })) { if (idx < reqs.length) { t = reqs[idx].arr; continue; } else break; }
+      for (var s2 = 0; s2 < S; s2++) {
+        var r = slots[s2];
+        if (r) {
+          timeline[s2][t] = { id: r.id, pad: false };
+          r.rem--;
+          if (r.rem === 0) { doneCount++; slots[s2] = null; }
+        }
+      }
+      t++;
+    }
+    return { timeline: timeline, makespan: t };
+  }
+  function renderTimeline(title, sim) {
+    var wrap = LT.h('div', { style: { marginTop: '10px' } });
+    wrap.appendChild(LT.h('div', { class: 'small', style: { fontWeight: '600', marginBottom: '4px' } }, title + ' · finish time ' + sim.makespan + ' steps'));
+    var grid = LT.h('div', { style: { display: 'grid', gridTemplateColumns: 'auto repeat(' + sim.makespan + ', 18px)', gap: '2px', alignItems: 'center', overflowX: 'auto' } });
+    grid.appendChild(LT.h('div'));
+    for (var t = 0; t < sim.makespan; t++) grid.appendChild(LT.h('div', { class: 'small muted', style: { fontSize: '9px', textAlign: 'center' } }, (t % 5 === 0) ? String(t) : ''));
+    for (var s = 0; s < S; s++) {
+      grid.appendChild(LT.h('div', { class: 'small muted', style: { fontSize: '10px' } }, 'S' + (s + 1)));
+      for (var t2 = 0; t2 < sim.makespan; t2++) {
+        var cell = sim.timeline[s][t2];
+        var bg = 'var(--panel-2)';
+        if (cell) {
+          bg = cell.pad ? 'color-mix(in srgb, ' + COLORS[cell.id] + ' 22%, transparent)' : COLORS[cell.id];
+        }
+        grid.appendChild(LT.h('div', { style: { width: '16px', height: '16px', borderRadius: '3px', background: bg }, title: cell ? ('Request R' + (cell.id + 1) + (cell.pad ? ' (padding wait)' : '')) : 'idle' }));
+      }
+    }
+    wrap.appendChild(grid);
+    return wrap;
+  }
+  function draw() {
+    var st = simStatic(), co = simCont();
+    host.innerHTML = '';
+    host.appendChild(renderTimeline('Static batching', st));
+    host.appendChild(renderTimeline('Continuous batching', co));
+    var totalWork = REQS.reduce(function (a, r) { return a + r.len; }, 0);
+    var uS = totalWork / (S * st.makespan), uC = totalWork / (S * co.makespan);
+    readout.innerHTML = '8 requests, total workload ' + totalWork + ' slot-steps | static: ' + st.makespan + ' steps, slot utilization ' + (uS * 100).toFixed(0) + '% | continuous: <b style="color:var(--hue)">' + co.makespan + ' steps, utilization ' + (uC * 100).toFixed(0) + '%</b> → finish time cut by ' + ((1 - co.makespan / st.makespan) * 100).toFixed(0) + '%. Colors map to R1–R8; the light cells are static batching padding from “waiting for the longest request”.';
+  }
+  draw();
+});
+
+/* ============ Self-check ============ */
+LT.quiz('q1', { questions: [
+  { q: 'Quantizing a 70B model from fp16 to int4, roughly from how much to how much does the weight VRAM drop?', opts: ['140GB → 35GB', '70GB → 17.5GB', '140GB → 70GB'], a: 0,
+    why: '70B × 2 bytes = 140GB; 4 bits is 0.5 bytes, 70B × 0.5 = 35GB. Note this is only the weights — in practice you add KV cache, activations, and runtime overhead.' },
+  { q: 'Which is closer to the core difference between GPTQ and AWQ?', opts: ['GPTQ uses second-order information to compensate quantization error column by column; AWQ identifies and protects the ~1% salient weights by activation magnitude', 'GPTQ needs training, AWQ doesn’t', 'Both are quantization-aware training (QAT)'], a: 0,
+    why: 'Both are post-training quantization (PTQ). GPTQ quantizes layer by layer, column by column, correcting the remaining weights with an approximate-Hessian compensation; AWQ holds that the few weights influenced by activation magnitude matter most and protects them by scaling. In practice you choose based on model size, hardware, and kernel support.' },
+  { q: 'What is the bottleneck difference between prefill and decode?', opts: ['prefill is memory-bound, decode is compute-bound', 'prefill is compute-bound (sets TTFT), decode is memory-bound (sets per-token latency)', 'Both are limited only by VRAM capacity'], a: 1,
+    why: 'prefill processes the whole prompt in parallel at once, so the matrix multiply carries a lot of compute and it’s usually compute-bound; decode handles one token per step, so its compute is small but it must read all the weights, making it memory-bound. This is also why quantization boosts decode throughput while long prompts mainly slow down TTFT.' },
+  { q: 'Why does continuous batching have higher throughput than static batching?', opts: ['Because it makes the model smaller', 'Because after every decode step it immediately lets finished requests leave and new ones fill in, reducing slot idle time and padding waits', 'Because it skips prefill'], a: 1,
+    why: 'Static batching must wait for the longest request in a batch to finish; short requests leave their slots spinning after they’re done, and new requests can only wait; continuous batching schedules by step — release on completion, fill in on arrival — so the same number of slots serves more requests. PagedAttention then reduces fragmentation further through KV block management.' }
+]});
+</script>
+</body>
+</html>

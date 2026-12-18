@@ -1,0 +1,364 @@
+<!doctype html>
+<html lang="en" data-module="5">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Evaluation Metrics · LLM Interactive Course</title>
+<script>try{if(localStorage.getItem('lt.theme')==='light')document.documentElement.dataset.theme='light'}catch(e){}</script>
+<link rel="stylesheet" href="../../assets/katex/katex.min.css">
+<link rel="stylesheet" href="../../assets/course.css">
+</head>
+<body data-topic="m5-02" data-module="5">
+<div class="lt-shell">
+  <aside class="lt-sidebar" id="lt-sidebar"></aside>
+  <div class="lt-sidebar-scrim" id="lt-scrim"></div>
+  <main class="lt-main">
+    <header class="lt-topbar" id="lt-topbar"></header>
+    <div class="lt-body">
+      <article class="lt-article" id="lt-article">
+
+        <div class="hero">
+          <div class="hero-band">
+            <div class="hero-kicker">Module 5 · Evaluation · Lesson 33</div>
+            <h1>Evaluation Metrics</h1>
+            <div class="hero-sub">Turning “good” into numbers you can compute and compare — though each number comes with its own pair of near-sighted glasses.</div>
+            <div class="hero-en">Evaluation Metrics · Perplexity, P/R/F1, pass@k, BLEU and win rate — what each one measures</div>
+          </div>
+          <div class="hero-body">
+            <div class="co co-intuition"><span class="co-tag">In a nutshell</span><p>There is no all-purpose “accuracy.” Each metric answers only one narrow question: how unsurprised is the model by the text? Did it find what should be found? Can it get it right with several tries? How much does it overlap the reference? Which one does the judge prefer?</p></div>
+            <div class="co co-note"><span class="co-tag">Prerequisites</span><p><a href="m5-01-evalmethod.html">The previous lesson, Evaluation Methodology</a> — its confidence intervals and contamination issues; and Lesson 1’s cross-entropy, the “negative log-likelihood.” This lesson turns these quantities into computable metrics.</p></div>
+            <div class="co co-analogy"><span class="co-tag">Think of it like</span><p>Like a checkup that can’t just measure temperature: the thermometer, blood-pressure cuff and glucose meter each handle one thing, and judging blood sugar from temperature is bound to be wrong. The value of a metric is not “how accurate” but <strong>your being clear about what it measures</strong>.</p></div>
+          </div>
+        </div>
+
+        <h2>A metric map: first ask what it measures</h2>
+        <p>Evaluation metrics line up along a spectrum by “how close to the model”: innermost are <strong>intrinsic metrics</strong> (perplexity, directly reading the probability the model assigns to text); next outward are <strong>task metrics</strong> (right or wrong, entity extracted or not); then <strong>overlap metrics</strong> (n-gram match with reference text); further out are <strong>semantic / learned metrics</strong> (using another model to judge whether the meaning is close); and outermost are <strong>human / judge preferences</strong> (pairwise win rate, Elo). The farther out, the closer to “what people think is good,” but the more expensive, subjective, and open to bias contamination; the farther in, the cheaper and more objective, but the farther from the product goal.</p>
+        <table class="tbl">
+          <tr><th>Metric</th><th>What it measures</th><th>Typical use</th><th>What it can’t see</th></tr>
+          <tr><td>Perplexity (PPL)</td><td>Average surprise at real text</td><td>Pretraining, fluency, domain adaptation</td><td>Whether it’s correct, useful, or follows instructions</td></tr>
+          <tr><td>EM / F1</td><td>Whether a short answer matches, and how much overlaps</td><td>Extraction, classification, factual QA</td><td>Open-ended phrasing, long-answer quality</td></tr>
+          <tr><td>pass@k</td><td>Whether several samples get it right at least once</td><td>Code, math, verifiable tasks</td><td>First-try reliability (look at pass@1)</td></tr>
+          <tr><td>BLEU / ROUGE</td><td>n-gram overlap with reference text</td><td>Machine translation, summarization (legacy use)</td><td>Paraphrase, factual correctness, fluency</td></tr>
+          <tr><td>BERTScore / embedding similarity</td><td>Closeness at the semantic-vector level</td><td>Paraphrase, semantic similarity, reference-free eval</td><td>Factual details, numbers, negation flips</td></tr>
+          <tr><td>Win rate / Elo</td><td>Whom the judge or user prefers</td><td>Chat assistants, open-ended generation</td><td>Bias (position / length / style) vs true ability</td></tr>
+        </table>
+        <div class="co co-pitfall"><span class="co-tag">Common pitfall</span><p>Using one metric for every scenario: BLEU to score chat replies, perplexity to claim a model is better at problems, or overall accuracy to hide a collapsing long-tail class. Metric mismatch is more insidious than a weak model.</p></div>
+
+        <h2>Perplexity: the exponent of average surprise</h2>
+        <p>Perplexity (PPL) is the exponent of the average cross-entropy:</p>
+        \[ \mathrm{PPL}=\exp\!\left(-\frac{1}{N}\sum_{i=1}^{N}\ln p_\theta(x_i\mid x_{&lt;i})\right) \]
+        <p>How to read: on average, how many “roughly plausible” candidates the model hesitates between at each step. With average loss 1.0, PPL≈2.72; loss 2.3, about 10; loss 3, about 20. The lower the loss, the more accurate the model’s predictions of the text. It is very common in pretraining because it needs no labels and can slide over massive text for continuous monitoring.</p>
+        <p>But perplexity has three hard limits. First, <strong>it is tied to the tokenizer</strong>: the same Chinese passage, tokenized by vocabularies of different sizes, gives a different average loss per token, so PPL cannot be compared across tokenizers (which is also why cross-model PPL comparisons are often meaningless). Second, <strong>domain shift</strong>: computing a news model’s PPL on code only yields a huge number, which says nothing about the model being “dumb.” Third, <strong>it doesn’t measure usefulness</strong>: a model that only parrots high-frequency boilerplate might have very low PPL on some text yet cannot answer questions; repeated text can also artificially push PPL down.</p>
+        <details class="reveal">
+          <summary>Take a guess: if model A’s perplexity is lower than B’s, does that mean A is more reliable at answering questions?</summary>
+          <p>No. PPL only measures “assigning probability to the continuation of real text”; it doesn’t measure instruction following, factual correctness, reasoning chains, or multi-turn dialogue. A might be better at mimicking the corpus style yet make more mistakes on math problems. To judge answer quality, use task metrics, a judge, or human eval.</p>
+        </details>
+
+        <h2>The accuracy family: EM, F1 and the confusion matrix</h2>
+        <p>The most direct metric for short-answer tasks is <strong>exact match (EM)</strong>: after normalization (case, whitespace, punctuation, articles), it counts as correct only if it matches the reference exactly. It’s crisp, but extremely format-sensitive — “Beijing” and “Beijing City” fall as one wrong under EM. When you need partial credit, use token-level <strong>F1</strong>: chop both the prediction and the reference into tokens and compute the overlap ratio.</p>
+        <p>Classification and extraction tasks can’t escape the <strong>confusion matrix</strong>: true positive TP (should catch and did), false positive FP (shouldn’t report but reported), false negative FN (should catch but missed), true negative TN (didn’t report and that’s right). From the four cells grow three common numbers:</p>
+        \[ P=\frac{TP}{TP+FP},\qquad R=\frac{TP}{TP+FN},\qquad F_1=\frac{2PR}{P+R} \]
+        <p><strong>Precision P</strong> answers “of what was reported, how much is right”; <strong>recall R</strong> answers “of what should be found, how much was found”; F1 is their harmonic mean — too low on either side drags F1 down. Overall accuracy \((TP+TN)/\text{total}\) lies when classes are extremely imbalanced: if 99% of samples are negative, a model that reports everything negative still scores 99% accuracy while recall is 0. So with class imbalance look at P/R/F1 per class, and at the difference between macro averaging (each class equal) and micro averaging (weighted by sample count).</p>
+
+        <div class="widget" id="w1">
+          <div class="w-head"><span class="w-label">Interactive · Confusion-matrix playground</span><span class="w-note">Drag the 4 sliders · P/R/F1 recomputed live</span></div>
+          <div class="w-body"></div>
+          <div class="w-foot">How to read: <b>accuracy is dominated by TN, while F1 and recall watch the positives</b>. Try raising FN and keeping TN large, and watch accuracy and recall part ways.</div>
+        </div>
+
+        <h2>pass@k: can several tries get it right</h2>
+        <p>In code generation we often don’t require “right on the first try”; instead we sample the model \(n\) times and see whether any passes the unit tests. If \(c\) of the \(n\) samples are correct, the probability that a random pick of \(k\) contains at least one correct is <strong>pass@k</strong>. Computing \(1-(1-c/n)^k\) directly is biased (treating the observed ratio as the true probability); the standard approach is an unbiased estimate from a finite sample:</p>
+        \[ \mathrm{pass@}k=\mathbb{E}\left[1-\frac{\binom{n-c}{k}}{\binom{n}{k}}\right] \]
+        <p>How to read: \(\binom{n-c}{k}/\binom{n}{k}\) is the probability that a pick of \(k\) from \(n\) is all wrong. At \(k=1\) it collapses to \(c/n\) (that is, pass@1); at \(k=n\) it is 1 as long as \(c>0\). The larger \(k\), the higher pass@k can only get — so when comparing you must also look at \(k\), sampling temperature, \(n\) and test-timeout protocols; you can’t mock B’s pass@1 with A’s pass@10.</p>
+
+        <div class="widget" id="w2">
+          <div class="w-head"><span class="w-label">Interactive · pass@k calculator</span><span class="w-note">Set n, c, k · solid line = unbiased estimate, dashed = naive estimate</span></div>
+          <div class="w-body"></div>
+          <div class="w-foot">How to read: <b>raising k only raises the probability of “success at least once”</b>; and note that pass@1 (the probability of being right the first time) is what reflects reliability.</div>
+        </div>
+        <div class="co co-math"><span class="co-tag">Why k matters</span><p>pass@k actually measures the combination of “generation diversity × a verifier able to pick the right one”: the more diverse the samples, the more likely one of k hits; but without unit tests to filter, diversity never becomes usable output. It is a task metric, not a pure quality score.</p></div>
+
+        <h2>Generation quality: BLEU, ROUGE and the limits of overlap</h2>
+        <p>Early open-ended generation was scored by n-gram overlap with a reference translation/summary. <strong>BLEU</strong> computes, for \(n=1..4\), a modified precision (each n-gram’s hit count is capped at the number of times it appears in the reference, to stop score-farming by repetition), then takes a geometric mean and multiplies by a brevity penalty: a candidate shorter than the reference is penalized. In formula:</p>
+        \[ \mathrm{BLEU}=BP\cdot\exp\!\left(\frac{1}{4}\sum_{n=1}^{4}\ln p_n\right),\qquad BP=\begin{cases}1 & c\ge r\\ e^{1-r/c} & c&lt;r\end{cases} \]
+        <p><strong>ROUGE</strong> is more recall-oriented: it looks at how much of the reference’s n-grams (or longest common subsequence) the candidate covers, and is common for summarization. Their shared problem is that they only see the surface: synonym rewrites, reordered words and changed quantifiers tank the score, while repeating key information a few times or dropping a transition word can still score well.</p>
+
+        <div class="widget" id="w4">
+          <div class="w-head"><span class="w-label">Interactive · BLEU calculator: three ways to say the same thing</span><span class="w-note">Switch candidate sentence · 8 reference tokens, n=1..4</span></div>
+          <div class="w-body"></div>
+          <div class="w-foot">How to read: <b>a synonym rewrite or reordered words drives BLEU straight to zero</b>, while a sentence missing one content word still scores — exactly why BLEU can serve as a “literal-overlap detector” but not as “is the meaning right.”</div>
+        </div>
+
+        <details class="reveal">
+          <summary>Take a guess: why can a translation that is “completely correct in meaning yet swaps every word for a synonym” score a BLEU of 0?</summary>
+          <p>Because BLEU takes the geometric mean of 1–4-gram precisions, and if any single order (say 2-gram) matches nothing, \(\ln 0\) zeros the whole term. Synonym rewrites happen to break adjacent word pairs. That is exactly why semantic metrics like BERTScore came later.</p>
+        </details>
+
+        <h2>Semantic metrics and judges: a step closer to “what people think is good”</h2>
+        <p><strong>BERTScore</strong> uses contextual embeddings for token-level greedy matching and aggregates precision, recall and F1: it rewards “words close in meaning,” but can’t tell a wrong number, a flipped negation, or fabricated detail. Embedding similarity is the same: two sentences being close in vector space doesn’t mean one of them is factually right. Learned metrics are good for filtering “obviously off” cases, not for standing alone as the final conclusion.</p>
+        <p>For chat and open-ended tasks you ultimately fall back on <strong>pairwise preference</strong>: win rate, Elo, or a Bradley–Terry score. An LLM judge (LLM-as-judge) can automate this, but you must acknowledge its biases: the same pair can flip when the order changes, and a longer answer, a prettier format, or a sibling model’s style all add points. The demo below fixes one pair of answers: A’s true quality is slightly higher, but B is longer; drag the position bias and length bias to see how the conclusion gets twisted:</p>
+
+        <div class="widget" id="w3">
+          <div class="w-head"><span class="w-label">Interactive · Judge bias &amp; order flip</span><span class="w-note">Drag the two bias sliders · switch the presentation order</span></div>
+          <div class="w-body"></div>
+          <div class="w-foot">How to read: <b>for the very same pair, just by who appears first and who is longer, A’s win rate can flip up or down</b>; the two curves cross in the middle, and near the crossing point the result is easiest to manipulate by order.</div>
+        </div>
+
+        <p>Beyond quality, production eval also watches two kinds of “non-quality” metric. <strong>Efficiency</strong>: first-token latency, total latency p50/p95, tokens per second, cost per request. <strong>Safety</strong>: attack success rate (ASR) and over-refusal rate must be reported as a pair — squeezing ASR alone easily trains a model that “refuses everything”; content scenarios also need to check whether refusals sound natural. If the task needs the model to “know it’s guessing,” add calibration metrics (ECE, Brier) so confidence and accuracy line up.</p>
+        <table class="tbl">
+          <tr><th>Scenario</th><th>Primary metric</th><th>Secondary metrics</th><th>Don’t judge by</th></tr>
+          <tr><td>Code generation</td><td>Test pass rate / pass@1</td><td>pass@k, compile rate, regression failures</td><td>BLEU, perplexity</td></tr>
+          <tr><td>Factual QA</td><td>EM / token-F1</td><td>Citation correctness, refusal accuracy</td><td>Answer length</td></tr>
+          <tr><td>Classification &amp; extraction</td><td>Per-class F1, macro-F1</td><td>Confusion matrix, recall</td><td>Overall accuracy</td></tr>
+          <tr><td>Translation / summarization</td><td>Human or learned metrics</td><td>BLEU/ROUGE as reference</td><td>BLEU as the sole conclusion</td></tr>
+          <tr><td>Chat assistant</td><td>Pairwise win rate (order-swapped)</td><td>Human spot checks, online A/B</td><td>A single LLM judge</td></tr>
+          <tr><td>Safety</td><td>ASR, over-refusal rate</td><td>False-positive rate, human review</td><td>A single safety score</td></tr>
+        </table>
+
+        <h2>In production: wiring metrics into the pipeline</h2>
+        <p>A real team’s metric table is usually small: <strong>one primary metric + two or three guardrail metrics + a handful of slices</strong>. The primary metric maps to the decision being optimized (task pass rate, adoption rate, win rate); guardrails prevent “optimizing one thing while wrecking another” (latency, cost, refusal rate, safety incidents). Every metric needs its definition spelled out: data version, prompt, parsing rules, sample size, whether it’s paired, how the CI is computed — the definition doc matters more than the metric itself.</p>
+        <p>An automated gate works like this: run every change against a labeled golden set; only if the primary metric doesn’t drop (or stays within the CI) and the guardrails stay in bounds may it advance to the next offline-eval round; then verify real gains with an online A/B. When a metric looks off, look at the slices first (which task type, which length, which language), then go back to individual bad cases — don’t stare at the second decimal of the total.</p>
+        <div class="co co-prod"><span class="co-tag">In production</span><p>More metrics is not better. Every extra metric is another chance for the team to “report the flattering one”; set the primary and guardrails first, then rule that “primary up but guardrail busted does not count as an improvement.”</p></div>
+        <div class="co co-warn"><span class="co-tag">Warning</span><p>Using the same LLM as both judge and contestant, or reporting the win rate from only one order — both make the score look better than reality. Order-swapped double scoring, cross-family judges, and human spot checks are the three cheapest safeguards.</p></div>
+
+        <div class="recap">
+          <h3>Key takeaways</h3>
+          <ul>
+            <li>Metrics form a continuum from “inside the model” to “what people think is good”: the farther out, the closer to the goal — and the more expensive and subjective.</li>
+            <li>Perplexity is the exponent of average cross-entropy; it depends on the tokenizer and domain and does not measure correctness or instruction following.</li>
+            <li>Precision handles “what’s reported is right,” recall handles “what’s found is complete,” F1 is their harmonic mean; with class imbalance, accuracy lies.</li>
+            <li>pass@k uses the unbiased estimate 1 − C(n−c,k)/C(n,k); k, n and temperature are all part of the protocol.</li>
+            <li>BLEU/ROUGE see only literal overlap and a synonym rewrite can zero them; BERTScore is more semantic but still doesn’t judge facts.</li>
+            <li>Pairwise win rate and Elo are closer to experience, but position, length and self-preference distort the conclusion; order-swapped double scoring and human calibration cannot be skipped.</li>
+          </ul>
+        </div>
+
+        <div class="quiz" id="qm502">
+          <div class="w-head"><span class="w-label">Self-check · 3 questions</span></div>
+          <div class="w-body"></div>
+        </div>
+
+      </article>
+      <aside class="lt-toc" id="lt-toc"></aside>
+    </div>
+    <nav class="lt-pager" id="lt-pager"></nav>
+  </main>
+</div>
+<script src="../../assets/katex/katex.min.js"></script>
+<script src="../../assets/katex/auto-render.min.js"></script>
+<script src="../../assets/course.js"></script>
+<script>
+/* ============ w1 Confusion-matrix playground ============ */
+LT.widget('w1', function (root) {
+  var body = root.querySelector('.w-body');
+  var TP = 70, FP = 30, FN = 20, TN = 380;
+  function mk(label, val, min, max, step, set) {
+    return LT.range({ label: label, min: min, max: max, step: step, value: val, fmt: function (v) { return LT.fmt(v, 0); }, oninput: function (v) { set(v); draw(); } });
+  }
+  var sTP = mk('TP true positive', 70, 0, 200, 5, function (v) { TP = v; });
+  var sFP = mk('FP false positive', 30, 0, 200, 5, function (v) { FP = v; });
+  var sFN = mk('FN false negative', 20, 0, 200, 5, function (v) { FN = v; });
+  var sTN = mk('TN true negative', 380, 0, 800, 10, function (v) { TN = v; });
+  body.appendChild(sTP.el); body.appendChild(sFP.el); body.appendChild(sFN.el); body.appendChild(sTN.el);
+  var matHost = LT.h('div', { style: { marginTop: '8px' } }); body.appendChild(matHost);
+  var barHost = LT.h('div', { style: { marginTop: '10px' } }); body.appendChild(barHost);
+  var readout = LT.h('div', { class: 'small', style: { marginTop: '8px' } }); body.appendChild(readout);
+
+  function cell(label, val, kind) {
+    var bg;
+    if (kind === 'tp') bg = 'color-mix(in srgb, var(--ok) ' + Math.min(60, 12 + val / 4) + '%, transparent)';
+    else if (kind === 'tn') bg = 'color-mix(in srgb, var(--hue) ' + Math.min(45, 8 + val / 30) + '%, transparent)';
+    else if (kind === 'fp') bg = 'color-mix(in srgb, var(--bad) ' + Math.min(55, 8 + val / 5) + '%, transparent)';
+    else bg = 'color-mix(in srgb, var(--warn) ' + Math.min(55, 8 + val / 5) + '%, transparent)';
+    return '<td class="num" style="background:' + bg + '"><b>' + label + '</b><br>' + val + '</td>';
+  }
+  function draw() {
+    matHost.innerHTML = '<table class="tbl"><tr><th></th><th>Predicted positive</th><th>Predicted negative</th></tr>' +
+      '<tr><th>Actual positive</th>' + cell('TP', TP, 'tp') + cell('FN', FN, 'fn') + '</tr>' +
+      '<tr><th>Actual negative</th>' + cell('FP', FP, 'fp') + cell('TN', TN, 'tn') + '</tr></table>';
+    var P = (TP + FP) ? TP / (TP + FP) : 0;
+    var R = (TP + FN) ? TP / (TP + FN) : 0;
+    var F1 = (P + R) ? 2 * P * R / (P + R) : 0;
+    var total = TP + FP + FN + TN || 1;
+    var ACC = (TP + TN) / total;
+    var prev = (TP + FN) / total;
+    barHost.innerHTML = '';
+    var hb = LT.h('div', { class: 'hbars' });
+    [['Precision P = TP/(TP+FP)', P], ['Recall R = TP/(TP+FN)', R], ['F1 = 2PR/(P+R)', F1], ['Accuracy Acc = (TP+TN)/total', ACC]].forEach(function (it) {
+      hb.appendChild(LT.h('div', { class: 'hb' }, LT.h('span', { class: 'small' }, it[0]), LT.h('i', { style: { width: (it[1] * 100).toFixed(1) + '%' } }), LT.h('b', null, (it[1] * 100).toFixed(1) + '%')));
+    });
+    barHost.appendChild(hb);
+    var warn = ACC - F1 > 0.2 ? ' <b style="color:var(--bad)">accuracy is well above F1: the large TN class is carrying the score — don’t be fooled.</b>' : '';
+    readout.innerHTML = 'Positive rate <b>' + (prev * 100).toFixed(1) + '%</b>; predicted positive <b>' + LT.fmt(TP + FP, 0) + '</b>, of which ' + TP + ' are truly positive.' + warn;
+  }
+  draw();
+});
+
+/* ============ w2 pass@k calculator ============ */
+LT.widget('w2', function (root) {
+  var body = root.querySelector('.w-body');
+  var N = 20, C = 6, K = 5;
+  var sN = LT.range({ label: 'Samples n', min: 10, max: 50, step: 1, value: 20, fmt: function (v) { return LT.fmt(v, 0); }, oninput: function (v) { N = v; if (C > N) C = N; draw(); } });
+  var sC = LT.range({ label: 'Correct count c', min: 0, max: 50, step: 1, value: 6, fmt: function (v) { return LT.fmt(Math.min(v, N), 0); }, oninput: function (v) { C = Math.min(v, N); draw(); } });
+  var sK = LT.range({ label: 'Take top k', min: 1, max: 50, step: 1, value: 5, fmt: function (v) { return LT.fmt(Math.min(v, N), 0); }, oninput: function (v) { K = Math.min(v, N); draw(); } });
+  body.appendChild(sN.el); body.appendChild(sC.el); body.appendChild(sK.el);
+  var chartHost = LT.h('div'); body.appendChild(chartHost);
+  var readout = LT.h('div', { class: 'small', style: { marginTop: '6px' } }); body.appendChild(readout);
+  var ch = LT.chart(chartHost, { h: 225, xr: [1, 50], yr: [0, 1.06], xlabel: 'k (how many samples drawn)', ylabel: 'pass@k' });
+
+  function est(n, c, k) {
+    if (k > n) k = n;
+    if (c <= 0) return 0;
+    if (k > n - c) return 1;
+    var p = 1;
+    for (var i = 0; i < k; i++) p *= (n - c - i) / (n - i);
+    return 1 - p;
+  }
+  function naive(n, c, k) { return 1 - Math.pow(1 - c / n, Math.min(k, n)); }
+  function draw() {
+    var c = Math.min(C, N), k = Math.min(K, N);
+    ch.clear();
+    ch.axes({ xticks: 5, yticks: 4, xfmt: function (v) { return v.toFixed(0); }, yfmt: function (v) { return v.toFixed(1); } });
+    var a = [], b = [];
+    for (var kk = 1; kk <= N; kk++) { a.push([kk, est(N, c, kk)]); b.push([kk, naive(N, c, kk)]); }
+    ch.line(b, { color: LT.C.slate, width: 1.4, dash: [4, 4] });
+    ch.line(a, { color: LT.C.blue, width: 2.4 });
+    var v = est(N, c, k);
+    ch.vline(k, { color: LT.C.cyan, width: 1, dash: [3, 3] });
+    ch.dot(k, v, { color: LT.C.amber, r: 5, ring: '#fff' });
+    ch.text(k, Math.min(1.02, v + 0.06), 'pass@' + k + ' = ' + v.toFixed(3), { color: LT.C.amber, size: 11, dx: 5, dy: 0 });
+    readout.innerHTML = 'n = <b>' + N + '</b>, c = <b>' + c + '</b>, k = <b>' + k + '</b>: unbiased estimate <b style="color:var(--hue)">' + v.toFixed(3) + '</b>' +
+      '; naive formula 1−(1−c/n)^k = ' + naive(N, c, k).toFixed(3) + ' (diverges when k is large).' +
+      ' pass@1 = <b>' + est(N, c, 1).toFixed(3) + '</b>, pass@n = <b>' + est(N, c, N).toFixed(3) + '</b>.';
+  }
+  ch.setRedraw(draw);
+});
+
+/* ============ w3 Judge bias & order flip ============ */
+LT.widget('w3', function (root) {
+  var body = root.querySelector('.w-body');
+  var POS = 0.22, LEN = 0.18, ORDER = 0;   // 0: A first, 1: B first
+  var QDIFF = 0.06, LENGAP = 0.40, SIG = 0.17; // A truly slightly better by 0.06; B longer by 40 units (= 0.4 weight)
+  function normCdf(z) {
+    var t = 1 / (1 + 0.2316419 * Math.abs(z));
+    var d = 0.3989423 * Math.exp(-z * z / 2);
+    var p = d * t * (0.3193815 + t * (-0.3565638 + t * (1.781478 + t * (-1.821256 + t * 1.330274))));
+    return z >= 0 ? 1 - p : p;
+  }
+  var sPos = LT.range({ label: 'Position-bias strength', min: 0, max: 0.4, step: 0.01, value: 0.22, fmt: function (v) { return v.toFixed(2); }, oninput: function (v) { POS = v; draw(); } });
+  var sLen = LT.range({ label: 'Length-bias strength (per 100 units)', min: 0, max: 0.4, step: 0.01, value: 0.18, fmt: function (v) { return v.toFixed(2); }, oninput: function (v) { LEN = v; draw(); } });
+  var seg = LT.seg(['A appears first', 'B appears first'], { onchange: function (v, i) { ORDER = i; draw(); } });
+  var segRow = LT.h('div', { class: 'flexrow', style: { marginBottom: '6px' } }, LT.h('span', { class: 'small muted' }, 'Presentation order'), seg.el);
+  body.appendChild(segRow); body.appendChild(sPos.el); body.appendChild(sLen.el);
+  var chartHost = LT.h('div'); body.appendChild(chartHost);
+  var readout = LT.h('div', { class: 'small', style: { marginTop: '6px' } }); body.appendChild(readout);
+  var ch = LT.chart(chartHost, { h: 225, xr: [0, 0.4], yr: [0, 1.05], xlabel: 'Position-bias strength (logit)', ylabel: 'Probability A is judged the winner' });
+
+  function prob(pos, lenBias, order) {
+    var d = QDIFF - LENGAP * lenBias + (order === 0 ? pos : -pos);
+    return normCdf(d / SIG);
+  }
+  function draw() {
+    ch.clear();
+    ch.axes({ xticks: 4, yticks: 4, xfmt: function (v) { return v.toFixed(1); }, yfmt: function (v) { return v.toFixed(1); } });
+    ch.hline(0.5, { color: LT.C.slate, width: 1.2, dash: [4, 3], label: 'Fifty-fifty' });
+    var p1 = [], p2 = [];
+    for (var x = 0; x <= 0.4001; x += 0.01) { p1.push([x, prob(x, LEN, 0)]); p2.push([x, prob(x, LEN, 1)]); }
+    ch.line(p1, { color: LT.C.cyan, width: 2.2 });
+    ch.line(p2, { color: LT.C.violet, width: 2.2 });
+    ch.dot(POS, prob(POS, LEN, 0), { color: LT.C.cyan, r: 4.5, ring: '#fff' });
+    ch.dot(POS, prob(POS, LEN, 1), { color: LT.C.violet, r: 4.5, ring: '#fff' });
+    ch.vline(POS, { color: LT.C.amber, width: 1, dash: [3, 3] });
+    ch.text(0.02, 0.98, 'Cyan: A appears first', { color: LT.C.cyan, size: 11 });
+    ch.text(0.02, 0.90, 'Violet: B appears first', { color: LT.C.violet, size: 11 });
+    var r1 = prob(POS, LEN, 0), r2 = prob(POS, LEN, 1);
+    var cur = ORDER === 0 ? r1 : r2, other = ORDER === 0 ? r2 : r1, avg = (r1 + r2) / 2;
+    var flip = (r1 - 0.5) * (r2 - 0.5) < 0;
+    readout.innerHTML = 'Fixed facts: A’s true quality is slightly higher (+0.06), B’s answer is longer (+40 units), scoring noise (difference) σ=0.17. ' +
+      'When A appears first, A’s win rate <b style="color:' + LT.C.cyan + '">' + (r1 * 100).toFixed(1) + '%</b>, when B appears first <b style="color:' + LT.C.violet + '">' + (r2 * 100).toFixed(1) + '%</b> → ' +
+      (flip ? '<b style="color:var(--bad)">swapping the order flips the conclusion</b>' : 'both orders agree') +
+      '; order-swapped average ' + (avg * 100).toFixed(1) + '%. Currently selected order: <b>' + (cur * 100).toFixed(1) + '%</b>.';
+  }
+  ch.setRedraw(draw);
+});
+
+/* ============ w4 BLEU calculator ============ */
+LT.widget('w4', function (root) {
+  var body = root.querySelector('.w-body');
+  var REF = ['这', '只', '猫', '坐', '在', '软', '垫子', '上'];
+  var CANDS = [
+    { name: 'Synonym rewrite', toks: ['一', '只', '小', '猫', '蹲', '在', '坐垫', '上'], note: 'Same meaning, but almost every adjacent word pair has changed.' },
+    { name: 'Reordered', toks: ['上', '垫子', '软', '在', '坐', '猫', '只', '这'], note: 'Not one word missing, just no longer readable as a sentence.' },
+    { name: 'One word dropped', toks: ['这', '只', '猫', '坐', '在', '垫子', '上'], note: 'Dropped “软” (soft), but the literal skeleton remains.' }
+  ];
+  var cur = 0;
+  var seg = LT.seg(CANDS.map(function (c) { return c.name; }), { onchange: function (v, i) { cur = i; render(); } });
+  body.appendChild(seg.el);
+  var host = LT.h('div', { style: { marginTop: '10px' } }); body.appendChild(host);
+
+  function counts(arr, n) {
+    var m = {};
+    for (var i = 0; i + n <= arr.length; i++) {
+      var g = arr.slice(i, i + n).join('|');
+      m[g] = (m[g] || 0) + 1;
+    }
+    return m;
+  }
+  function bleu(ref, cand) {
+    var rows = [], logs = 0, valid = true;
+    for (var n = 1; n <= 4; n++) {
+      var cr = counts(cand, n), rr = counts(ref, n), hit = 0, tot = 0;
+      Object.keys(cr).forEach(function (k) { tot += cr[k]; hit += Math.min(cr[k], rr[k] || 0); });
+      var p = tot ? hit / tot : 0;
+      if (p <= 0) valid = false;
+      rows.push({ n: n, hit: hit, tot: tot, p: p });
+      logs += Math.log(Math.max(p, 1e-12));
+    }
+    var bp = cand.length >= ref.length ? 1 : Math.exp(1 - ref.length / cand.length);
+    var score = valid ? bp * Math.exp(logs / 4) : 0;
+    return { rows: rows, bp: bp, score: score };
+  }
+  function chips(arr, cls) {
+    var box = LT.h('div', { class: 'flexrow', style: { gap: '0', margin: '4px 0' } });
+    arr.forEach(function (t) { box.appendChild(LT.h('span', { class: 'tok ' + cls }, t)); });
+    return box;
+  }
+  function render() {
+    var c = CANDS[cur], r = bleu(REF, c.toks);
+    host.innerHTML = '';
+    host.appendChild(LT.h('div', { class: 'small muted' }, 'Reference'));
+    host.appendChild(chips(REF, 'tok-sub'));
+    host.appendChild(LT.h('div', { class: 'small muted' }, 'Candidate: ' + c.name));
+    host.appendChild(chips(c.toks, 'tok-word'));
+    host.appendChild(LT.h('p', { class: 'small', style: { margin: '4px 0 6px' } }, c.note));
+    var t = '<table class="tbl"><tr><th>n-gram order</th><th class="num">Hits/total</th><th class="num">Clipped precision p_n</th></tr>';
+    r.rows.forEach(function (row) {
+      t += '<tr><td>' + row.n + '-gram</td><td class="num">' + row.hit + ' / ' + row.tot + '</td><td class="num">' + row.p.toFixed(3) + '</td></tr>';
+    });
+    t += '<tr><td>Brevity penalty BP</td><td class="num">c=' + c.toks.length + ', r=' + REF.length + '</td><td class="num">' + r.bp.toFixed(3) + '</td></tr>';
+    t += '<tr><td><b>BLEU</b></td><td class="num">—</td><td class="num"><b>' + r.score.toFixed(3) + '</b></td></tr></table>';
+    host.insertAdjacentHTML('beforeend', t);
+    host.appendChild(LT.h('p', { class: 'small', style: { margin: '4px 0 0' } },
+      r.score === 0 ? 'If any order has p_n = 0, the ln 0 in the geometric mean zeroes the whole BLEU — note this is not “completely dissimilar,” but “some order’s adjacent word pairs don’t match.”' : 'Dropping one content word still scores: BLEU is insensitive to “missing content” and extremely sensitive to “changing the wording.”'));
+  }
+  render();
+});
+
+/* ============ Self-check ============ */
+LT.quiz('qm502', { questions: [
+  { q: 'A summarization model drops one key qualifier from the reference and copies almost everything else; another model rephrases with synonyms but keeps the meaning intact. By BLEU, how do the scores come out?',
+    opts: ['The meaning-intact synonym rewrite scores higher', 'The one that dropped a word scores higher; the synonym rewrite may be near 0', 'Both are near 1'],
+    a: 1,
+    why: 'BLEU only looks at n-gram literal overlap: the near-copy preserves its 1–4-gram matches, and dropping one word loses only part of the matches; a synonym rewrite breaks adjacent word pairs, and a zero at any order zeroes the whole term. This is exactly why BLEU cannot replace semantic / human evaluation.' },
+  { q: 'On data where positives are only 2%, a model labels every sample negative. Roughly what are its accuracy and recall?',
+    opts: ['accuracy 98%, recall 0%', 'accuracy 2%, recall 98%', 'both about 50%'],
+    a: 0,
+    why: 'Labeling everything negative, TN covers the 98% of negatives, so accuracy is high; but TP=0, so recall TP/(TP+FN)=0 and F1=0. With class imbalance you must look at per-class P/R/F1 or macro averaging.' },
+  { q: 'Of n=20 samples, c=3 pass the tests. Roughly what is the relationship between pass@1 and pass@10?',
+    opts: ['Both equal 3/20', 'pass@10 is clearly higher than pass@1, because the probability of at least one success in 10 tries is larger', 'pass@10 is necessarily 1'],
+    a: 1,
+    why: 'pass@1 = 0.15. pass@10, via the unbiased estimate 1−C(17,10)/C(20,10), is about 0.90: drawing 10 with none correct is nearly impossible. pass@k rises monotonically with k, so comparisons must align k and the sampling protocol.' }
+]});
+</script>
+</body>
+</html>

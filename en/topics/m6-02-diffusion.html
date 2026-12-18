@@ -1,0 +1,436 @@
+<!doctype html>
+<html lang="en" data-module="6">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Diffusion Models · LLM Interactive Course</title>
+<script>try{if(localStorage.getItem('lt.theme')==='light')document.documentElement.dataset.theme='light'}catch(e){}</script>
+<link rel="stylesheet" href="../../assets/katex/katex.min.css">
+<link rel="stylesheet" href="../../assets/course.css">
+</head>
+<body data-topic="m6-02" data-module="6">
+<div class="lt-shell">
+  <aside class="lt-sidebar" id="lt-sidebar"></aside>
+  <div class="lt-sidebar-scrim" id="lt-scrim"></div>
+  <main class="lt-main">
+    <header class="lt-topbar" id="lt-topbar"></header>
+    <div class="lt-body">
+      <article class="lt-article" id="lt-article">
+
+        <div class="hero">
+          <div class="hero-band">
+            <div class="hero-kicker">Module 6 · Multimodal &amp; Diffusion · Lesson 35</div>
+            <h1>Diffusion Models</h1>
+            <div class="hero-sub">Adding noise is easy; learning to denoise generates: learn to “walk backward along the noise,” and an image grows out of a blob of static.</div>
+            <div class="hero-en">Diffusion Models · Forward noising, reverse denoising, from DDPM to latent diffusion and CFG</div>
+          </div>
+          <div class="hero-body">
+            <div class="co co-intuition"><span class="co-tag">In a nutshell</span><p>A diffusion model doesn’t directly “draw an image”; it learns one thing: <strong>given an image dirtied by noise, predict the noise that was added</strong>. Once learned, starting from pure noise and removing the noise step by step, the image surfaces.</p></div>
+            <div class="co co-note"><span class="co-tag">Prerequisites</span><a href="m6-01-multimodal.html">The previous lesson, Multimodal Models</a> — its vision encoder and CLIP text encoder, which this lesson uses as the “condition.”</div>
+            <div class="co co-analogy"><span class="co-tag">Think of it like</span><p>Like sculpture: the forward process is slowly burying a statue in a pile of sand (adding noise); training is learning “given some stage of the sand pile, guess what shape was originally buried there”; generation starts from loose sand and brushes the sand away layer by layer.</p></div>
+          </div>
+        </div>
+
+        <h2>Two generation paradigms: predict the next word vs walk backward along the noise</h2>
+        <p>A large language model is autoregressive: it predicts one token at a time and appends it to what came before. An image is not naturally a string of words — insisting on generating pixel by pixel or patch by patch easily leads to “drew the sky first and then found no room for the house,” because the order is fixed in advance. Diffusion changes the idea: <strong>generate the whole image at once, then revise it repeatedly</strong>. It starts from pure Gaussian noise; each step pushes the current image a bit toward “more like a real image,” and after a few dozen steps the detail gradually solidifies.</p>
+        <p>The upside of this idea: the process can repeatedly “look back at the whole,” and you don’t decide an order for pixels; the downside is slowness — every step runs the network once, and early versions took upwards of a thousand steps. DDIM, distillation and flow matching, discussed later, all address this “slowness.”</p>
+        <div class="co co-note"><span class="co-tag">Family position</span><p>Diffusion belongs to the “score / energy” branch of generative models: what it learns is essentially the gradient of the log density of the data distribution (the score). A GAN uses an adversarial discriminator, while diffusion trains with a simple regression objective — far more stable, at the cost of many sampling steps.</p></div>
+
+        <h2>The forward process: noising needs no learning</h2>
+        <p>The forward process is a hard-coded “destruction pipeline”: each step adds a bit of Gaussian noise to the image, and after \(T\) steps the image becomes almost pure noise. Because Gaussian noise is additive, the noised result at any time \(t\) can be written in closed form, without actually looping \(t\) times:</p>
+        \[ x_t=\sqrt{\bar\alpha_t}\,x_0+\sqrt{1-\bar\alpha_t}\,\epsilon,\qquad \epsilon\sim\mathcal{N}(0,I) \]
+        <p>Here \(\bar\alpha_t\) is the cumulative “signal retention ratio”: at \(t=0\), \(\bar\alpha=1\) (the original image); at \(t=T\) it approaches 0 (pure noise). This ratio is set by a <strong>noise schedule</strong>, commonly linear or cosine. The power ratio of signal to noise, \(\bar\alpha_t/(1-\bar\alpha_t)\), is the signal-to-noise ratio (SNR) — it tells you “can the image still be made out at this step.” Drag the slider to see the same image destroyed at different \(t\):</p>
+
+        <div class="widget" id="w4">
+          <div class="w-head"><span class="w-label">Interactive · Forward noising: how an image becomes noise</span><span class="w-note">Drag the time step t · fixed noise sample</span></div>
+          <div class="w-body"></div>
+          <div class="w-foot">How to read: <b>the blob of static on the right is the training label</b> — the network sees the dirty image on the left and must guess the noise on the right. The larger t, the weaker the signal and the harder the task.</div>
+        </div>
+
+        <details class="reveal">
+          <summary>Take a guess: when training, does the network predict the original image, or the noise that was added?</summary>
+          <p>The mainstream choice is to <strong>predict the noise ε</strong>. Two reasons: the scale of the noise is fairly stable across time steps, making the regression target easy to optimize; and predicting the noise is equivalent to estimating the score, which points toward “higher data density.” Once the noise is known, subtracting part of it from \(x_t\) is one step toward the original image. There are also parameterizations that predict the original image \(x_0\) or the velocity \(v\), mathematically interconvertible.</p>
+        </details>
+
+        <h2>The reverse process: training a denoiser</h2>
+        <p>The training objective is so simple it hardly looks like a generative model: take a real image \(x_0\), randomly sample a time step \(t\), noise it into \(x_t\) by the formula above, and have the network predict the added \(\epsilon\), minimizing the mean squared error:</p>
+        \[ \mathcal{L}=\mathbb{E}_{t,x_0,\epsilon}\Bigl[\bigl\|\epsilon-\epsilon_\theta(x_t,t)\bigr\|^2\Bigr] \]
+        <p>No adversarial game, no discriminator, no policy gradient — it’s just a regression problem. The network also needs to know which step it’s on, so \(t\) is encoded into a vector and injected into the network (similar to a positional encoding). In training, \(t\) is usually sampled uniformly or weighted by the schedule, so every noise level gets practiced.</p>
+        <p>Generation goes the other way: start from \(x_T\sim\mathcal{N}(0,I)\), let the network predict the noise, subtract a bit of noise per the schedule, and repeat for a few dozen steps. The demo below <strong>actually computes it</strong>: it uses a cosine schedule and Euler sampling of the probability-flow ODE, starting from fixed noise and restoring the target image step by step. Drag the step count and guidance to see how the picture changes:</p>
+
+        <div class="widget" id="w1">
+          <div class="w-head"><span class="w-label">Interactive · Denoising-generation animation</span><span class="w-note">Set step count and guidance · press “Play” to watch each step</span></div>
+          <div class="w-body"></div>
+          <div class="w-foot">How to read: <b>too few steps and the image stops before it takes shape</b>; guidance controls “how much to obey the condition” — below 1 it blurs back to the average image, above 1 it oversharpens and shows artifacts.</div>
+        </div>
+
+        <div class="co co-math"><span class="co-tag">What the demo computes</span><p>This page uses Euler discretization of the probability-flow ODE: \(\dfrac{dx}{dt}=\tfrac12\beta(t)\bigl(\epsilon_\theta/\sqrt{1-\bar\alpha_t}-x\bigr)\), integrating from \(t=0.99\) down to 0. The toy “network” knows the target image and a blurred prior image, so guidance 1 restores it exactly; a real model’s unconditional score comes from the whole data distribution, so its sweet spot for guidance is usually 3–7. The mechanism is the same formula — don’t treat the toy’s numbers as a paper’s conclusion.</p></div>
+
+        <h2>Samplers: the trade-off between steps and quality</h2>
+        <p>The earliest DDPM sampling was stochastic: each step injects a bit of new noise, and it took 1000 steps to look decent. Later, DDIM made it deterministic (same starting point gives the same image), producing results in a few dozen steps; DPM-Solver and the like solve the ODE more cleverly, needing only a dozen or so. Fewer steps means faster, but larger discretization error — the path is curved, and too large a step “overshoots.”</p>
+        <p>The curve below is the reconstruction error actually computed from the same toy denoiser at different step counts (higher PSNR is better). It clearly shows diminishing marginal returns:</p>
+
+        <div class="widget" id="w2">
+          <div class="w-head"><span class="w-label">Interactive · Step count &amp; reconstruction quality</span><span class="w-note">Fixed guidance=1 · same noise start</span></div>
+          <div class="w-body"></div>
+          <div class="w-foot">How to read: <b>4 steps already show the outline, 16 steps are very close, and 64 steps add only a little</b>. What few-step distillation does is compress “a curved path needing dozens of steps” into a few steps.</div>
+        </div>
+        <div class="co co-pitfall"><span class="co-tag">Common pitfall</span><p>Treating PSNR as “generation quality.” It only measures pixel error against a target, not perceptual quality, composition soundness, or text coherence. Real evaluation needs a combination of FID, CLIPScore and human eval — and FID itself is biased (see below).</p></div>
+
+        <h2>Architecture and latent space: U-Net, DiT and VAE</h2>
+        <p>The denoiser started as a <strong>U-Net</strong>: convolutions, downsampling, upsampling, with skip connections bringing shallow high-frequency detail back to deep layers. It works in pixel space and is good at local texture, but once resolution rises, compute explodes — a 512×512×3 image must pass through the fully convolutional network at every step, and across dozens of steps that is very expensive.</p>
+        <p><strong>Latent diffusion</strong> is the heart of Stable Diffusion: a VAE first compresses the image into a much smaller latent space (8× downsampling is common), the whole diffusion process runs on this small tensor, and a decoder finally restores pixels. Compute shrinks by area to \(1/f^2\) — 8× means 1/64. The cost is that the detail ceiling is set by the decoder, and very fine text and small objects blur easily.</p>
+        <p>Another line is <strong>DiT (Diffusion Transformer)</strong>: cut the latent tensor into patches, replace the U-Net with a Transformer, and inject the time step and class condition through adaptive LayerNorm. Transformers scale better, so most later high-quality image/video models moved to this route.</p>
+
+        <div class="widget" id="w3">
+          <div class="w-head"><span class="w-label">Interactive · Pixel space vs latent space</span><span class="w-note">Switch compression ratio · same denoising step count</span></div>
+          <div class="w-body"></div>
+          <div class="w-foot">How to read: <b>latent space buys an acceptable picture with 1/16 or even 1/64 of the compute</b>; the harsher the compression, the cheaper, but detail and edges are lost first. A real VAE is far stronger than the pooling/upsampling used here.</div>
+        </div>
+
+        <div class="co co-analogy"><span class="co-tag">Think of it like</span><p>Latent diffusion is like drafting an oil painting first: set the composition, light and big color blocks on a tiny draft (the latent space), then enlarge and paint the detail after the draft is fixed (the decoder). Drafts are cheap, but what the draft never sketched cannot appear when enlarged either.</p></div>
+
+        <h2>Conditioning: text, CFG and ControlNet</h2>
+        <p>Unconditional diffusion only generates “image-like things”; to generate to a prompt you must inject the text condition into the denoiser. The common way is cross-attention: a text encoder (CLIP or T5) encodes the prompt into a string of vectors, and every layer of the denoiser uses them as key/value, so its image features “query” the relevant words.</p>
+        <p><strong>Classifier-free guidance (CFG)</strong> is the trick that makes the condition “push harder”: compute a conditional \(\epsilon_\theta(x_t,t,c)\) and an unconditional \(\epsilon_\theta(x_t,t,\varnothing)\) at once, then extrapolate along their difference:</p>
+        \[ \tilde\epsilon=\epsilon_\theta(x_t,t,\varnothing)+s\bigl(\epsilon_\theta(x_t,t,c)-\epsilon_\theta(x_t,t,\varnothing)\bigr) \]
+        <p>\(s=1\) is a plain conditional model; \(s>1\) amplifies “the direction of the condition relative to the unconditional,” so the image follows the prompt more closely with stronger contrast, but diversity and realism drop — too large gives oversaturation and artifacts. Real models commonly use values between 3 and 7, and negative prompts are essentially a push the other way. <strong>ControlNet</strong> injects spatial conditions like edge maps, depth maps and pose skeletons through a side network, making composition controllable; inpainting is the masked version of the same operation; and LoRA adds a small low-rank patch to the weights to learn a style.</p>
+        <div class="co co-warn"><span class="co-tag">Warning</span><p>Higher guidance is not better. Above 10 you commonly get a “plastic” look: oversaturated color, glowing edges, stiff detail. It is a different thing from “is the prompt written accurately” — fix the prompt first, then touch guidance.</p></div>
+
+        <h2>Few-step generation and flow matching</h2>
+        <p>Diffusion’s pain point is always slow sampling. Three routes advance at once: <strong>better solvers</strong> (DDIM, DPM-Solver, solving the ODE more accurately in a dozen steps); <strong>distillation</strong> (a student model jumping out of the teacher’s trajectory in one or a few steps, e.g. LCM and Turbo); and <strong>flow matching / rectified flow</strong> (directly learning a “velocity field” pointing from noise to data, straightening the curved probability path, so a straight path can be walked in a few Euler steps).</p>
+        <p>The intuition for a straight path is plain: if the trajectory from noise to data is a straight line, then “one step to the midpoint, one more to the end” is accurate enough; if the trajectory is curved, big steps drift off. Rectified flow reduces step count by iteratively “straightening” the trajectory — one reason image/video generation models have broadly turned to flow matching in the past couple of years.</p>
+
+        <h2>In production: cost, evaluation and safety</h2>
+        <p>A real image-generation system does three sets of arithmetic. <strong>Cost</strong>: each image = steps × forward pass per step; cutting cost relies on distilled few-step models, batching, latent space, and caching the text encoding. <strong>Quality</strong>: FID measures the difference between the generated and real distributions (a distance over Inception features), but it depends on the feature extractor, is sensitive to small samples, and doesn’t always match human perception; CLIPScore measures image-text coherence; ultimately you still need human eval. Evaluation must fix the seed, resolution, step count and guidance, or the numbers aren’t comparable. <strong>Safety</strong>: NSFW filtering, copyright and style imitation, deepfake risk, watermarking and provenance labeling must all be designed before launch.</p>
+        <p>In engineering detail, also manage “reproducibility”: the same seed + same model version + same schedule should give the same image; this is essential for debugging and A/B experiments. In batched inference, differing prompt lengths slow the whole batch, so you need length bucketing or a padding strategy.</p>
+        <table class="tbl">
+          <tr><th>Stage</th><th>Common practice</th><th>Cost / pitfall</th></tr>
+          <tr><td>Resolution</td><td>512/1024, latent space with 8× downsampling</td><td>Higher is costlier; detail capped by the decoder</td></tr>
+          <tr><td>Sampling</td><td>DDIM/DPM-Solver 20–50 steps; or distilled 4 steps</td><td>Few steps may blur or break structure</td></tr>
+          <tr><td>Conditioning</td><td>CFG 3–7, negative prompt</td><td>Too high → oversaturation, artifacts</td></tr>
+          <tr><td>Control</td><td>ControlNet / inpainting / LoRA</td><td>One more model, one more slice of VRAM</td></tr>
+          <tr><td>Safety</td><td>NSFW filtering, watermarking, audit logs</td><td>False positives and misses must be evaluated as a pair</td></tr>
+        </table>
+        <div class="co co-prod"><span class="co-tag">In production</span><p>Before launch, fix an “acceptable steps-quality point”: use a distilled model to bring per-image cost to an acceptable level, then run human-eval regression on a fixed batch of prompts. Don’t use “one especially pretty image” as the acceptance criterion — a generative model’s problems are in the long tail, not the average.</p></div>
+
+        <div class="recap">
+          <h3>Key takeaways</h3>
+          <ul>
+            <li>Diffusion = a fixed forward noising + a learned reverse denoising; training is the single regression task of “predicting the added noise.”</li>
+            <li>The noised result at any time has a closed form: x_t = √ᾱ·x0 + √(1−ᾱ)·ε; ᾱ is set by the noise schedule.</li>
+            <li>Sampling starts from pure noise and denoises step by step per the schedule; DDPM is stochastic, DDIM deterministic, and fewer steps is faster but has larger error.</li>
+            <li>A U-Net is good at local detail; DiT trades in a Transformer for better scaling; latent diffusion shrinks compute to 1/f².</li>
+            <li>CFG extrapolates along the “conditional − unconditional” direction: a larger s follows the prompt more closely with lower diversity, and too large oversaturates.</li>
+            <li>Few steps rely on better solvers, distillation and flow matching (straightening the path); evaluation must fix the protocol, and FID is not perceptual quality.</li>
+          </ul>
+        </div>
+
+        <div class="quiz" id="qm602">
+          <div class="w-head"><span class="w-label">Self-check · 3 questions</span></div>
+          <div class="w-body"></div>
+        </div>
+
+      </article>
+      <aside class="lt-toc" id="lt-toc"></aside>
+    </div>
+    <nav class="lt-pager" id="lt-pager"></nav>
+  </main>
+</div>
+<script src="../../assets/katex/katex.min.js"></script>
+<script src="../../assets/katex/auto-render.min.js"></script>
+<script src="../../assets/course.js"></script>
+<script>
+/* ============ Diffusion core: target image, noise, schedule and ODE sampling ============ */
+var DIFF = (function () {
+  var N = 64;
+  function buildTarget() {
+    var x = new Float32Array(N * N * 3);
+    for (var y = 0; y < N; y++) for (var xx = 0; xx < N; xx++) {
+      var u = xx / (N - 1), v = y / (N - 1), i = (y * N + xx) * 3;
+      var r, g, b;
+      if (v < 0.62) {
+        var s = v / 0.62;
+        r = 0.98 - 0.25 * s; g = 0.55 + 0.05 * s; b = 0.35 + 0.35 * s;
+      } else {
+        var t2 = (v - 0.62) / 0.38;
+        r = 0.10 + 0.25 * t2; g = 0.22 + 0.35 * t2; b = 0.45 + 0.25 * t2;
+      }
+      var d = Math.sqrt((u - 0.68) * (u - 0.68) + (v - 0.36) * (v - 0.36));
+      var sun = LT.clamp(1 - (d - 0.085) / 0.015, 0, 1);
+      r = r * (1 - sun) + 1.00 * sun; g = g * (1 - sun) + 0.86 * sun; b = b * (1 - sun) + 0.55 * sun;
+      var ridge = 0.62 - 0.18 * Math.abs(u - 0.28);
+      var mk = (u < 0.55 && v < 0.62) ? LT.clamp((v - ridge) / 0.025, 0, 1) : 0;
+      r = r * (1 - mk) + 0.12 * mk; g = g * (1 - mk) + 0.10 * mk; b = b * (1 - mk) + 0.18 * mk;
+      x[i] = LT.clamp(r, 0, 1); x[i + 1] = LT.clamp(g, 0, 1); x[i + 2] = LT.clamp(b, 0, 1);
+    }
+    return x;
+  }
+  var x0 = buildTarget();
+  function boxBlur(src, n, r) {
+    var tmp = new Float32Array(src.length), out = new Float32Array(src.length);
+    for (var y = 0; y < n; y++) for (var x = 0; x < n; x++) for (var c = 0; c < 3; c++) {
+      var s = 0, k = 0;
+      for (var dx = -r; dx <= r; dx++) { var xx = Math.min(n - 1, Math.max(0, x + dx)); s += src[(y * n + xx) * 3 + c]; k++; }
+      tmp[(y * n + x) * 3 + c] = s / k;
+    }
+    for (var y2 = 0; y2 < n; y2++) for (var x2 = 0; x2 < n; x2++) for (var c2 = 0; c2 < 3; c2++) {
+      var s2 = 0, k2 = 0;
+      for (var dy = -r; dy <= r; dy++) { var yy = Math.min(n - 1, Math.max(0, y2 + dy)); s2 += tmp[(yy * n + x2) * 3 + c2]; k2++; }
+      out[(y2 * n + x2) * 3 + c2] = s2 / k2;
+    }
+    return out;
+  }
+  var xu = boxBlur(x0, N, 9);
+  function makeNoise(seed, n) {
+    var rnd = LT.rng(seed), a = new Float32Array(n * n * 3);
+    for (var i = 0; i < a.length; i++) a[i] = LT.gauss(rnd);
+    return a;
+  }
+  var S = 0.008;
+  function ab(t) {
+    t = Math.min(t, 0.999);
+    var f = function (u) { var c = Math.cos((u + S) / (1 + S) * Math.PI / 2); return c * c; };
+    return Math.max(f(t) / f(0), 1e-8);
+  }
+  function beta(t) {
+    t = Math.min(Math.max(t, 1e-4), 0.998);
+    var h = 1e-3;
+    return Math.max(-Math.log(ab(t + h) / ab(t - h)) / (2 * h), 0);
+  }
+  function solve(K, w, tgt, prior, eps, n, frames) {
+    var x = new Float32Array(n * n * 3), a0 = ab(0.99);
+    for (var p = 0; p < x.length; p++) x[p] = Math.sqrt(a0) * tgt[p] + Math.sqrt(1 - a0) * eps[p];
+    if (frames) frames.push(x.slice());
+    for (var i = 0; i < K; i++) {
+      var t = 0.99 * (1 - i / K), dt = -0.99 / K, a = ab(t);
+      var sq = Math.max(Math.sqrt(1 - a), 1e-9), sa = Math.sqrt(a), bt = 0.5 * beta(t);
+      for (var q = 0; q < x.length; q++) {
+        var ec = (x[q] - sa * tgt[q]) / sq;
+        var eu = (x[q] - sa * prior[q]) / sq;
+        var eh = eu + w * (ec - eu);
+        x[q] += bt * (eh / sq - x[q]) * dt;
+      }
+      if (frames) frames.push(x.slice());
+    }
+    return x;
+  }
+  function clampArr(a) { for (var i = 0; i < a.length; i++) a[i] = LT.clamp(a[i], 0, 1); return a; }
+  function mse(a, b) {
+    var s = 0;
+    for (var i = 0; i < a.length; i++) { var d = a[i] - b[i]; s += d * d; }
+    return s / a.length;
+  }
+  function psnr(m) { return m <= 1e-9 ? 60 : 10 * Math.log10(1 / m); }
+  function draw(cv, arr, n, noiseView) {
+    var off = document.createElement('canvas'); off.width = n; off.height = n;
+    var octx = off.getContext('2d'), img = octx.createImageData(n, n);
+    for (var i = 0; i < n * n; i++) {
+      var r = arr[i * 3], g = arr[i * 3 + 1], b = arr[i * 3 + 2];
+      if (noiseView) { r = 0.5 + 0.22 * r; g = 0.5 + 0.22 * g; b = 0.5 + 0.22 * b; }
+      img.data[i * 4] = Math.round(LT.clamp(r, 0, 1) * 255);
+      img.data[i * 4 + 1] = Math.round(LT.clamp(g, 0, 1) * 255);
+      img.data[i * 4 + 2] = Math.round(LT.clamp(b, 0, 1) * 255);
+      img.data[i * 4 + 3] = 255;
+    }
+    octx.putImageData(img, 0, 0);
+    cv.width = n; cv.height = n;
+    var ctx = cv.getContext('2d');
+    ctx.clearRect(0, 0, n, n);
+    ctx.imageSmoothingEnabled = true;
+    ctx.drawImage(off, 0, 0);
+  }
+  function pool(src, n, f) {
+    var m = Math.floor(n / f), out = new Float32Array(m * m * 3);
+    for (var y = 0; y < m; y++) for (var x = 0; x < m; x++) for (var c = 0; c < 3; c++) {
+      var s = 0;
+      for (var yy = 0; yy < f; yy++) for (var xx = 0; xx < f; xx++) s += src[((y * f + yy) * n + x * f + xx) * 3 + c];
+      out[(y * m + x) * 3 + c] = s / (f * f);
+    }
+    return out;
+  }
+  function up(src, m, f) {
+    var n = m * f, out = new Float32Array(n * n * 3);
+    for (var y = 0; y < n; y++) for (var x = 0; x < n; x++) for (var c = 0; c < 3; c++) {
+      var sy = Math.min(m - 1, (y + 0.5) / f - 0.5), sx = Math.min(m - 1, (x + 0.5) / f - 0.5);
+      var y0 = Math.max(0, Math.floor(sy)), x0 = Math.max(0, Math.floor(sx));
+      var y1 = Math.min(m - 1, y0 + 1), x1 = Math.min(m - 1, x0 + 1);
+      var fy = sy - y0, fx = sx - x0;
+      var v00 = src[(y0 * m + x0) * 3 + c], v10 = src[(y0 * m + x1) * 3 + c];
+      var v01 = src[(y1 * m + x0) * 3 + c], v11 = src[(y1 * m + x1) * 3 + c];
+      out[(y * n + x) * 3 + c] = (v00 * (1 - fx) + v10 * fx) * (1 - fy) + (v01 * (1 - fx) + v11 * fx) * fy;
+    }
+    return out;
+  }
+  return { N: N, x0: x0, xu: xu, makeNoise: makeNoise, ab: ab, beta: beta, solve: solve, mse: mse, psnr: psnr, draw: draw, pool: pool, up: up, clampArr: clampArr, boxBlur: boxBlur };
+})();
+
+/* ============ w4 Forward noising ============ */
+LT.widget('w4', function (root) {
+  var body = root.querySelector('.w-body');
+  var T = 0.06;
+  var EPS = DIFF.makeNoise(4242, DIFF.N);
+  var sT = LT.range({ label: 'Time step t (0=original image, 1=pure noise)', min: 0, max: 1, step: 0.02, value: 0.06, fmt: function (v) { return v.toFixed(2); }, oninput: function (v) { T = v; draw(); } });
+  body.appendChild(sT.el);
+  var grid = LT.h('div', { class: 'grid2' });
+  var l = LT.h('div'), r = LT.h('div');
+  var cvL = document.createElement('canvas'), cvR = document.createElement('canvas');
+  l.appendChild(LT.h('div', { class: 'small muted', style: { marginBottom: '4px' } }, 'Noised image x_t'));
+  l.appendChild(cvL);
+  r.appendChild(LT.h('div', { class: 'small muted', style: { marginBottom: '4px' } }, 'Noise ε (training label)'));
+  r.appendChild(cvR);
+  grid.appendChild(l); grid.appendChild(r); body.appendChild(grid);
+  var readout = LT.h('div', { class: 'small', style: { marginTop: '8px' } }); body.appendChild(readout);
+
+  function draw() {
+    var a = DIFF.ab(T), n = DIFF.N, xt = new Float32Array(n * n * 3);
+    var se = Math.sqrt(a), sn = Math.sqrt(1 - a);
+    for (var i = 0; i < xt.length; i++) xt[i] = se * DIFF.x0[i] + sn * EPS[i];
+    DIFF.draw(cvL, DIFF.clampArr(xt), n);
+    DIFF.draw(cvR, EPS, n, true);
+    var snr = a / (1 - a);
+    readout.innerHTML = 'ᾱ → signal retained <b>' + (a * 100).toFixed(1) + '%</b>, noise <b>' + ((1 - a) * 100).toFixed(1) + '%</b>; ' +
+      'SNR = <b>' + (10 * Math.log10(snr)).toFixed(1) + ' dB</b>. ' +
+      (T < 0.12 ? ' The picture is still recognizable, but the grain is already obvious — diffusion gets “dirty” earlier than you’d think.' : T > 0.75 ? ' Almost no content can be made out; the network is mainly guessing “where the large structure is heading.”' : ' In the middle zone, having to make out the outline and fill in the detail at once.') +
+      ' <span class="muted">Note: ᾱ is the signal power ratio, not the fraction that “looks like the original image” — pixel-level variation is small, so even at ᾱ 90% the noise still looks very speckled.</span>';
+  }
+  draw();
+});
+
+/* ============ w1 Denoising-generation animation ============ */
+LT.widget('w1', function (root) {
+  var body = root.querySelector('.w-body');
+  var K = 16, S = 1.0, frames = null, timer = null, fi = 0;
+  var EPS = DIFF.makeNoise(4242, DIFF.N);
+  var sK = LT.range({ label: 'Sampling steps', min: 1, max: 64, step: 1, value: 16, fmt: function (v) { return v + ' steps'; }, oninput: function (v) { K = v; stop(); draw(); } });
+  var sS = LT.range({ label: 'guidance s', min: 0, max: 3, step: 0.05, value: 1, fmt: function (v) { return v.toFixed(2); }, oninput: function (v) { S = v; stop(); draw(); } });
+  body.appendChild(sK.el); body.appendChild(sS.el);
+  var wrap = LT.h('div', { style: { maxWidth: '320px', margin: '8px auto 0' } });
+  var cv = document.createElement('canvas');
+  wrap.appendChild(cv); body.appendChild(wrap);
+  var btnRow = LT.h('div', { class: 'flexrow', style: { marginTop: '8px', justifyContent: 'center' } });
+  var btn = LT.btn('▶ Play denoising', function () { play(); }, { kind: 'primary' });
+  btnRow.appendChild(btn); body.appendChild(btnRow);
+  var readout = LT.h('div', { class: 'small', style: { marginTop: '8px' } }); body.appendChild(readout);
+
+  function draw() {
+    frames = [];
+    var y = DIFF.solve(K, S, DIFF.x0, DIFF.xu, EPS, DIFF.N, frames);
+    y = DIFF.clampArr(y);
+    DIFF.draw(cv, y, DIFF.N);
+    var m = DIFF.mse(y, DIFF.x0);
+    readout.innerHTML = 'Steps <b>' + K + '</b>, guidance <b>' + S.toFixed(2) + '</b>: reconstruction error MSE = <b>' + m.toFixed(4) + '</b> (PSNR ' + DIFF.psnr(m).toFixed(1) + ' dB). ' +
+      (S < 0.9 ? ' s is too small: the picture is pulled back to a blurry average by the “unconditional prior.”' : S > 1.15 ? ' s is too large: the condition is over-amplified, producing high contrast and artifacts.' : ' In this toy, s=1 restores the target exactly.') +
+      ' Real models commonly use 3–7, because the unconditional score comes from the whole data distribution.';
+    fi = frames.length - 1;
+  }
+  function play() {
+    stop();
+    if (!frames) draw();
+    fi = 0;
+    timer = setInterval(function () {
+      if (fi >= frames.length - 1) { stop(); return; }
+      DIFF.draw(cv, DIFF.clampArr(frames[fi]), DIFF.N);
+      readout.innerHTML = 'Playing: step <b>' + fi + ' / ' + (frames.length - 1) + '</b> — restoring step by step from pure noise.';
+      fi++;
+    }, 90);
+    btn.textContent = '⏸ Stop';
+  }
+  function stop() {
+    if (timer) { clearInterval(timer); timer = null; }
+    btn.textContent = '▶ Play denoising';
+  }
+  draw();
+});
+
+/* ============ w2 Step count & reconstruction quality ============ */
+LT.widget('w2', function (root) {
+  var body = root.querySelector('.w-body');
+  var KS = [1, 2, 3, 4, 6, 8, 12, 16, 24, 32, 48, 64];
+  var EPS = DIFF.makeNoise(4242, DIFF.N);
+  var DATA = null;
+  function compute() {
+    DATA = KS.map(function (k) {
+      var y = DIFF.clampArr(DIFF.solve(k, 1, DIFF.x0, DIFF.xu, EPS, DIFF.N));
+      return { k: k, p: DIFF.psnr(DIFF.mse(y, DIFF.x0)) };
+    });
+  }
+  var chartHost = LT.h('div'); body.appendChild(chartHost);
+  var readout = LT.h('div', { class: 'small', style: { marginTop: '6px' } }); body.appendChild(readout);
+  var ch = LT.chart(chartHost, { h: 235, xr: [1, 64], yr: [0, 46], xlabel: 'Sampling steps K', ylabel: 'PSNR (dB)' });
+  function draw() {
+    if (!DATA) compute();
+    ch.clear();
+    ch.axes({ xticks: 6, yticks: 5, xfmt: function (v) { return v.toFixed(0); }, yfmt: function (v) { return v.toFixed(0); } });
+    var pts = DATA.map(function (d) { return [d.k, d.p]; });
+    ch.line(pts, { color: LT.C.blue, width: 2.2 });
+    DATA.forEach(function (d) {
+      var hot = d.k === 4 || d.k === 16;
+      ch.dot(d.k, d.p, { color: hot ? LT.C.amber : LT.C.cyan, r: hot ? 4.5 : 3, ring: '#fff' });
+    });
+    ch.text(4, DATA[3].p, '4 steps ' + DATA[3].p.toFixed(0) + ' dB', { color: LT.C.amber, size: 11, dx: 5, dy: -6 });
+    ch.text(16, DATA[7].p, '16 steps ' + DATA[7].p.toFixed(0) + ' dB', { color: LT.C.amber, size: 11, dx: 5, dy: -6 });
+    readout.innerHTML = 'Computed gains: 1→4 steps <b>+' + (DATA[3].p - DATA[0].p).toFixed(1) + ' dB</b>, 4→16 steps <b>+' + (DATA[7].p - DATA[3].p).toFixed(1) + ' dB</b>, and 32→64 steps only <b>+' + (DATA[11].p - DATA[9].p).toFixed(2) + ' dB</b>. ' +
+      'This is why few-step sampling exists: most of the quality is captured in the first few steps, and the rest is diminishing polish.';
+  }
+  ch.setRedraw(draw);
+});
+
+/* ============ w3 Pixel space vs latent space ============ */
+LT.widget('w3', function (root) {
+  var body = root.querySelector('.w-body');
+  var MODE = 1; // 0: pixel, 1: f=4, 2: f=8
+  var seg = LT.seg(['Pixel space', 'Latent 4×', 'Latent 8×'], { value: 1, onchange: function (v, i) { MODE = i; render(); } });
+  body.appendChild(seg.el);
+  var grid = LT.h('div', { class: 'grid2', style: { marginTop: '10px' } });
+  var l = LT.h('div'), r = LT.h('div');
+  var cvA = document.createElement('canvas'), cvB = document.createElement('canvas');
+  l.appendChild(LT.h('div', { class: 'small muted', style: { marginBottom: '4px' } }, 'Target'));
+  l.appendChild(cvA);
+  r.appendChild(LT.h('div', { class: 'small muted', style: { marginBottom: '4px' } }, 'Diffusion reconstruction'));
+  r.appendChild(cvB);
+  grid.appendChild(l); grid.appendChild(r); body.appendChild(grid);
+  var readout = LT.h('div', { class: 'small', style: { marginTop: '8px' } }); body.appendChild(readout);
+
+  function render() {
+    var f = MODE === 0 ? 1 : (MODE === 1 ? 4 : 8);
+    var rec, n = DIFF.N;
+    if (f === 1) {
+      rec = DIFF.clampArr(DIFF.solve(16, 1, DIFF.x0, DIFF.xu, DIFF.makeNoise(4242, n), n));
+    } else {
+      n = DIFF.N / f;
+      var xl = DIFF.pool(DIFF.x0, DIFF.N, f);
+      var prior = DIFF.boxBlur(xl, n, Math.max(1, f / 2));
+      var el = DIFF.makeNoise(999, n);
+      var yl = DIFF.clampArr(DIFF.solve(16, 1, xl, prior, el, n));
+      rec = DIFF.up(yl, n, f);
+    }
+    DIFF.draw(cvA, DIFF.x0, DIFF.N);
+    DIFF.draw(cvB, rec, DIFF.N);
+    var m = DIFF.mse(rec, DIFF.x0), ratio = Math.pow(n / DIFF.N, 2);
+    readout.innerHTML = (f === 1 ? 'Pixel space 64×64' : 'Latent ' + n + '×' + n + ' (compression ' + f + '×)') +
+      ': reconstruction PSNR <b>' + DIFF.psnr(m).toFixed(1) + ' dB</b>, diffusion compute about <b>' + (ratio * 100).toFixed(ratio < 0.02 ? 1 : 0) + '%</b> of pixel space.' +
+      (f === 1 ? ' Highest fidelity, but every step processes all pixels.' : f === 4 ? ' Saves 94% of compute, at the cost of blunter detail and edges.' : ' Uses only 1.6% of the compute, and the picture is already visibly blocky — the compression ratio is the quality-versus-cost knob.');
+    readout.innerHTML += ' <span class="muted">(Encoding/decoding simulates a VAE with average pooling and bilinear upsampling; a real VAE has higher fidelity.)</span>';
+  }
+  render();
+});
+
+/* ============ Self-check ============ */
+LT.quiz('qm602', { questions: [
+  { q: 'When a diffusion model is trained, what is the network’s most common prediction target?',
+    opts: ['Every pixel of the original image', 'The added Gaussian noise ε', 'The next time step'],
+    a: 1,
+    why: 'Using “predict the noise” as the regression target is scale-stable and easy to optimize, and it is equivalent to estimating the score. At generation time, subtracting part of the predicted noise per the schedule is one step from noise toward data.' },
+  { q: 'Raising guidance from 3 to 12 — what is most likely observed?',
+    opts: ['The picture follows the prompt more closely, while color oversaturates, detail stiffens and diversity drops', 'The picture blurs, because the condition is weakened', 'Nothing changes; guidance only affects speed'],
+    a: 0,
+    why: 'CFG extrapolates along the “conditional − unconditional” direction. A larger s means a stronger condition and closer prompt adherence, but it pushes samples off the real data manifold, showing up as oversaturation, artifacts and diversity collapse.' },
+  { q: 'Why does latent diffusion (say 8× downsampling) save so much compute?',
+    opts: ['Because it uses fewer sampling steps', 'Because the diffusion process runs on a 1/64-sized tensor, and pixels are decoded only at the end', 'Because it needs no neural network'],
+    a: 1,
+    why: 'A VAE first compresses the image into a small latent space; the elements the denoiser processes per step shrink by area to 1/f² (1/64 at 8×), and a decoder restores it at the end. The cost is that the detail ceiling is capped by the decoder.' }
+]});
+</script>
+</body>
+</html>

@@ -1,0 +1,326 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Embeddings &amp; Retrieval Models · LLM Interactive Course</title>
+<script>try{if(localStorage.getItem('lt.theme')==='light')document.documentElement.dataset.theme='light'}catch(e){}</script>
+<link rel="stylesheet" href="../../assets/katex/katex.min.css">
+<link rel="stylesheet" href="../../assets/course.css">
+</head>
+<body data-topic="m7-02" data-module="7">
+<div class="lt-shell">
+  <aside class="lt-sidebar" id="lt-sidebar"></aside>
+  <div class="lt-sidebar-scrim" id="lt-scrim"></div>
+  <main class="lt-main">
+    <header class="lt-topbar" id="lt-topbar"></header>
+    <div class="lt-body">
+      <article class="lt-article" id="lt-article">
+
+        <div class="hero">
+          <div class="hero-band">
+            <div class="hero-kicker">Module 7 · Applied LLMs · Lesson 37</div>
+            <h1>Embeddings &amp; Retrieval Models</h1>
+            <div class="hero-sub">Turn “is it about the same thing” into “are the directions close” — search, RAG, clustering, and dedup all stand on this foundation.</div>
+            <div class="hero-en">Embeddings &amp; Retrieval Models · contrastive learning, bi-encoder retrieval, and two-stage search</div>
+          </div>
+          <div class="hero-body">
+            <div class="co co-intuition"><span class="co-tag">In a nutshell</span><p>An <strong>embedding</strong> is a fixed-length vector for a piece of text. When trained well, texts that are close in meaning are also close in vector direction — so “find related material” becomes “find the nearest pins on a map”.</p></div>
+            <div class="co co-note"><span class="co-tag">Prerequisites</span><p>The encoder-only structure in <a href="m1-04-architectures.html">Model Families</a>, plus the attention from <a href="m1-02-transformer.html">Transformer Architecture</a>. The next lesson, <a href="m7-03-rag.html">RAG</a>, takes this lesson’s retriever as a component.</p></div>
+            <div class="co co-analogy"><span class="co-tag">Think of it like</span><p>It’s like pinning every sentence onto a huge map: sentences close in meaning get pinned together. To look something up, first see which region the question falls in, then pull out the nearby pins — no character-by-character keyword matching needed.</p></div>
+          </div>
+        </div>
+
+        <h2>Meaning becomes geometry: what an embedding actually does</h2>
+        <p>A generative model outputs the probability of the next token; an embedding model outputs a vector: any-length text compressed into a fixed-dimension string of numbers (commonly 384, 768, 1024, or 1536 dimensions). The numbers themselves carry no readable meaning, but they satisfy one key property: <strong>texts close in meaning are also close in vector direction</strong>. “How do I get a refund” and “how to process a refund” differ literally, yet their vectors should sit close together; “how do I get a refund” and “how do I issue an invoice” look alike on the surface, yet their vectors should instead be apart — that’s where it beats keyword matching.</p>
+        <p>Once you have this property, many tasks become the same geometric problem: search and RAG are “find the nearest neighbors”, clustering is “see which points clump together”, dedup is “find pairs whose distance is nearly zero”, classification is “see which class centroid it’s closest to”, and recommendation is “look at the angle between the user vector and the item vector”. So an embedding model doesn’t “talk” like a large model — it’s the foundation piece of the whole application layer: inconspicuous, but pull it out and everything collapses.</p>
+        <p>Embeddings aren’t only for text. Images, audio, and user behavior can all be embedded; multimodal models (see <a href="m6-01-multimodal.html">Multimodal Models</a>) even map images and text into the same space, so “a picture of a cat” and the sentence “a cat” point in similar directions. This lesson focuses on text, but the mechanism is general.</p>
+
+        <h2>How a sentence becomes a vector</h2>
+        <p>The usual approach is an encoder-only Transformer (the BERT family): the text is first tokenized, looked up for embeddings, passed through several layers of bidirectional attention, yielding one contextual vector per token. The problem: a sentence has a dozen-plus tokens, but retrieval needs <em>one</em> vector, so you do <strong>pooling</strong>:</p>
+        <ul>
+          <li><strong>CLS pooling</strong>: take the vector of the special token at the start of the sequence, letting it “summarize” the whole sentence through attention. Common in the BERT family.</li>
+          <li><strong>Mean pooling</strong>: average all token vectors dimension by dimension. Simple and stable, very common in sentence-embedding models.</li>
+          <li><strong>Last-token pooling</strong>: take the last token, common in embedding models adapted from decoder-only models (like the E5-Mistral line).</li>
+        </ul>
+        <p>After pooling you usually also do L2 normalization, stretching the vector length to 1. Then cosine similarity equals the dot product, and both indexing and computation get easier. Modern embedding models also distinguish <strong>query and passage</strong>: add a prefix like “find a relevant passage for this question:” to the query and “this is a possibly relevant passage:” to the passage, aligning the distributions on both sides. This instruction-tuned embedding tends to be more accurate in multilingual and cross-domain settings than “one model to rule them all”.</p>
+        <p>Higher dimension isn’t automatically better. More dimensions mean more expressive power, but storage and computation grow linearly: a million 768-dim float32 vectors take up about 3 GB, and 1536 dims double it. Vectors trained with Matryoshka Representation Learning support “truncation” — the first 256 dims still work, with slightly lower accuracy and a much lower cost, good for coarse retrieval before fine ranking.</p>
+
+        <h2>Contrastive learning: pull positives close, push negatives away</h2>
+        <p>The core training method for embedding models is <strong>contrastive learning</strong>. When preparing data, pair two texts that “should be similar” into a positive pair — e.g. a question and the passage that answers it, two paraphrases of the same sentence, an image and its caption; and pair ones that “shouldn’t be similar” into a negative pair. The training objective is one sentence: <strong>pull positive pairs together in vector space, push negative pairs apart</strong>.</p>
+        <p>The most common loss is InfoNCE: for a positive pair, treat every other sample in the batch as a negative, run a softmax, and make the positive’s probability as large as possible:</p>
+        \[ \mathcal{L} = -\log \frac{e^{s^{+}/\tau}}{e^{s^{+}/\tau}+\sum_{j} e^{s_j^{-}/\tau}} \]
+        <p>Here \(s\) is the similarity (usually cosine) and \(\tau\) is the temperature. How to read it: <strong>the lower the temperature, the sharper the softmax, and the harder the model stares at “the hardest few negatives”</strong>; too high a temperature treats all negatives equally and blurs the learned boundary. The bigger the batch, the more negatives, and usually the better — which is why embedding training especially loves large batches and cross-GPU negatives.</p>
+        <p>Negative quality matters more than quantity. Randomly sampled negatives are often “too easy”: obviously irrelevant, pushed away long ago, with gradients near zero. <strong>Hard negatives</strong> are passages that are literally very similar but semantically different (e.g. ask “when does the refund arrive” and you retrieve “how to request a refund”). They sit near the boundary and provide effective gradients. But a hard negative can also be a <em>false negative</em> — actually relevant, just unlabeled — and lax screening will teach the model wrong. So the industry practice is usually: recall candidates with a base model, filter “looks-similar-but-irrelevant” samples with rules or a stronger model, spot-check by hand, then feed them into training.</p>
+        <div class="co co-math"><span class="co-tag">The math (skippable)</span><p>InfoNCE’s gradient weights each negative in proportion to its softmax probability. That is, <b>whichever negative the model currently thinks looks “most like the positive” gets the biggest push</b>. The temperature \(\tau\) controls how focused this is: as \(\tau\to 0\) it pushes almost only the hardest negative, so training is more aggressive and easier to derail with false negatives; a moderate \(\tau\) makes the gradient smoother.</p></div>
+
+        <h2>Cosine, dot product, and normalization</h2>
+        <p>The most common measure of whether two vectors are alike is <strong>cosine similarity</strong>:</p>
+        \[ \cos(\mathbf{a},\mathbf{b}) = \frac{\mathbf{a}\cdot\mathbf{b}}{\|\mathbf{a}\|\,\|\mathbf{b}\|} \]
+        <p>It looks only at the angle, not the length: aligned directions give 1, perpendicular gives 0, opposite gives −1. The other one is the <strong>dot product</strong>, affected by both angle and length. If both vectors are L2-normalized the two are fully equivalent; without normalization, the dot product favors “long vectors” — in some models length encodes confidence or token frequency, in which case the dot product may be intentional, but it also easily becomes a source of bias. The first discipline in engineering is: <strong>indexing, querying, and evaluation must all use the same metric and the same normalization</strong>.</p>
+        <details class="reveal">
+          <summary>Take a guess: if two vectors have a very high cosine similarity, is their Euclidean distance necessarily small?</summary>
+          <p>Not necessarily. Cosine only looks at direction: one of length 1, the other of length 100, same direction, cosine is 1, but the Euclidean distance is 99. Conversely, two very short but opposite vectors can have a small Euclidean distance, yet a cosine of −1. So “cosine-close” and “distance-close” are two different things. Whichever metric you pick for indexing must match training; mixing them quietly degrades recall and is very hard to spot in the logs.</p>
+        </details>
+        <p>In this “semantic map” below, each point is a word’s 2D illustrative vector. Click two points and see their cosine and the connecting line:</p>
+
+        <div class="widget" id="w1">
+          <div class="w-head"><span class="w-label">Interactive · Embedding-similarity playground</span><span class="w-note">Click two points to compare · coordinates are illustrative, the cosine is really computed</span></div>
+          <div class="w-body"></div>
+          <div class="w-foot">How to read: <strong>the more the connecting line aligns, the higher the cosine</strong>; notice that “cat” and “dog” point in similar directions while “cat” and “car” are almost perpendicular — semantic relations get compressed into angles.</div>
+        </div>
+
+        <h2>Two-stage retrieval: fast recall, accurate reranking</h2>
+        <p>Real retrieval systems rarely use a single model; they split “fast” and “accurate” into two stages.</p>
+        <p><strong>Stage one: recall, using a bi-encoder.</strong> Documents are encoded offline into vectors and an index is built; when a query arrives it’s encoded once, then the nearest neighbors are looked up in the index. The query and document can’t see each other during encoding, so document vectors can be precomputed, cached, and put into an ANN index — that’s why it can scan millions of documents. The cost is the missing “interaction”: the model can’t compare a document character by character against the specific question.</p>
+        <p><strong>Stage two: rerank, using a cross-encoder.</strong> Concatenate “query + candidate document” into one sequence, feed them into the model together, and let it output a relevance score directly. It can see the interactions between words, so it’s much more accurate; but every candidate pair needs a forward pass and can’t be precomputed, so it can only run on the recalled top-N (commonly 50–200). This is the retrieval funnel: <strong>the bi-encoder is responsible for “not missing”, the cross-encoder for “ranking right”</strong>.</p>
+        <p>Below we compare the two rankings on the same set of documents. Toggle the mode and watch how reranking lifts the passage that actually answers the question to the top:</p>
+
+        <div class="widget" id="w2">
+          <div class="w-head"><span class="w-label">Interactive · Recall → rerank, two stages</span><span class="w-note">Toggle the mode · watch the rank arrows</span></div>
+          <div class="w-body"></div>
+          <div class="w-foot">How to read: <strong>reranking only reorders the candidates that were recalled</strong>; if the right answer never made it into the candidate pool, even the strongest cross-encoder can’t save it — recall is the ceiling.</div>
+        </div>
+
+        <p>The relationship between temperature and hard negatives deserves its own play-around. Below we fix one set of similarities and only tune the InfoNCE temperature:</p>
+
+        <div class="widget" id="w3">
+          <div class="w-head"><span class="w-label">Interactive · InfoNCE temperature lab</span><span class="w-note">Drag τ · see the positive probability and the hard negative’s share of the gradient</span></div>
+          <div class="w-body"></div>
+          <div class="w-foot">How to read: <strong>small τ → sharp distribution → the hard negative dominates the gradient</strong>; large τ → all negatives pull equally and the boundary blurs. A hard negative is both signal and a source of false-negative risk.</div>
+        </div>
+
+        <h2>Vector indexes: why HNSW is fast</h2>
+        <p>With vectors in hand, the most direct retrieval is a brute-force scan: compute cosine between the query vector and every entry in the store, take the top-k. For a million 768-dim vectors, one query is 768 million multiply-adds — a single machine can barely manage it, and at the hundred-million scale it’s hopeless. So we get <strong>approximate nearest neighbor (ANN)</strong> indexes: sacrifice a little recall for orders of magnitude in speed.</p>
+        <p>The most common is <strong>HNSW (Hierarchical Navigable Small World graph)</strong>. Picture arranging the points into multiple layers: the top layer is very sparse, like a highway, connecting only points that are “far apart but span a lot”; the lower the layer, the denser, with the bottom layer being the full neighbor graph. A query starts from a top-level entry, each step moves toward “the neighbor closer to the query”, and on reaching a local minimum it descends one layer and keeps searching in a denser graph, ending with a small-range search at the bottom. This way each query visits only a few nodes instead of the whole store.</p>
+        <p>Another family is <strong>IVF (inverted file)</strong>: first cluster the vectors into several centroids with k-means, and at query time scan only the nearest <code>nprobe</code> clusters. It saves more memory than HNSW and builds faster, but recall is sensitive to the number of clusters. To choose, look at three things: data scale, memory budget, and the recall loss you can accept. Every ANN index has two knobs — HNSW’s <code>efSearch</code> and IVF’s <code>nprobe</code> — larger is more accurate and slower, smaller is faster and more prone to misses.</p>
+
+        <div class="widget" id="w4">
+          <div class="w-head"><span class="w-label">Interactive · HNSW layered search</span><span class="w-note">Click “Next” to follow one query through all four layers</span></div>
+          <div class="w-body"></div>
+          <div class="w-foot">How to read: <strong>the upper layers handle “getting close fast”, the lower layers “finding neighbors precisely”</strong>; this is the intuition for trading away a full-store scan for a few hops.</div>
+        </div>
+
+        <h2>In production: domain, language, and dimensions</h2>
+        <p>The biggest pitfall with embedding models isn’t tuning, it’s <strong>domain shift</strong>. A model trained on general web text, when it meets medical, legal, or industrial-log data, may not judge “heart attack” and “myocardial infarction” as close enough, while judging two sentences that both contain “patient” as very close. The fix usually isn’t hard tuning but: fine-tune with contrastive learning on domain data, build domain hard negatives, or add BM25 as a hybrid at the retrieval layer (see the next lesson).</p>
+        <p>The second pitfall is <strong>language and modality</strong>. A multilingual model can align a Chinese query with an English document, but low-resource languages, code, and tables often perform unevenly; multimodal embeddings must also account for image resolution and OCR quality. Before shipping, always evaluate on <em>your own</em> query–document pairs rather than just watching public leaderboards.</p>
+        <p>The third is <strong>operational consistency</strong>: change the embedding model and the old index must be fully rebuilt, otherwise queries and documents live in two different spaces and cosine scores mean nothing; the normalization method, dimension truncation, and query/passage prefix must change along with it. It’s advisable to write “embedding-model version + normalization + index parameters” into the index metadata, validate it at query time, and reject outright on a version mismatch rather than quietly returning a pile of garbage.</p>
+        <table class="tbl">
+          <tr><th>Scenario</th><th>Recommended practice</th><th>Why</th></tr>
+          <tr><td>Millions of documents, low latency</td><td>bi-encoder + HNSW, then cross-encoder rerank on top-50</td><td>Recall can be precomputed; reranking handles only a few candidates</td></tr>
+          <tr><td>Keyword / ID / code retrieval</td><td>hybrid vector + BM25</td><td>Embeddings aren’t sensitive to exact tokens; BM25 covers that</td></tr>
+          <tr><td>Tight on memory</td><td>Matryoshka dimension truncation, or IVF-PQ quantization</td><td>Trades a little accuracy for several times less storage</td></tr>
+          <tr><td>Multilingual / cross-modal</td><td>a dedicated multilingual or multimodal embedding, with an instruction prefix on the query side</td><td>A monolingual model’s alignment ability is limited</td></tr>
+        </table>
+        <div class="co co-pitfall"><span class="co-tag">Common pitfall</span><p>Offline recall@10 looks great, yet in production it “can’t find anything” — check three things first: whether query and document use the same model version, whether both were normalized, and whether the eval set was built from the same document batch. If any of the three is inconsistent, the offline score is inflated.</p></div>
+        <div class="co co-prod"><span class="co-tag">In production</span><p>A mature retrieval team splits metrics into two layers: <b>the recall layer watches recall@k</b> (is the right answer in the candidates), and <b>the rerank layer watches nDCG@10 / MRR</b> (is it ranked high enough). Watching only the final answer accuracy, when something breaks you can’t tell whether recall missed it or reranking misordered it.</p></div>
+
+        <div class="recap">
+          <h3>Key takeaways</h3>
+          <ul>
+            <li>An embedding compresses variable-length text into a fixed-length vector; similar meaning ≈ similar direction, so retrieval becomes a nearest-neighbor problem.</li>
+            <li>A sentence vector comes from pooling (CLS/mean/last-token) + normalization; queries and passages often get different instruction prefixes.</li>
+            <li>Contrastive learning uses InfoNCE: pull positives together, push negatives apart; temperature controls focus, hard negatives provide effective gradients, but false negatives teach the model wrong.</li>
+            <li>Cosine looks only at direction, the dot product at length; after normalization the two are equivalent, and the metric must be consistent in all three places.</li>
+            <li>Two-stage retrieval: the bi-encoder is fast and precomputable, handling recall; the cross-encoder is accurate and slow, handling reranking. Recall is the ceiling.</li>
+            <li>HNSW/IVF trade a little recall for speed; efSearch/nprobe are the accuracy-versus-latency knobs.</li>
+            <li>Evaluate on your own data before shipping, and lock down the model version, normalization, and index parameters.</li>
+          </ul>
+        </div>
+
+        <div class="quiz" id="q1">
+          <div class="w-head"><span class="w-label">Self-check · 3 questions</span></div>
+          <div class="w-body"></div>
+        </div>
+
+      </article>
+      <aside class="lt-toc" id="lt-toc"></aside>
+    </div>
+    <nav class="lt-pager" id="lt-pager"></nav>
+  </main>
+</div>
+<script src="../../assets/katex/katex.min.js"></script>
+<script src="../../assets/katex/auto-render.min.js"></script>
+<script src="../../assets/course.js"></script>
+<script>
+/* ============ w1 embedding-similarity playground ============ */
+LT.widget('w1', function (root) {
+  var body = root.querySelector('.w-body');
+  var PTS = [
+    { w: 'cat', x: 0.9, y: 1.5 }, { w: 'dog', x: 1.15, y: 1.35 },
+    { w: 'car', x: -1.5, y: 0.9 }, { w: 'plane', x: -1.3, y: 1.3 },
+    { w: 'programming', x: 1.5, y: -0.9 }, { w: 'code', x: 1.65, y: -1.1 },
+    { w: 'rain', x: -0.55, y: -1.6 }, { w: 'storm', x: -0.3, y: -1.8 }
+  ];
+  var A = 0, B = 1, next = 0;
+  var host = LT.h('div'); body.appendChild(host);
+  var readout = LT.h('div', { class: 'small', style: { marginTop: '8px' } }); body.appendChild(readout);
+  var tip = LT.h('div', { class: 'small muted', style: { marginTop: '4px' } }, 'Click any two points to compare; clicking the same point again deselects it.'); body.appendChild(tip);
+  var reset = LT.btn('Reset: cat vs dog', function () { A = 0; B = 1; next = 0; draw(); }, { sm: true });
+  body.appendChild(reset);
+  var textCol = LT.cssvar('--text') || '#e5e7eb';
+  var text2 = LT.cssvar('--text-2') || '#aaa';
+  var ch = LT.chart(host, { h: 330, xr: [-2, 2], yr: [-2, 2], xlabel: 'Dimension 1 (illustrative)', ylabel: 'Dimension 2 (illustrative)' });
+  function v(i) { return [PTS[i].x, PTS[i].y]; }
+  function draw() {
+    ch.clear(); ch.axes({ xticks: 4, yticks: 4 });
+    if (A != null) ch.line([[0, 0], v(A)], { color: LT.C.cyan, width: 1.2, dash: [4, 4], alpha: 0.55 });
+    if (B != null) ch.line([[0, 0], v(B)], { color: LT.C.amber, width: 1.2, dash: [4, 4], alpha: 0.55 });
+    if (A != null && B != null) ch.line([v(A), v(B)], { color: LT.C.violet, width: 2.6 });
+    PTS.forEach(function (p, i) {
+      var sel = i === A || i === B;
+      ch.dot(p.x, p.y, { r: sel ? 7 : 4.5, color: sel ? (i === A ? LT.C.cyan : LT.C.amber) : LT.C.slate, ring: sel ? '#ffffff' : null });
+      ch.text(p.x, p.y, p.w, { dx: 9, dy: -8, size: 12, color: sel ? textCol : text2 });
+    });
+    if (A == null || B == null || A === B) {
+      readout.innerHTML = 'Please select two different points.';
+      return;
+    }
+    var ca = LT.cosine(v(A), v(B));
+    var va = v(A), vb = v(B);
+    var dot = va[0] * vb[0] + va[1] * vb[1];
+    var na = Math.sqrt(va[0] * va[0] + va[1] * va[1]);
+    var nb = Math.sqrt(vb[0] * vb[0] + vb[1] * vb[1]);
+    var ang = Math.acos(LT.clamp(ca, -1, 1)) * 180 / Math.PI;
+    var verdict = ca > 0.8 ? 'nearly synonymous (directions highly aligned)' : ca > 0.5 ? 'clearly related' : ca > 0.1 ? 'weakly related' : ca > -0.1 ? 'essentially unrelated (almost perpendicular)' : 'opposite directions';
+    var tops = PTS.map(function (p, i) { return { i: i, c: LT.cosine(v(A), v(i)) }; }).filter(function (o) { return o.i !== A; }).sort(function (a, b) { return b.c - a.c; }).slice(0, 3);
+    readout.innerHTML = '“' + PTS[A].w + '” vs “' + PTS[B].w + '”: cosine <b style="color:var(--hue)">' + ca.toFixed(3) + '</b>, dot product ' + dot.toFixed(2) +
+      ', angle ' + ang.toFixed(1) + '° → <b>' + verdict + '</b>. The two vector lengths are ' + na.toFixed(2) + ' / ' + nb.toFixed(2) + ' respectively.' +
+      '<br><span class="muted">Closest three to “' + PTS[A].w + '”: ' + tops.map(function (o) { return PTS[o.i].w + ' (' + o.c.toFixed(2) + ')'; }).join(', ') + '.</span>';
+  }
+  ch.cv.style.cursor = 'pointer';
+  ch.cv.addEventListener('click', function (e) {
+    var r = ch.cv.getBoundingClientRect();
+    var mx = e.clientX - r.left, my = e.clientY - r.top;
+    var best = -1, bd = 26;
+    PTS.forEach(function (p, i) {
+      var dx = ch.X(p.x) - mx, dy = ch.Y(p.y) - my, d = Math.sqrt(dx * dx + dy * dy);
+      if (d < bd) { bd = d; best = i; }
+    });
+    if (best < 0) return;
+    if (next === 0) {
+      A = best; if (B === A) B = null; next = 1;
+    } else {
+      B = best; if (A === B) A = null; next = 0;
+    }
+    draw();
+  });
+  ch.setRedraw(draw);
+});
+
+/* ============ w2 recall → rerank ============ */
+LT.widget('w2', function (root) {
+  var body = root.querySelector('.w-body');
+  var DOCS = [
+    { t: 'A refund is usually returned to the original payment method in 3–5 business days.', bi: 0.82, cross: 0.96 },
+    { t: 'The refund request entry is on the order detail page.', bi: 0.80, cross: 0.71 },
+    { t: 'A credit-card refund may be delayed to the next billing cycle.', bi: 0.76, cross: 0.89 },
+    { t: 'A coupon refund does not return cash.', bi: 0.71, cross: 0.42 },
+    { t: 'If a refund fails, check the status of your payment account.', bi: 0.69, cross: 0.66 },
+    { t: 'Support phone 400-000-0000.', bi: 0.45, cross: 0.12 },
+    { t: 'How to cancel an unpaid order.', bi: 0.63, cross: 0.30 },
+    { t: 'How to issue an invoice.', bi: 0.40, cross: 0.08 }
+  ];
+  var mode = 0;
+  var seg = LT.seg(['Recall only (bi-encoder)', 'Recall + rerank (cross-encoder)'], { onchange: function (v, i) { mode = i; render(); } });
+  body.appendChild(seg.el);
+  var host = LT.h('div', { style: { marginTop: '10px' } }); body.appendChild(host);
+  var readout = LT.h('div', { class: 'small muted', style: { marginTop: '8px' } }); body.appendChild(readout);
+  function render() {
+    var pool = DOCS.map(function (d, i) { return { d: d, i: i }; }).sort(function (a, b) { return b.d.bi - a.d.bi; }).slice(0, 6);
+    var biRank = {};
+    pool.forEach(function (o, r) { biRank[o.i] = r; });
+    var list = pool.slice();
+    if (mode === 1) list.sort(function (a, b) { return b.d.cross - a.d.cross; });
+    host.innerHTML = '';
+    var wrap = LT.h('div', { class: 'hbars' });
+    list.forEach(function (o, r) {
+      var score = mode === 0 ? o.d.bi : o.d.cross;
+      var oldR = biRank[o.i];
+      var move = '';
+      if (mode === 1) {
+        if (r < oldR) move = ' <span style="color:var(--ok)">↑' + (oldR - r) + '</span>';
+        else if (r > oldR) move = ' <span style="color:var(--bad)">↓' + (r - oldR) + '</span>';
+        else move = ' <span class="muted">—</span>';
+      }
+      var row = LT.h('div', { class: 'hb' },
+        LT.h('span', { class: 'small' }, '#' + (r + 1) + ' ', LT.h('span', { html: move }), ' ' + o.d.t.slice(0, 14) + (o.d.t.length > 14 ? '…' : '')),
+        LT.h('i', { style: { width: (score * 100).toFixed(1) + '%', background: r === 0 ? 'var(--hue)' : '' } }),
+        LT.h('b', null, score.toFixed(2)));
+      wrap.appendChild(row);
+    });
+    host.appendChild(wrap);
+    readout.innerHTML = mode === 0
+      ? 'Recall stage: take the top-6 by bi-encoder cosine. It’s fast, but query and document can’t see each other, so it easily ranks “literally similar” passages high.'
+      : 'Rerank stage: run a joint query+doc forward pass on just these 6 candidates and reorder by cross-encoder score. Slow, but it can correct the recall ranking errors.';
+  }
+  render();
+});
+
+/* ============ w3 InfoNCE temperature ============ */
+LT.widget('w3', function (root) {
+  var body = root.querySelector('.w-body');
+  var SIMS = [
+    { s: 0.82, lab: 'Positive', kind: 'pos' },
+    { s: 0.71, lab: 'Hard negative', kind: 'hard' },
+    { s: 0.35, lab: 'Negative 2', kind: 'neg' },
+    { s: 0.22, lab: 'Negative 3', kind: 'neg' },
+    { s: 0.10, lab: 'Negative 4', kind: 'neg' },
+    { s: -0.05, lab: 'Negative 5', kind: 'neg' },
+    { s: -0.20, lab: 'Negative 6', kind: 'neg' },
+    { s: -0.40, lab: 'Negative 7', kind: 'neg' }
+  ];
+  var tau = 0.07;
+  var sT = LT.range({ label: 'Temperature τ', min: 0.02, max: 0.5, step: 0.01, value: 0.07, fmt: function (v) { return v.toFixed(2); }, oninput: function (v) { tau = v; draw(); } });
+  body.appendChild(sT.el);
+  var host = LT.h('div'); body.appendChild(host);
+  var readout = LT.h('div', { class: 'small', style: { marginTop: '8px' } }); body.appendChild(readout);
+  var ch = LT.chart(host, { h: 250, xr: [0, 8], yr: [0, 1], xlabel: 'Negative / positive (each bar = a candidate’s softmax probability)', ylabel: 'Probability' });
+  function draw() {
+    var scaled = SIMS.map(function (o) { return o.s / tau; });
+    var mx = Math.max.apply(null, scaled);
+    var ex = scaled.map(function (x) { return Math.exp(x - mx); });
+    var sum = LT.sum(ex);
+    var probs = ex.map(function (e) { return e / sum; });
+    var ppos = probs[0], loss = -Math.log(ppos + 1e-12);
+    ch.clear(); ch.axes({ xticks: 4, yticks: 5 });
+    var bars = probs.map(function (p, i) {
+      var col = SIMS[i].kind === 'pos' ? LT.C.green : SIMS[i].kind === 'hard' ? LT.C.red : LT.C.slate;
+      return { x0: i + 0.15, x1: i + 0.85, v: p, color: col, alpha: 0.88 };
+    });
+    ch.bars(bars);
+    probs.forEach(function (p, i) { ch.text(i + 0.5, p + 0.03, (p * 100).toFixed(1) + '%', { align: 'center', size: 10.5, color: SIMS[i].kind === 'pos' ? LT.C.green : SIMS[i].kind === 'hard' ? LT.C.red : LT.C.slate }); });
+    readout.innerHTML = 'Positive probability <b style="color:var(--hue)">' + (ppos * 100).toFixed(2) + '%</b>, loss = <b>' + loss.toFixed(3) + '</b>; ' +
+      'the hard negative gets ' + (probs[1] * 100).toFixed(2) + '% probability, and its share of the gradient is about <b>' + (probs[1] * 100).toFixed(2) + '%</b>. ' +
+      (tau < 0.09 ? ' τ is on the small side: it pushes almost only the hardest negative, learns aggressively, but false negatives do more damage.' : tau > 0.22 ? ' τ is on the large side: negatives are treated equally and the boundary is soft.' : ' τ is moderate: the hard negative still leads, but not overwhelmingly.');
+  }
+  ch.setRedraw(draw);
+});
+
+/* ============ w4 HNSW stepper ============ */
+(function () {
+  function flow(list) {
+    return list.map(function (x, i) { return (i ? '<span class="muted"> → </span>' : '') + '<span class="pill">' + x + '</span>'; }).join('');
+  }
+  LT.stepper('w4', {
+    steps: [
+      { label: '① Build the graph: multi-layer “highways”', html: '<p>Organize the vectors into a layered graph: the top layer has few nodes and long edge spans, like a highway; going down, nodes get denser and edges shorter; the bottom layer contains every node.</p><p class="mono small">' + flow(['Top: 8 nodes', 'Middle: 64', 'Bottom: all 1 million']) + '</p><p class="small muted">Each node connects to only a few neighbors, so memory is far smaller than a fully connected graph.</p>' },
+      { label: '② Top-layer greedy: get close fast', render: function (st) { st.innerHTML = '<p>The query starts from an entry point in the top layer, checks its neighbors, and moves toward the one closer to the query; repeat until a local minimum.</p><p class="small muted">This layer has few hops, but each hop spans a lot — first lock down the “rough region”.</p>'; } },
+      { label: '③ Descend layer by layer: the range keeps shrinking', render: function (st) { st.innerHTML = '<p>Treat the previous layer’s landing point as the next layer’s entry and repeat the greedy step. The lower the layer, the denser the neighbors and the finer the search.</p><p class="mono small">' + flow(['Top-layer landing', 'Middle-layer entry', 'Bottom-layer entry']) + '</p><p class="small muted">Like taking a high-speed train to the city, then the subway to the neighborhood, then walking to the street address.</p>'; } },
+      { label: '④ Bottom-layer beam search: gather the top-k', render: function (st) { st.innerHTML = '<p>At the bottom layer, maintain a candidate pool of size <code>efSearch</code>, repeatedly expanding the nearest candidate’s neighbors until the pool stabilizes, then return the top k.</p><p class="small muted">Larger <code>efSearch</code>: more accurate, slower; smaller: faster, may miss. It’s HNSW’s most important recall-versus-latency knob.</p>'; } }
+    ]
+  });
+})();
+
+/* ============ Self-check ============ */
+LT.quiz('q1', { questions: [
+  { q: 'Why do large-scale retrieval systems usually recall with a bi-encoder first and then rerank with a cross-encoder?', opts: ['Because the cross-encoder isn’t accurate enough and can only act as an assistant', 'The bi-encoder’s document vectors can be precomputed and indexed; the cross-encoder is accurate but needs a forward pass per pair, so it can only handle a few candidates', 'Because the bi-encoder can see the interaction between query and document'], a: 1,
+    why: 'The bi-encoder encodes query and document separately, so document vectors can be computed offline and put into an ANN index — hence fast; the cross-encoder reads the two together, accurate but not precomputable, so it can only run on the recalled top-N. The order can’t be reversed: if recall misses it, reranking can’t save it.' },
+  { q: 'When training an embedding model, what is the main purpose of adding “hard negatives”?', opts: ['To increase the data volume and prevent overfitting', 'To provide effective gradients near the decision boundary, so the model learns to distinguish “similar but irrelevant” text', 'To move positive examples closer to the origin'], a: 1,
+    why: 'Random negatives are usually far from the positive with gradients near zero; hard negatives are literally similar but semantically different, sitting right on the boundary, and give a far larger learning signal. But if a hard negative is actually relevant (a false negative), it teaches the model wrong, so screening and spot-checks are needed.' },
+  { q: 'If two vectors have a cosine similarity of 1, which of the following must hold?', opts: ['Their Euclidean distance is 0', 'They point in the same direction, but their lengths may differ a lot', 'Every dimension value is equal'], a: 1,
+    why: 'Cosine normalizes away length and keeps only direction. The same direction gives a cosine of 1, but the lengths can differ by any factor and the Euclidean distance can be large. When indexing and setting thresholds, you must be explicit about whether you use cosine or distance, and keep it consistent with training.' }
+]});
+</script>
+</body>
+</html>

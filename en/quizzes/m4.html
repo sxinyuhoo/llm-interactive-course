@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Module 4 Quiz: Reasoning &amp; Inference · LLM Interactive Course</title>
+<script>try{if(localStorage.getItem('lt.theme')==='light')document.documentElement.dataset.theme='light'}catch(e){}</script>
+<link rel="stylesheet" href="../../assets/katex/katex.min.css">
+<link rel="stylesheet" href="../../assets/course.css">
+</head>
+<body data-quiz="quiz-m4" data-module="4">
+<div class="lt-shell">
+  <aside class="lt-sidebar" id="lt-sidebar"></aside>
+  <div class="lt-sidebar-scrim" id="lt-scrim"></div>
+  <main class="lt-main">
+    <header class="lt-topbar" id="lt-topbar"></header>
+    <div class="lt-body">
+      <article class="lt-article" id="lt-article">
+
+        <div class="hero">
+          <div class="hero-band">
+            <div class="hero-kicker">Module 4 · Reasoning &amp; Inference · Module quiz</div>
+            <h1>Module 4 Quiz: Reasoning &amp; Inference</h1>
+            <div class="hero-sub">15 questions covering decoding, reasoning training, speculation, distillation, and quantized serving — for the ones you miss, follow the review table back.</div>
+            <div class="hero-en">Module 4 Quiz · Decoding, Reasoning, Speculation, Distillation, Serving</div>
+          </div>
+          <div class="hero-body">
+            <div class="co co-note"><span class="co-tag">How to use</span><p>Answer in two sections; each section scores automatically when you finish, and your best is stored locally. The questions ask “why / what happens if”, and the explanations cover the principle; when you miss one, don’t just memorize the answer — follow the review table at the end back to the matching topic page.</p></div>
+          </div>
+        </div>
+
+        <h2>First half · Decoding and reasoning models (7 questions)</h2>
+        <p>This section tests two things — “from distribution to text” and “teaching a model to think”: temperature and truncation, beam search, constrained decoding, plus the training route and reward design for reasoning models.</p>
+
+        <div class="quiz" id="mq1">
+          <div class="w-head"><span class="w-label">Quiz A · 7 questions</span></div>
+          <div class="w-body"></div>
+        </div>
+
+        <h2>Second half · Speculation, distillation, and quantized serving (8 questions)</h2>
+        <p>This section tests the deployment-side balance sheet: why speculative decoding preserves the distribution and when it actually speeds up; distillation’s soft labels and KL direction; quantization and VRAM; and prefill/decode with continuous batching.</p>
+
+        <div class="quiz" id="mq2">
+          <div class="w-head"><span class="w-label">Quiz B · 8 questions</span></div>
+          <div class="w-body"></div>
+        </div>
+
+        <h2>Mistake review: look back up by concept</h2>
+        <p>Check which section you erred in and click back to the matching topic page for that part. A missed question usually isn’t “forgot to memorize” but a mechanism never reasoned through — going back and turning the widget’s knobs by hand works better than rereading the text over and over.</p>
+        <table class="tbl">
+          <tr><th>Question</th><th>Concept</th><th>Review</th></tr>
+          <tr><td>Q1-Q4</td><td>Temperature, top-p/top-k, beam search, constrained decoding</td><td><a href="../topics/m4-01-decoding.html">Decoding &amp; Sampling</a></td></tr>
+          <tr><td>Q5-Q7</td><td>R1-Zero vs R1, process/outcome reward, test-time compute</td><td><a href="../topics/m4-02-reasoning.html">Reasoning Model Training</a></td></tr>
+          <tr><td>Q8-Q9</td><td>Speculative decoding’s distribution invariance and speedup conditions</td><td><a href="../topics/m4-03-speculative.html">Speculative Decoding</a></td></tr>
+          <tr><td>Q10-Q12</td><td>Soft labels and dark knowledge, forward/reverse KL, on-policy distillation</td><td><a href="../topics/m4-04-distillation.html">Knowledge Distillation</a></td></tr>
+          <tr><td>Q13-Q15</td><td>GPTQ/AWQ, the VRAM budget, prefill/decode and continuous batching</td><td><a href="../topics/m4-05-quantization.html">Quantization &amp; Serving</a></td></tr>
+        </table>
+
+        <div class="co co-idea"><span class="co-tag">Next up</span><p>Module 4 ends here. Ahead is <a href="../topics/m5-01-evalmethod.html">Module 5, Evaluation Methodology</a>: how to judge whether all this speedup and compression broke the model — and why “a slightly higher score” often explains nothing.</p></div>
+
+      </article>
+      <aside class="lt-toc" id="lt-toc"></aside>
+    </div>
+    <nav class="lt-pager" id="lt-pager"></nav>
+  </main>
+</div>
+<script src="../../assets/katex/katex.min.js"></script>
+<script src="../../assets/katex/auto-render.min.js"></script>
+<script src="../../assets/course.js"></script>
+<script>
+LT.quiz('mq1', { questions: [
+  { q: 'With other parameters unchanged, what happens to the distribution when you move temperature from 1.0 to 0.5?', opts: ['It sharpens: high-probability tokens stand out more and it moves closer to greedy', 'It flattens: long-tail tokens are sampled more easily', 'The ordering of tokens gets scrambled'], a: 0,
+    why: 'Temperature T<1 magnifies the logit gaps, so the distribution after softmax is sharper and the high-probability terms take a bigger share; as T→0 it approaches one-hot (greedy). The ordering is unchanged — only the relative gaps change.' },
+  { q: 'What is the core difference between top-p and top-k?', opts: ['top-p’s candidate-set size adapts to the distribution; top-k fixes the candidate count', 'top-p only works for code, top-k only for chat', 'top-p changes the model weights'], a: 0,
+    why: 'top-p draws the line by cumulative probability: the candidate set shrinks automatically when the model is confident and grows when it hesitates; top-k always keeps a fixed k. Neither changes the weights — only the candidate set at sampling time.' },
+  { q: 'In open-ended dialogue, why is beam search often worse than “temperature + top-p” sampling?', opts: ['Beam search doesn’t compute probabilities', 'Maximizing whole-sentence likelihood favors safe, bland phrasing with little diversity, and each step costs more', 'Beam search can only handle English'], a: 1,
+    why: 'Beam search optimizes joint probability and tends to pick the “least likely to be wrong” generic phrasing, so stories and dialogue become templated; meanwhile each step maintains multiple paths and does several forward passes. It’s better suited to tasks like translation that usually have exactly one right answer.' },
+  { q: 'Using a JSON Schema for constrained decoding, what does it guarantee?', opts: ['The field contents are always factually correct', 'The output is syntactically/structurally legal, but field values can still be wrong', 'The model will produce no hallucinations at all'], a: 1,
+    why: 'Constrained decoding only masks “tokens the current state forbids”, guaranteeing legal structure such as braces, quotes, and field order; whether the numbers, facts, and citations inside the fields are correct is beyond the schema and still needs backend validation or a human safety net.' },
+  { q: 'What is the key difference between R1-Zero and R1?', opts: ['R1-Zero uses cold-start SFT, R1 doesn’t', 'R1-Zero goes straight from the base model with pure RL and no cold start; R1 adds cold-start SFT, rejection sampling, and multi-stage training', 'R1-Zero only does code, R1 only does math'], a: 1,
+    why: 'R1-Zero proves that “rewarding only the final answer” can force long CoT to emerge, but it’s hard to read and mixes languages; R1 uses cold start to fix format and language first, then reasoning RL, rejection sampling, and general-scenario RL, turning it into a usable product.' },
+  { q: 'What is the main cost of process reward (PRM) relative to outcome reward?', opts: ['It can’t handle math problems', 'It needs step-by-step labeling or many rollouts, which is expensive, and “plausible-looking” steps easily fool the reward model', 'It only works for image classification'], a: 1,
+    why: 'Process reward gives a denser signal, but every step’s label is expensive, and the reward model may learn to reward “presentable” reasoning rather than correct reasoning. Outcome reward is cheap and objective but sparse and hard to assign credit.' },
+  { q: 'If you keep adding thinking tokens to a reasoning model, what usually happens to accuracy?', opts: ['It rises linearly forever', 'It rises quickly at first, then has diminishing marginal returns, even dropping due to overthinking', 'It’s completely unaffected'], a: 1,
+    why: 'Test-time compute has diminishing marginal returns: easy problems are solved early, and the bottleneck on hard ones is often knowledge or the verifier; adding more budget can also lead to repeated checking and turning a right answer wrong. So budgets need tiering and early stopping.' }
+]});
+
+LT.quiz('mq2', { questions: [
+  { q: 'Why does speculative decoding guarantee the output distribution is unchanged?', opts: ['The big model regenerates the whole segment', 'A draft is accepted with min(1,p/q); when rejected it’s sampled from the normalized residual max(0,p−q); the two paths add up to exactly p', 'The draft model and the big model share weights'], a: 1,
+    why: 'For any token x, acceptance contributes min(p,q) and, after rejection, the residual contributes max(0,p−q); together they are exactly p. Accepting drafts unconditionally would make the output distribution become q.' },
+  { q: 'Under what conditions does speculative decoding pay off most?', opts: ['High concurrency, GPU already compute-bound', 'Low batch size (memory-bound), high acceptance rate, cheap draft model', 'Open-ended poetry writing at temperature 1.5'], a: 1,
+    why: 'It bets on the target model’s compute being idle: at low batch sizes decode is mainly reading weights, so the extra compute of batched verification is nearly free; the more predictable the text (code, summaries), the higher the acceptance rate. Under high concurrency the compute is already busy, and high-temperature writing has a low acceptance rate.' },
+  { q: 'What does “dark knowledge” refer to?', opts: ['The relative probabilities of the non-top classes in the teacher’s output distribution, encoding class similarity', 'Parameters in the model that never get activated', 'Unlabeled samples in the training set'], a: 0,
+    why: 'The small non-zero probabilities in the soft distribution — “dog 0.11, fox 0.04, car 0.001” — express the teacher’s judgment of similarity; one-hot throws all that away, and a soft label passes it to the student.' },
+  { q: 'What is the behavioral difference between forward KL(teacher‖student) and reverse KL(student‖teacher)?', opts: ['The former covers the teacher’s peaks, the latter tends to lock onto one peak', 'The two are completely equivalent', 'The former works only for images, the latter only for text'], a: 0,
+    why: 'Forward KL takes its expectation over the teacher’s distribution, so where the teacher has probability the student can’t be 0, and it covers all peaks as best it can; reverse KL takes its expectation over the student’s distribution, so the student can ignore some of the teacher’s peaks but doesn’t scatter probability where it has high probability and the teacher low, hence mode-seeking.' },
+  { q: 'Why is on-policy distillation usually stronger?', opts: ['Because it needs no teacher model', 'The student takes the teacher’s corrections on states it generated itself, so the training distribution is closer to the inference distribution and exposure bias is eased', 'Because it needs no data at all'], a: 1,
+    why: 'Off-policy trains only on prefixes the teacher wrote, so at inference the student enters unseen states as soon as it errs; on-policy lets the student walk itself and the teacher assign distributions on its states, teaching “how to pull back once you’ve drifted”. The cost is a high teacher-call cost.' },
+  { q: 'Which is closer to the core difference between GPTQ and AWQ?', opts: ['GPTQ uses second-order information to compensate quantization error column by column; AWQ protects the ~1% salient weights by activation magnitude', 'GPTQ is QAT, AWQ is PTQ', 'Both can only quantize activations, not weights'], a: 0,
+    why: 'Both are PTQ. GPTQ quantizes layer by layer, column by column, and compensates with an approximate Hessian; AWQ holds that the few weights most influenced by activation magnitude are critical and protects them by scaling. The choice depends on model size, hardware, and kernel support.' },
+  { q: 'Quantizing a 70B model from fp16 to int4, roughly from how much to how much does the weight VRAM drop?', opts: ['140GB → 35GB', '70GB → 17.5GB', '140GB → 70GB'], a: 0,
+    why: '70B × 2 bytes = 140GB; 4 bits is 0.5 bytes, 70B × 0.5 = 35GB. Note you also add KV cache, activations, and runtime overhead — 35GB doesn’t mean “the whole card uses only 35GB”.' },
+  { q: 'Regarding prefill/decode and continuous batching, which of the following is correct?', opts: ['prefill is memory-bound, decode is compute-bound; continuous batching requires all requests to be equal length', 'prefill is compute-bound and sets TTFT; decode is memory-bound; continuous batching fills in step by step, reducing slot idle time', 'Both are limited only by VRAM capacity, and the batching method doesn’t matter'], a: 1,
+    why: 'prefill processes the whole prompt in parallel, so its compute is large and it sets TTFT; decode handles one token per step and must read all the weights, so it’s memory-bound. Continuous batching lets finished requests leave after each step and new ones fill in, so throughput is higher; PagedAttention then reduces fragmentation through KV block management.' }
+]});
+</script>
+</body>
+</html>

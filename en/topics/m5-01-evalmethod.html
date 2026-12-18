@@ -1,0 +1,313 @@
+<!doctype html>
+<html lang="en" data-module="5">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Evaluation Methodology · LLM Interactive Course</title>
+<script>try{if(localStorage.getItem('lt.theme')==='light')document.documentElement.dataset.theme='light'}catch(e){}</script>
+<link rel="stylesheet" href="../../assets/katex/katex.min.css">
+<link rel="stylesheet" href="../../assets/course.css">
+</head>
+<body data-topic="m5-01" data-module="5">
+<div class="lt-shell">
+  <aside class="lt-sidebar" id="lt-sidebar"></aside>
+  <div class="lt-sidebar-scrim" id="lt-scrim"></div>
+  <main class="lt-main">
+    <header class="lt-topbar" id="lt-topbar"></header>
+    <div class="lt-body">
+      <article class="lt-article" id="lt-article">
+
+        <div class="hero">
+          <div class="hero-band">
+            <div class="hero-kicker">Module 5 · Evaluation · Lesson 32</div>
+            <h1>Evaluation Methodology</h1>
+            <div class="hero-sub">No single number deserves trust: treat evaluation as a match with referees, rules, and statistics.</div>
+            <div class="hero-en">Evaluation Methodology · Why two scores that differ by 1% may mean nothing</div>
+          </div>
+          <div class="hero-body">
+            <div class="co co-intuition"><span class="co-tag">In a nutshell</span><p>Evaluation is not “give the model a score” but <strong>designing an experiment that can convince a skeptic</strong>: pick the right tasks, pin down the protocol, block contamination, and report an error range.</p></div>
+            <div class="co co-note"><span class="co-tag">Prerequisites</span><p>The loss, perplexity (Lesson 1) and reward model (Lesson 27) you saw earlier are all “scoring devices.” This lesson adds no new device; instead it sets one shared set of evidence rules for all of them.</p></div>
+            <div class="co co-analogy"><span class="co-tag">Think of it like</span><p>Like star-rating a restaurant: health inspections (benchmarks), diner votes (Arena), food critics (LLM judges), mystery shoppers (human blind eval). Any single one can be gamed; only <strong>combined, with an error range attached</strong>, can you dare say “this one really is better.”</p></div>
+          </div>
+        </div>
+
+        <h2>Why “just give it a test” is so hard</h2>
+        <p>Multiple-choice is easy — just check the answer key. But what we want is “helpful answers, reliable reasoning, no fabrication, few problems,” none of which has a single answer: two responses can be worded completely differently yet both be excellent; a response can be extremely judge-pleasing while getting the facts wrong. Worse, capability is inherently multidimensional — knowledge, reasoning, code, instruction following, long-document understanding, tool use, safety boundaries. Compressing those dimensions into one number is itself a subjective choice.</p>
+        <p>So mature evaluation never hands over a lone score; it hands over an <strong>evidence bundle</strong>. There are four common kinds of signal:</p>
+        <table class="tbl">
+          <tr><th>Signal</th><th>Cost &amp; coverage</th><th>Main bias</th><th>When to use</th></tr>
+          <tr><td>Automatic benchmark</td><td>Cheap, reproducible, broad coverage</td><td>Saturation, data contamination, sensitive to template / answer extraction</td><td>Capability ceiling and coarse version screening</td></tr>
+          <tr><td>LLM judge</td><td>Cheap, scalable to open-ended tasks</td><td>Position, length, self-preference, format preference</td><td>Ranking and regression over many candidates</td></tr>
+          <tr><td>Human blind eval</td><td>Expensive, slow, annotators disagree</td><td>Small samples, scale drift, fatigue</td><td>Key conclusions and judge calibration</td></tr>
+          <tr><td>Arena crowd preference</td><td>Real user distribution, pairwise comparison</td><td>Style over substance, non-expert voters</td><td>Overall perception of the chat experience</td></tr>
+        </table>
+        <p>Each of the four has its own blind spot. The trustworthy move is to cross-validate at least two, state what each one measures, and attach an uncertainty at the end.</p>
+        <div class="co co-pitfall"><span class="co-tag">Common pitfall</span><p>Ranking numbers straight out of different papers’ tables. Their prompt templates, few-shot counts, answer-extraction rules, sampling temperature and test-set versions may all differ — those numbers simply are not on the same ruler.</p></div>
+
+        <h2>Benchmarks: a thermometer that expires</h2>
+        <p>Almost every public benchmark has a life cycle: hard when first proposed, then scores crowd the top and discrimination vanishes (<strong>saturation</strong>) as models improve, then test items flow from web pages, code repos and forums into the training corpus (<strong>contamination</strong>), and finally a harder version replaces it. MMLU later got harder sibling versions, and math benchmarks moved from grade-school problems to competition problems — that same curve at work. When you see “near-perfect” on some leaderboard, your first reaction should be “has this benchmark run out of room,” not “the model is now omnicompetent.”</p>
+        <p>There is another path for testing base models: use <strong>perplexity</strong> directly (how “surprised” the model is by real text — detailed in the next lesson) or compute the log-likelihood of the options. For the same question, “score the probability of A/B options” and “let the model generate freely, then extract the answer” can yield different scores; the generative route also requires specifying temperature, max length, stop conditions and answer-parsing rules. How many few-shot examples you give, how you order them, and whether you add a chain-of-thought hint all change the result.</p>
+        <details class="reveal">
+          <summary>Take a guess: same model, same question set, changing only the prompt template and answer-extraction rules — how much can the score differ?</summary>
+          <p>Not a difference in the first decimal place — often <strong>enough to swap neighboring ranks on a leaderboard</strong>. So scores from different sources are only hints; to compare two models you must rerun under one protocol. The protocol is not formalism; like the model itself, it is part of the result.</p>
+        </details>
+        <div class="co co-note"><span class="co-tag">Protocol checklist</span><p>A reproducible evaluation must at minimum spell out: test-set version, verbatim prompt, few-shot examples, decoding parameters, and the answer-extraction and scoring scripts. Miss any one and nobody can tell whether a difference comes from the model or the pipeline.</p></div>
+
+        <h2>Contamination: the model may have “seen the questions”</h2>
+        <p>Training corpora usually come from the whole internet, and test sets come from the internet too. The original items, rewrites, answer explanations, even other people’s forum posts about the problem can all be crawled into the training set. The consequence is not as simple as “the model memorizes answers”: as soon as it has seen the gist or the answer pattern of an item, the score is inflated, and that inflated part <strong>does not reflect generalization</strong>.</p>
+        <p>There are several ways to detect contamination: n-gram overlap filtering of the training corpus, nearest-neighbor retrieval with embeddings, time-based splits (using only items published after the training cutoff), holding out a never-publicized private set, and planting canary strings in the training corpus to see whether the model regurgitates them. The most practical trick is <strong>paraphrase robustness</strong>: paraphrase an item or swap its numbers — if the score drops sharply, a good chunk of the original score came from “having seen it.”</p>
+        <p>The demo below quantifies “contamination” with a simple model: true ability held fixed, with part of the original items mixed into the training set; then it compares scores on the original version, the paraphrase version and the genuinely held-out set. Drag the sliders to see how the inflation appears and how the paraphrase test catches it:</p>
+
+        <div class="widget" id="w2">
+          <div class="w-head"><span class="w-label">Interactive · Contamination &amp; paraphrase detection</span><span class="w-note">Drag the slider · simplified model with true ability fixed at 60%</span></div>
+          <div class="w-body"></div>
+          <div class="w-foot">How to read: <b>the gap between the original version and the held-out set = the inflation caused by contamination</b>; the paraphrase score falling back near the held-out set means the drop comes from memorization, not ability.</div>
+        </div>
+
+        <details class="reveal">
+          <summary>Take a guess: if the training set contains only the “solution approach” of an item rather than the item itself, can n-gram overlap filtering catch it?</summary>
+          <p>No. n-gram detection only works on near-verbatim copying; a model that learns the method from a solution will still score higher while text overlap may be very low. <strong>So “no overlap after filtering” does not mean no contamination</strong> — you also need time splits, private sets and paraphrase tests.</p>
+        </details>
+        <div class="co co-warn"><span class="co-tag">Warning</span><p>When you see a high score on a public leaderboard, ask three things first: when was the training data cut off? Was the test set filtered? Was it reproduced on a private held-out set? If you can’t answer all three, treat the score as advertising.</p></div>
+
+        <h2>Statistics: does a 1% gap count</h2>
+        <p>A test set is a small handful sampled from “all possible questions,” so the measured accuracy has sampling error. If the true accuracy is \(p\) and there are \(n\) questions, the standard error of the observation is about:</p>
+        \[ \mathrm{SE}(\hat p)=\sqrt{\frac{p(1-p)}{n}} \]
+        <p>Around \(p=70\%\), 500 questions give a standard error of about 2 percentage points and a 95% confidence interval of about ±4 points; it takes 3000 questions to shrink to about ±1.6 points. When comparing two models, the standard error of the difference is larger (under an independent-proportions view it is the square root of the sum of two variances); but in reality the two models often answer the <strong>same question set</strong> — and then you should use a paired test (McNemar): what carries real information is the discordant items where “one is right and the other wrong”; items both got right do not help tell them apart.</p>
+        \[ \mathrm{SE}(\hat p_B-\hat p_A)\approx\sqrt{\frac{p_A(1-p_A)}{n}+\frac{p_B(1-p_B)}{n}} \]
+        <p>There is one more layer: statistical significance is not the same as worth shipping. Lifting 68% to 70% takes tens of thousands of questions to see clearly (the demo below will compute it for you), while what the product really cares about is “how much adoption and how many complaints those 2 points buy on real traffic.” An evaluation report must answer both “is there a difference” and “is the difference worth it.”</p>
+
+        <div class="widget" id="w1">
+          <div class="w-head"><span class="w-label">Interactive · Confidence interval &amp; minimum detectable difference</span><span class="w-note">Drag question count n and observed gap · baseline accuracy fixed at 68%</span></div>
+          <div class="w-body"></div>
+          <div class="w-foot">How to read: the curve is the sampling distribution of the observed gap; if the red-shaded part falls below 0, <strong>this gap has not yet outrun noise</strong>; a larger n narrows the curve, making the two models easier to rank.</div>
+        </div>
+
+        <details class="reveal">
+          <summary>Take a guess: increasing the question count from 500 to 5000 shrinks the minimum detectable difference by how many times?</summary>
+          <p>Not 10 times but \(\sqrt{10}\approx3.2\) times — the standard error only shrinks as \(1/\sqrt{n}\). To double resolution you need 4 times the questions. That is why “add another ten thousand questions” often disappoints in the confidence it buys, and why a paired design (same set, same batch of prompts) is more economical than simply piling on questions.</p>
+        </details>
+        <div class="co co-math"><span class="co-tag">How to read</span><p>When you see “model A beats B by 1.2 points,” look for two things first: the question count \(n\) and the confidence interval. If the interval crosses 0, those 1.2 points are statistically indistinguishable from 0. If a report gives only a point estimate and no interval, roughly estimate it yourself with the formula above.</p></div>
+        <p>Also guard against <strong>test-set overfitting</strong>: repeatedly tuning prompts, picking checkpoints and choosing seeds on the same public test set turns it into a validation set. The final conclusion needs a private set that never took part in any decision — or at least regularly rotating test items.</p>
+
+        <h2>Judges and Arena: turning “better” into pairwise comparison</h2>
+        <p>Having a person or a model assign a direct 1–10 score is unstable: scales drift and strictness varies. More reliable is <strong>pairwise comparison</strong>: “which of these two responses is better?” The Bradley–Terry model writes this preference as \(P(A\succ B)=\sigma(r_A-r_B)\), and Arena uses real user votes, then converts win rates into a score via Elo or a related rating. Sounds natural enough, but what voters see is the <strong>response as presented</strong>, not just ability.</p>
+        <p>LLM judges’ biases have been observed again and again: <strong>position bias</strong> (favoring whichever comes first or last, depending on the prompt), <strong>length bias</strong> (longer is read as more thorough), <strong>self-preference</strong> (favoring the style of a sibling model), and <strong>format bias</strong> (lists, bold and bullet points look more authoritative). The remedies are no mystery: swap A/B order and score each once, then average; give explicit rubrics and reference answers; hide model identity; calibrate the judge with a small human-labeled set; and allow “tie.”</p>
+        <p>The demo below pushes Arena’s dilemma to an extreme: the two models have <strong>identical true ability</strong>, only A’s responses are longer and more confident, and voters have a logit edge for that style. Watch how the apparent Elo is inflated by style:</p>
+
+        <div class="widget" id="w3">
+          <div class="w-head"><span class="w-label">Interactive · Arena’s style premium</span><span class="w-note">Drag the style advantage · 2000 votes, fixed seed</span></div>
+          <div class="w-body"></div>
+          <div class="w-foot">How to read: <b>the true ability gap is always 0, yet apparent Elo rises linearly with the style advantage</b>. Arena measures “who is more likable under this voting rule,” not a clean ability scale.</div>
+        </div>
+
+        <table class="tbl">
+          <tr><th>Bias</th><th>Manifestation</th><th>Countermeasure</th></tr>
+          <tr><td>Position</td><td>Same pair, swapped order, winner flips</td><td>Swap A/B and score each once; take agreement or average</td></tr>
+          <tr><td>Length</td><td>Longer, more bulleted answers score higher</td><td>Control for length; or regress it out</td></tr>
+          <tr><td>Self-preference</td><td>Sibling models score each other high</td><td>Cross-family judges; calibrate with human labels</td></tr>
+          <tr><td>Format / tone</td><td>A confident, authoritative voice trumps accuracy</td><td>Blind eval, uniform format, judge facts before prose</td></tr>
+        </table>
+        <div class="co co-pitfall"><span class="co-tag">Common pitfall</span><p>Using a model as its own judge to score its own outputs and treating the result as independent evidence. Self-preference pushes scores systematically high; at minimum switch to a judge from another family and check agreement against a small batch of human labels.</p></div>
+
+        <h2>Combining evaluation into an experimental design</h2>
+        <p>Once the methods are chosen, you still decide how to combine them. Different scenarios have different bottlenecks: a general assistant fears degradation of the open-ended experience; code tasks lean on executable tests; math leans on verifying the final answer; long-document RAG fears retrieval missing a recall; a safety launch must look at attack success rate and over-refusal rate at the same time. There is no one-size-fits-all weighting, only an evidence bundle relevant to the decision.</p>
+        <p>Pick a scenario to see what an illustrative evaluation bundle should look like:</p>
+
+        <div class="widget" id="w4">
+          <div class="w-head"><span class="w-label">Interactive · Evaluation-bundle picker</span><span class="w-note">Switch scenario · weights are illustrative, not industry standard</span></div>
+          <div class="w-body"></div>
+          <div class="w-foot">How to read: <b>the closer to a launch decision, the higher the weight on the private held-out set and online A/B</b>; public benchmarks only do coarse screening and show the ceiling.</div>
+        </div>
+
+        <p>A persuasive evaluation report usually includes: test-set source and n, the full protocol, confidence intervals or paired-test results, contamination checks, per-scenario slices, failure examples, and the paired difference versus a baseline. Safety evaluation deserves its own section: reporting only “attack success rate fell” without “over-refusal rate rose” easily trains the model into a coward that answers nothing.</p>
+        <div class="co co-idea"><span class="co-tag">Slicing mindset</span><p>A total score is a mean; the slices are the health report. After grouping by task type, language, input length, difficulty and whether a tool call is involved, you often see “the mean didn’t move, but one class collapsed” — far more useful than the total.</p></div>
+
+        <h2>In production: making evaluation a loop</h2>
+        <p>Real teams don’t rebuild an evaluation suite on every release; they maintain three layers of assets. <strong>The first layer is unit tests</strong>: a fixed set of prompts asserting behavior (must refuse, must output JSON, must cite sources) — fast to run, blocking low-level regressions. <strong>The second layer is a regression set</strong>: a golden set stratified-sampled from real traffic, usually starting at a few hundred items, compared pairwise between versions; it needs periodic refresh or the model will “memorize the test set.” <strong>The third layer is capability benchmarks</strong>: public or in-house hard benchmarks to see the capability ceiling and direction, not to decide the launch directly.</p>
+        <p>The launch stage relies on A/B experiments: primary metrics on task success rate, adoption rate or retention; guardrail metrics on latency p95, cost per call, refusal rate, complaints and safety incidents. First compute the sample size and experiment duration from the minimum detectable effect, then look at results — don’t peek repeatedly mid-run; after the experiment, funnel the bad cases back into new regression samples. All prompts, model versions and tool schemas must be versioned so an issue can be rolled back in one click.</p>
+        <div class="co co-prod"><span class="co-tag">In production</span><p>The most common failure is “up 2 points offline, no change online”: either the offline data distribution doesn’t match real traffic, or quality rose but latency/cost ate the gain. The evaluation loop must put <strong>quality, cost, latency and safety</strong> on one table.</p></div>
+
+        <div class="recap">
+          <h3>Key takeaways</h3>
+          <ul>
+            <li>The output of evaluation is an evidence bundle, not a single score; automatic benchmarks, LLM judges, human blind eval and Arena each have a blind spot.</li>
+            <li>Benchmarks saturate and get contaminated; comparisons require rerunning under one protocol, spelling out prompt, few-shot, decoding and answer extraction.</li>
+            <li>Contamination detection relies on n-gram filtering, time splits and a private held-out set; the most practical one is the score drop after paraphrasing.</li>
+            <li>Sampling error shrinks as 1/√n; comparing two models favors a paired test, and reports a confidence interval rather than a point estimate alone.</li>
+            <li>Pairwise comparison is more stable than absolute scoring, but judges carry position, length, self- and format bias; order-swapped double scoring and human calibration are basic operations.</li>
+            <li>Production evaluation = unit tests + a growing golden set + A/B experiments + version rollback; statistical significance must still pass the “worth it for the product” bar.</li>
+          </ul>
+        </div>
+
+        <div class="quiz" id="qm501">
+          <div class="w-head"><span class="w-label">Self-check · 3 questions</span></div>
+          <div class="w-body"></div>
+        </div>
+
+      </article>
+      <aside class="lt-toc" id="lt-toc"></aside>
+    </div>
+    <nav class="lt-pager" id="lt-pager"></nav>
+  </main>
+</div>
+<script src="../../assets/katex/katex.min.js"></script>
+<script src="../../assets/katex/auto-render.min.js"></script>
+<script src="../../assets/course.js"></script>
+<script>
+/* ============ w1 Confidence interval & minimum detectable difference ============ */
+LT.widget('w1', function (root) {
+  var body = root.querySelector('.w-body');
+  var P1 = 0.68, N = 500, DIFF = 2.0;   // percentage points
+  var sN = LT.range({ label: 'Test questions per model, n', min: 100, max: 4000, step: 50, value: 500, fmt: function (v) { return LT.fmt(v, 0); }, oninput: function (v) { N = v; draw(); } });
+  var sD = LT.range({ label: 'Observed gap (percentage points)', min: 0, max: 8, step: 0.1, value: 2, fmt: function (v) { return v.toFixed(1); }, oninput: function (v) { DIFF = v; draw(); } });
+  body.appendChild(sN.el); body.appendChild(sD.el);
+  var chartHost = LT.h('div'); body.appendChild(chartHost);
+  var readout = LT.h('div', { class: 'small', style: { marginTop: '6px' } }); body.appendChild(readout);
+  var ch = LT.chart(chartHost, { h: 230, xr: [-12, 12], yr: [0, 1.18], xlabel: 'B − A (percentage points)', ylabel: 'Relative density' });
+
+  function draw() {
+    var d = DIFF / 100;
+    var p2 = Math.min(0.99, P1 + d);
+    var se = Math.sqrt(P1 * (1 - P1) / N + p2 * (1 - p2) / N) * 100; // percentage points
+    var lo = DIFF - 1.96 * se, hi = DIFF + 1.96 * se;
+    ch.clear();
+    ch.axes({ xticks: 6, yticks: 4, xfmt: function (v) { return v.toFixed(0); }, yfmt: function (v) { return v.toFixed(1); } });
+    var pts = [], neg = [];
+    for (var x = -12; x <= 12.0001; x += 0.15) {
+      var y = Math.exp(-0.5 * Math.pow((x - DIFF) / se, 2));
+      pts.push([x, y]);
+      if (x <= 0) neg.push([x, y]);
+    }
+    ch.area(pts, { color: LT.C.blue, alpha: 0.18 });
+    if (neg.length > 1) ch.area(neg, { color: LT.C.red, alpha: 0.30 });
+    ch.line(pts, { color: LT.C.blue, width: 2 });
+    ch.vline(0, { color: LT.C.red, width: 1.4, dash: [4, 3] });
+    ch.vline(DIFF, { color: LT.C.cyan, width: 1.2, dash: [2, 3] });
+    ch.text(0, 1.12, '0: no difference', { color: LT.C.red, size: 11, dx: 4, dy: 0 });
+    ch.text(DIFF, 1.03, 'observed Δ', { color: LT.C.cyan, size: 11, dx: 4, dy: -14 });
+    var sig = (DIFF > 0) && (lo > 0);
+    readout.innerHTML = 'Difference standard error SE = <b>' + se.toFixed(2) + '</b> percentage points; 95% CI = <b>[' + lo.toFixed(2) + ', ' + hi.toFixed(2) + ']</b> percentage points → ' +
+      '<b style="color:' + (sig ? 'var(--ok)' : 'var(--bad)') + '">' + (sig ? 'significant at the 5% level' : 'can’t yet rule out “true difference = 0”') + '</b>. ' +
+      'To resolve a 1-point difference, this accuracy needs roughly <b>16.7k questions</b> per group (independent-proportions view, 95%); a paired test needs far fewer, depending on how many items the two models disagree on.';
+  }
+  ch.setRedraw(draw);
+});
+
+/* ============ w2 Contamination & paraphrase detection ============ */
+LT.widget('w2', function (root) {
+  var body = root.querySelector('.w-body');
+  var TRUE = 0.60, F = 0.35, MEM = 0.90;
+  var sF = LT.range({ label: 'Share of original items in the training set', min: 0, max: 1, step: 0.02, value: 0.35, fmt: function (v) { return Math.round(v * 100) + '%'; }, oninput: function (v) { F = v; draw(); } });
+  var sM = LT.range({ label: 'Accuracy when the item was seen', min: 0.5, max: 1, step: 0.02, value: 0.9, fmt: function (v) { return Math.round(v * 100) + '%'; }, oninput: function (v) { MEM = v; draw(); } });
+  body.appendChild(sF.el); body.appendChild(sM.el);
+  var chartHost = LT.h('div'); body.appendChild(chartHost);
+  var legendHost = LT.h('div'); body.appendChild(legendHost);
+  LT.legend(legendHost, [{ color: LT.C.red, label: 'Original benchmark' }, { color: LT.C.amber, label: 'Paraphrased version' }, { color: LT.C.green, label: 'Truly held-out set' }]);
+  var readout = LT.h('div', { class: 'small', style: { marginTop: '6px' } }); body.appendChild(readout);
+  var ch = LT.chart(chartHost, { h: 230, xr: [0, 1], yr: [55, 102], xlabel: 'Share of original items in the training set', ylabel: 'Reported accuracy %' });
+
+  function orig(f) { return (TRUE + f * MEM * (1 - TRUE)) * 100; }
+  function para(f) { return (TRUE + f * MEM * (1 - TRUE) * 0.25) * 100; }
+  function held() { return TRUE * 100; }
+  function draw() {
+    ch.clear();
+    ch.axes({ xticks: 5, yticks: 4, xfmt: function (v) { return Math.round(v * 100) + '%'; }, yfmt: function (v) { return v.toFixed(0); } });
+    var a = [], b = [], c = [];
+    for (var f = 0; f <= 1.0001; f += 0.02) {
+      a.push([f, orig(f)]); b.push([f, para(f)]); c.push([f, held()]);
+    }
+    ch.line(a, { color: LT.C.red, width: 2.4 });
+    ch.line(b, { color: LT.C.amber, width: 2.2 });
+    ch.line(c, { color: LT.C.green, width: 2, dash: [5, 4] });
+    ch.vline(F, { color: LT.C.cyan, width: 1.2, dash: [3, 3] });
+    ch.dot(F, orig(F), { color: LT.C.red, r: 4.5, ring: '#fff' });
+    ch.dot(F, para(F), { color: LT.C.amber, r: 4.5, ring: '#fff' });
+    ch.dot(F, held(), { color: LT.C.green, r: 4.5, ring: '#fff' });
+    readout.innerHTML = 'Current: reported <b style="color:var(--bad)">' + orig(F).toFixed(1) + '%</b>, after paraphrasing <b style="color:var(--warn)">' + para(F).toFixed(1) + '%</b>, truly held-out <b style="color:var(--ok)">' + held().toFixed(1) + '%</b>. ' +
+      'Inflation is about <b>' + (orig(F) - held()).toFixed(1) + '</b> percentage points; the <b>' + (orig(F) - para(F)).toFixed(1) + '</b> points knocked off by paraphrasing are the memorized component that “asking it a different way” can catch.';
+  }
+  ch.setRedraw(draw);
+});
+
+/* ============ w3 Arena’s style premium ============ */
+LT.widget('w3', function (root) {
+  var body = root.querySelector('.w-body');
+  var S = 0.6, VOTES = 2000;
+  var sS = LT.range({ label: 'Judge’s logit advantage s for “longer and more confident”', min: 0, max: 1.2, step: 0.05, value: 0.6, fmt: function (v) { return v.toFixed(2); }, oninput: function (v) { S = v; draw(); } });
+  body.appendChild(sS.el);
+  var chartHost = LT.h('div'); body.appendChild(chartHost);
+  var readout = LT.h('div', { class: 'small', style: { marginTop: '6px' } }); body.appendChild(readout);
+  var ch = LT.chart(chartHost, { h: 230, xr: [0, 1.2], yr: [0, 225], xlabel: 'Style advantage s (logit)', ylabel: 'Arena apparent Elo gap' });
+
+  function sig(x) { return 1 / (1 + Math.exp(-x)); }
+  function eloOf(w) { w = LT.clamp(w, 0.001, 0.999); return 400 * Math.log10(w / (1 - w)); }
+  function draw() {
+    var p = sig(S), rnd = LT.rng(20260705), wins = 0;
+    for (var i = 0; i < VOTES; i++) if (rnd() < p) wins++;
+    var w = wins / VOTES;
+    var se = Math.sqrt(w * (1 - w) / VOTES);
+    var elo = eloOf(w), lo = eloOf(w - 1.96 * se), hi = eloOf(w + 1.96 * se);
+    ch.clear();
+    ch.axes({ xticks: 6, yticks: 5, xfmt: function (v) { return v.toFixed(1); }, yfmt: function (v) { return v.toFixed(0); } });
+    ch.hline(0, { color: LT.C.green, width: 1.4, dash: [5, 4], label: 'true ability gap = 0' });
+    var pts = [];
+    for (var s = 0; s <= 1.2001; s += 0.04) pts.push([s, 400 * s / Math.LN10]);
+    ch.line(pts, { color: LT.C.blue, width: 2, dash: [4, 3] });
+    ch.line([[S, lo], [S, hi]], { color: LT.C.amber, width: 3 });
+    ch.dot(S, elo, { color: LT.C.amber, r: 5, ring: '#fff' });
+    ch.text(S, hi, '95% CI', { color: LT.C.amber, size: 11, dx: 5, dy: 2 });
+    readout.innerHTML = 'True ability: <b>A = B (0 Elo)</b>; but A’s response style has the edge, s = ' + S.toFixed(2) + ' ⇒ A’s win rate <b>' + (w * 100).toFixed(1) + '%</b> (2000 votes, ±' + (1.96 * se * 100).toFixed(1) + 'pp) ⇒ apparent Elo lead <b style="color:var(--hue)">+' + elo.toFixed(0) + '</b> (95% CI ' + lo.toFixed(0) + ' ~ ' + hi.toFixed(0) + ').';
+  }
+  ch.setRedraw(draw);
+});
+
+/* ============ w4 Evaluation-bundle picker ============ */
+LT.widget('w4', function (root) {
+  var body = root.querySelector('.w-body');
+  var METHODS = ['Public benchmark', 'Private golden set', 'LLM judge', 'Human blind eval', 'Online A/B'];
+  var CASES = [
+    { name: 'General assistant', w: [15, 35, 20, 10, 20], note: 'Open-ended experience matters most: the golden set covers real conversations, the LLM judge does large-scale regression, human blind eval calibrates the judge.' },
+    { name: 'Code generation', w: [20, 45, 10, 5, 20], note: 'Executable unit tests are the gold standard: put real repo tasks in the golden set and compare pass rates pairwise.' },
+    { name: 'Math reasoning', w: [25, 45, 10, 0, 20], note: 'Answers are verifiable: final-answer matching is most reliable; public hard benchmarks show the ceiling and guard against item leakage.' },
+    { name: 'Long-document RAG', w: [10, 45, 20, 5, 20], note: 'Retrieval quality is the first bottleneck: the golden set is stratified by question type, and the judge checks whether citations support the conclusion.' },
+    { name: 'Safety launch', w: [10, 30, 15, 25, 20], note: 'Look at attack and defense as a pair: report attack success rate and over-refusal rate together; human-review red-team samples, and keep the red-team set out of training.' }
+  ];
+  var cur = 0;
+  var seg = LT.seg(CASES.map(function (c) { return c.name; }), { onchange: function (v, i) { cur = i; show(); } });
+  body.appendChild(seg.el);
+  var host = LT.h('div', { style: { marginTop: '10px' } }); body.appendChild(host);
+  function show() {
+    var cs = CASES[cur];
+    host.innerHTML = '';
+    var hb = LT.h('div', { class: 'hbars' });
+    cs.w.forEach(function (val, i) {
+      hb.appendChild(LT.h('div', { class: 'hb' },
+        LT.h('span', null, METHODS[i]),
+        LT.h('i', { style: { width: val + '%' } }),
+        LT.h('b', null, val + '%')));
+    });
+    host.appendChild(hb);
+    host.appendChild(LT.h('p', { class: 'small', style: { margin: '8px 0 0' } }, cs.note));
+  }
+  show();
+});
+
+/* ============ Self-check ============ */
+LT.quiz('qm501', { questions: [
+  { q: 'Two models score 71% and 70% on the same 800-question test set — why can’t you simply declare the first one better?',
+    opts: ['Once a test set exceeds 500 questions it is meaningless', 'A 1-point difference may fall entirely within sampling error; you need a confidence interval or a paired test', 'If accuracy is used, no comparison is valid'],
+    a: 1,
+    why: 'At 800 questions near 70%, a single model’s standard error is about 1.6 points, and the standard error of the difference is larger; the 95% interval usually crosses 0. The right move is to report the interval and use a paired test on the same set (looking only at items where one is right and the other wrong) to raise sensitivity.' },
+  { q: 'After the test items are paraphrased (answers unchanged), a model’s score drops from 82% to 63% — what does this most likely indicate?',
+    opts: ['The model doesn’t understand synonyms, but the original score was real ability', 'A good part of the original score came from having seen the original or similar items — contamination caused the inflation', 'The paraphrased items are harder, so the drop has nothing to do with contamination'],
+    a: 1,
+    why: 'Paraphrasing keeps the ability requirement and only breaks surface memorization. If the drop is close to the gap between the true held-out set and the original items, the original high score came mainly from memory matching, not generalization.' },
+  { q: 'On Arena, A’s Elo is clearly above B’s, yet a human blind eval shows equal ability — what is the most likely reason?',
+    opts: ['The Elo formula was computed wrong', 'Voters favor longer, more confident, better-formatted answers, and that style premium got folded into the rating', 'B’s model has fewer parameters'],
+    a: 1,
+    why: 'Arena votes go to the response as presented. Length, format and a confident tone all raise the win rate, which is then converted into Elo. To separate ability from style you need blind eval, length control, or a style regression.' }
+]});
+</script>
+</body>
+</html>

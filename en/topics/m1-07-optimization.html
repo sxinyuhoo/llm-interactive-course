@@ -1,0 +1,377 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Optimization &amp; Stability · LLM Interactive Course</title>
+<script>try{if(localStorage.getItem('lt.theme')==='light')document.documentElement.dataset.theme='light'}catch(e){}</script>
+<link rel="stylesheet" href="../../assets/katex/katex.min.css">
+<link rel="stylesheet" href="../../assets/course.css">
+</head>
+<body data-topic="m1-07" data-module="1">
+<div class="lt-shell">
+  <aside class="lt-sidebar" id="lt-sidebar"></aside>
+  <div class="lt-sidebar-scrim" id="lt-scrim"></div>
+  <main class="lt-main">
+    <header class="lt-topbar" id="lt-topbar"></header>
+    <div class="lt-body">
+      <article class="lt-article" id="lt-article">
+
+        <div class="hero">
+          <div class="hero-band">
+            <div class="hero-kicker">Module 1 · LLM Training Pipeline · Lesson 07</div>
+            <h1>Optimization &amp; Stability</h1>
+            <div class="hero-sub">Drive a billion-parameter loss smoothly downhill over trillions of tokens — without blowing up, crawling, or wasting anything.</div>
+            <div class="hero-en">Optimization &amp; Stability · AdamW / LR schedule / precision / guardrails</div>
+          </div>
+          <div class="hero-body">
+            <div class="co co-intuition"><span class="co-tag">In a nutshell</span><p>The pre-training lesson wrote the optimizer as a single line. But making the loss both <b>keep falling</b> and <b>not crash</b> over months is a whole craft: give every parameter an adaptive step size, arrange a learning rate that warms up then slows down, drop numeric precision to just enough, and tie a few safety ropes around the whole thing.</p></div>
+            <div class="co co-note"><span class="co-tag">Prerequisites</span><p><a href="m1-06-pretraining.html">Pre-training</a> gave the \\( C\approx6ND \\) and “16 bytes/parameter” ledgers; this lesson opens up the optimizer inside those 16 bytes, and explains how it is tuned to stay stable.</p></div>
+            <div class="co co-analogy"><span class="co-tag">Think of it like</span><p>Driving down a mountain: SGD is a straight-line throttle that refuses to read the road; Adam <b>shifts gears automatically</b> by how steep each stretch is, paired with a speed dial that says “slow off the line, steady in the middle, brake at the stop” so you do not sail through the guardrail.</p></div>
+          </div>
+        </div>
+
+        <h2>Why not SGD: AdamW’s adaptive step size</h2>
+        <p>Plain SGD is hard to use here: the gradient scales of different parameters differ wildly, so one global learning rate is either too slow for some parameters or outright divergent for others. Adam gives every parameter its own step size, via two running averages: the first moment \\( m \\) (the mean of the gradient) and the second moment \\( v \\) (the mean of the squared gradient):</p>
+        \[ m_t=\beta_1 m_{t-1}+(1-\beta_1)g_t,\qquad v_t=\beta_2 v_{t-1}+(1-\beta_2)g_t^2 \]
+        <p>Then it normalizes by “momentum ÷ gradient RMS”, so parameters with large gradients actually take smaller steps:</p>
+        \[ \theta_t=\theta_{t-1}-\eta\left(\frac{\hat m_t}{\sqrt{\hat v_t}+\epsilon}+\lambda\theta_{t-1}\right) \]
+        <p>Reading it: \\( \hat m_t,\hat v_t \\) are estimates with bias correction — in the first few steps the moment and variance still run small, and the correction keeps the step size from being skewed by the first few batches.</p>
+        <div class="co co-math"><span class="co-tag">The math: that W</span><p>The only difference between Adam and <strong>AdamW (Adam with decoupled weight decay)</strong> is how the weight decay is added. The old approach folds \\( \lambda\theta \\) into the gradient, where it gets quietly rescaled by Adam’s \\( \sqrt{\hat v} \\) normalization; AdamW lifts it out as an independent “pull toward zero”. The common LLM settings: \\( \beta_1=0.9 \\), \\( \beta_2=0.95 \\) (lower than the default 0.999, because LLM gradients are noisier), \\( \lambda\approx0.1 \\).</p></div>
+        <p>More memory-efficient optimizers keep appearing (Lion, Shampoo, Muon, Adam-mini, and so on). <strong>Muon</strong> is the standout: for each weight matrix it orthogonalizes the momentum update with a few cheap steps, moving “a similar amount in every direction” rather than being dominated by a few leading directions; it stores only one momentum buffer, so its optimizer state is about half of Adam’s. Pruners, output layers and such still use AdamW. But to this day, <strong>AdamW remains the default for LLM training</strong>.</p>
+        <p>Why bother tuning \\( \beta_2 \\) down to 0.95 (instead of the default 0.999)? Because LLM gradients are noisy and drifting; if the second moment remembers too long (0.999 averages over roughly a thousand steps), it reacts too sluggishly to the gradient scale, whereas 0.95 lets it keep up and makes the step size more agile. Also, the peak learning rate is tuned down as models grow — too high is the most common cause of divergence, too low just burns compute for nothing.</p>
+
+        <h2>Racing on the loss surface: SGD / Momentum / Adam</h2>
+        <p>The difference between update rules is clearest on a surface you can see. The three optimizers below start from the same point and run on a “narrow canyon” loss surface — 50× steeper across than along, and gentle lengthwise. Each learning rate is tuned well; a single multiplier slider scales them all together, so you can watch who reaches the valley first and who is the first to blow up:</p>
+
+        <div class="widget" id="w1">
+          <div class="w-head"><span class="w-label">Interactive · Optimizer race</span><span class="w-note">Click “Start race” · drag the learning-rate multiplier · fixed seed, reproducible</span></div>
+          <div class="w-body"></div>
+          <div class="w-foot">How to read: <b>SGD bounces back and forth between the steep walls and crawls slowly along the valley</b>; Momentum overshoots but builds speed along the valley faster; Adam scales by each direction’s own gradient scale and heads almost straight for the valley. Turn the multiplier up, and the one with the biggest strides blows up first.</div>
+        </div>
+
+        <p>The logic behind these three trajectories explains exactly why LLMs default to Adam: on a real loss surface the gradient scales of different parameters can differ by several orders of magnitude, and Adam’s per-parameter normalization irons out that difference by nature.</p>
+
+        <h2>The optimizer’s memory bill</h2>
+        <p>Adam stores two statistics, \\( m \\) and \\( v \\), for every weight, plus one fp32 master weight under mixed precision. That gives a useful rule of thumb: full-parameter training is about <strong>16 bytes/parameter</strong> (bf16 weight 2 + bf16 gradient 2 + fp32 master weight 4 + momentum 4 + variance 4), roughly 8× the bf16 model itself — and that is before activations. Toggle below to see the difference between the two training modes:</p>
+
+        <div class="widget" id="w3">
+          <div class="w-head"><span class="w-label">Interactive · Memory makeup breakdown</span><span class="w-note">Drag model size · toggle full-parameter / LoRA</span></div>
+          <div class="w-body"></div>
+          <div class="w-foot">How to read: <b>the bulk of the bill is optimizer state (8 bytes/parameter)</b>, not the weights themselves. LoRA/PEFT freezes the vast majority of parameters and attaches optimizer state only to that small handful of new ones — saving exactly those 8 bytes.</div>
+        </div>
+
+        <h2>Learning-rate schedules: protect both ends</h2>
+        <p>The learning rate cannot stay constant throughout: at the start of training Adam’s \\( v \\) estimate is still unreliable (it has barely seen any gradients), and jumping straight to a full step size tends to diverge; at the end of training you need to “brake” near the valley floor, where a big step size just bounces around. So the standard recipe is <strong>a short warmup at the start and a decay at the end</strong>:</p>
+        <details class="reveal">
+          <summary>Take a guess: warmup — who is it actually warming up?</summary>
+          <p>It is not warming up the model, it is warming up the <strong>optimizer’s statistics</strong>. The first batch’s gradient is “blind men feeling an elephant”, and \\( v \\) has only a tiny sample, so its estimate is wildly off; use the peak learning rate now and a single step can shove the weights far away. A linear warmup ramps the learning rate from 0 up to the peak, and only once \\( m,v \\) have settled does it let go and run.</p>
+        </details>
+        <p>The shape of the final decay matters too: <strong>Cosine</strong> smoothly decays from the peak toward 0 — the long-time default, but it requires knowing the total step count in advance; <strong>WSD (warmup–stable–decay)</strong> warms up, holds a long constant phase, then decays only quickly at the tail — the benefit being that you can fork off a new run at any point of the constant phase (new data, new length) without committing to a fixed total step count, which is why it is growing in popularity. Build one yourself:</p>
+        <p>Which shape you pick depends on whether you can pin down the training duration in advance: Cosine needs the total step count up front to draw its curve; WSD’s constant phase gives you the freedom to “fork anytime, swap data, extend training”, at the cost of a steeper tail decay that leans more on that final push. Whichever you choose, the peak learning rate must be set together with the batch size and the total step count — they are one linked set of parameters.</p>
+
+        <div class="widget" id="w2">
+          <div class="w-head"><span class="w-label">Interactive · Learning-rate schedule editor</span><span class="w-note">Drag warmup and peak · switch the decay shape</span></div>
+          <div class="w-body"></div>
+          <div class="w-foot">How to read: <b>watch how the three phases of the curve fit together</b> — the warmup ramp (guards against early divergence), the main phase (where the real learning happens), and the tail decay (packing the loss down to the valley floor). A warmup that is too short spikes early; too long just burns steps.</div>
+        </div>
+
+        <p>Batch size and learning rate must be set together. There exists a <strong>critical batch size</strong>: past it, each extra sample brings less new gradient information, so the extra compute is wasted; the critical value grows as the loss falls, which is why many runs ramp the batch up early on. A larger batch makes gradients less noisy, allowing bigger strides — the rule of thumb for SGD is that the learning rate scales linearly with the batch, while Adam is closer to “scaling by the square root”.</p>
+
+        <h2>Precision: why bf16 became the default</h2>
+        <p>Using 32-bit floats throughout doubles memory and bandwidth. Mixed precision puts the compute-hungry matrix multiplications in 16 bits, while keeping an fp32 master weight for the optimizer to update. Which 16-bit format you pick matters a lot:</p>
+        <table class="tbl">
+          <tr><th>Format</th><th>Dynamic range</th><th>Precision</th><th>Notes</th></tr>
+          <tr><td>FP32</td><td>Wide</td><td>High</td><td>Master weights / optimizer accumulation</td></tr>
+          <tr><td>FP16</td><td>Narrow (prone to overflow)</td><td>More mantissa bits</td><td>Needs loss scaling to prevent underflow</td></tr>
+          <tr><td>BF16</td><td>Wide (= FP32 exponent bits)</td><td>Fewer mantissa bits</td><td>No loss scaling needed, the LLM default</td></tr>
+          <tr><td>FP8</td><td>Narrow</td><td>Very low</td><td>Hopper/Blackwell, per-tensor scaling, used in frontier training</td></tr>
+        </table>
+        <details class="reveal">
+          <summary>Take a guess: why is bf16 “more stable” than fp16 even though its precision is lower?</summary>
+          <p>Because stability does not come from the <strong>mantissa</strong>, but from the <strong>exponent (dynamic range)</strong>. bf16 keeps the same wide exponent field as FP32, so values almost never overflow/underflow; the bit of mantissa precision sacrificed is something gradients do not actually need. fp16’s exponent is narrow, so small gradients easily “flush to 0”, requiring <strong>loss scaling</strong> — multiply the loss up by some factor before backpropagation so small gradients do not underflow, then scale it back after.</p>
+        </details>
+        <div class="co co-warn"><span class="co-tag">Don’t conflate</span><p>This is about numeric precision <b>during training</b>. Compressing weights to int4/int8, i.e. <b>inference quantization</b>, is a different thing (see <a href="m4-05-quantization.html">Quantization &amp; Serving</a>).</p></div>
+
+        <h2>Stability guardrails and handling loss spikes</h2>
+        <p>After a few thousand steps, some bad data shard or numerical edge case can suddenly make the loss blow up — that is a <strong>loss spike</strong>. Guardrails exist so this does not wreck the whole run:</p>
+        <ul>
+          <li><strong>gradient clipping</strong>: cap the global gradient norm before each update (e.g. 1.0), so a single bad batch cannot fling the weights away. This is the first line of defense against spikes.</li>
+          <li><strong>initialization and residual scaling</strong>: tune the initial values, and multiply the residual branch’s output by \\( 1/\sqrt{2N} \\), so activations do not amplify layer by layer and a deep stack is bounded from step 0.</li>
+          <li><strong>Pre-Norm + RMSNorm</strong>: normalize each sublayer’s <b>input</b> (not its output), which is what keeps the residual stream stable — the other half of the architecture-level guardrail.</li>
+          <li><strong>QK-norm</strong>: if the attention logits \\( q\cdot k \\) grow unboundedly, the softmax saturates and training diverges; normalizing query/key before the dot product holds it down.</li>
+          <li><strong>z-loss</strong>: add a tiny penalty to the log of the output softmax’s normalizer (e.g. \\( 10^{-4}\log^2 Z \\)), preventing output logits from drifting to extremes — a common source of late-training instability.</li>
+        </ul>
+        <p>These guardrails do not fight alone: gradient clipping blocks sudden big updates, good initialization and normalization keep the residual stream from amplifying layer by layer, and QK-norm and z-loss clamp the two spots most prone to numerical blow-ups. The mature approach is “defense in depth” — any single layer on its own can fail in the worst case.</p>
+        <p>What if it really does blow up? Pick a course of action yourself:</p>
+
+        <div class="widget" id="w4">
+          <div class="w-head"><span class="w-label">Interactive · Loss-spike response drill</span><span class="w-note">Read the curve · pick a course of action</span></div>
+          <div class="w-body"></div>
+          <div class="w-foot">How to read: <b>the standard response to a spike is “don’t tough it out”</b> — roll back to the checkpoint before the spike and continue after skipping that bad data; or just skip this batch. Plowing through often carries the weights somewhere they never come back from.</div>
+        </div>
+
+        <h2>In production: scaling the step up to thousands of GPUs</h2>
+        <p>A single GPU cannot hold a frontier model, so the optimization step is spread across thousands of devices (the details of parallelism are in <a href="m1-06-pretraining.html">Pre-training</a>). Two things are directly relevant to this lesson:</p>
+        <p><strong>ZeRO / FSDP</strong> shards this lesson’s 16 bytes/parameter (optimizer state, gradients, weights) across the data-parallel replicas, so no single GPU has to carry all of it alone. Counting \\( \Psi \\) parameters, bf16 weights and gradients at 2 bytes each, and 12 bytes of fp32 optimizer state:</p>
+        <table class="tbl">
+          <tr><th>Stage</th><th>What is split</th><th>Per-GPU memory</th></tr>
+          <tr><td>Plain data parallelism</td><td>Nothing is split</td><td>\\( 16\Psi \\)</td></tr>
+          <tr><td>ZeRO-1</td><td>Optimizer state</td><td>\\( 4\Psi+12\Psi/N_d \\)</td></tr>
+          <tr><td>ZeRO-2</td><td>+ gradients</td><td>\\( 2\Psi+14\Psi/N_d \\)</td></tr>
+          <tr><td>ZeRO-3</td><td>+ weights themselves</td><td>\\( 16\Psi/N_d \\)</td></tr>
+        </table>
+        <div class="co co-prod"><span class="co-tag">In production</span><p>A production run watches four quantities as a <b>live stream</b>: gradient norm, loss, learning rate, tokens/sec. <b>A gradient norm creeping upward often foreshadows a spike; a loss lying flat and not moving is usually a broken data pipeline, not a learning problem.</b> Monitoring, like the optimizer, is part of training. As for how to “scale up” the step across many GPUs — gradient averaging is equivalent to one step on a very large global batch, so the bigger the global batch, the more you can scale the learning rate accordingly.</p></div>
+        <div class="co co-pitfall"><span class="co-tag">Common pitfall</span><p>μP (maximal update parameterization) is a more thorough approach: set the initialization and learning-rate scaling from theory, so hyperparameters tuned <b>on a small model</b> can move straight to a <b>very large model</b>. That lets you tune on cheap small runs and then scale up in one shot — what you save is not a few percentage points but the compute of an entire grid search.</p></div>
+
+        <div class="recap">
+          <h3>Key takeaways</h3>
+          <ul>
+            <li>AdamW: per-parameter adaptive step size (first + second moment) + decoupled weight decay; the common \\( \beta_1=0.9,\beta_2=0.95,\lambda\approx0.1 \\), still the LLM default.</li>
+            <li>On a narrow canyon: SGD bounces and crawls, Momentum overshoots but is faster, Adam heads straight for the valley — scale normalization is the key.</li>
+            <li>Memory rule of thumb: full-parameter ≈ 16 bytes/parameter (optimizer state takes 8); LoRA freezes the base and attaches optimizer state to only a small handful of new parameters.</li>
+            <li>Learning-rate schedule: short warmup (protects the optimizer statistics) + decay (packs down to the valley floor); Cosine needs the total step count up front, WSD can fork at any time.</li>
+            <li>Precision: bf16 is stable thanks to its wide exponent field, no loss scaling; fp16 needs loss scaling; FP8 is at the frontier.</li>
+            <li>Guardrails: gradient clipping, residual scaling, Pre-Norm/RMSNorm, QK-norm, z-loss; on a spike, roll back + skip the bad data, do not plow through.</li>
+          </ul>
+        </div>
+
+        <div class="quiz" id="q1">
+          <div class="w-head"><span class="w-label">Self-check · 3 questions</span></div>
+          <div class="w-body"></div>
+        </div>
+
+      </article>
+      <aside class="lt-toc" id="lt-toc"></aside>
+    </div>
+    <nav class="lt-pager" id="lt-pager"></nav>
+  </main>
+</div>
+<script src="../../assets/katex/katex.min.js"></script>
+<script src="../../assets/katex/auto-render.min.js"></script>
+<script src="../../assets/course.js"></script>
+<script>
+/* ============ w1 Optimizer race ============ */
+LT.widget('w1', function (root) {
+  var body = root.querySelector('.w-body');
+  var A = 100, B = 1, STEPS = 200, mul = 1, cur = 0, timer = null;
+  var BASE = { sgd: 0.015, mom: 0.0018, adam: 0.05 };
+  var xr0 = -1.25, xr1 = 1.25, yo0 = -0.35, yo1 = 1.25;
+  function loss(w) { return 0.5 * (A * w[0] * w[0] + B * w[1] * w[1]); }
+  function grad(w) { return [A * w[0], B * w[1]]; }
+  function sim(kind, lr) {
+    var w = [1, 1], m = [0, 0], v = [0, 0], t = 0, i, path = [];
+    for (i = 0; i <= STEPS; i++) {
+      path.push([w[0], w[1], loss(w)]);
+      var g = grad(w);
+      if (kind === 'sgd') { w = [w[0] - lr * g[0], w[1] - lr * g[1]]; }
+      else if (kind === 'mom') { m = [0.9 * m[0] + g[0], 0.9 * m[1] + g[1]]; w = [w[0] - lr * m[0], w[1] - lr * m[1]]; }
+      else {
+        t++;
+        m = [0.9 * m[0] + 0.1 * g[0], 0.9 * m[1] + 0.1 * g[1]];
+        v = [0.999 * v[0] + 0.001 * g[0] * g[0], 0.999 * v[1] + 0.001 * g[1] * g[1]];
+        var mh = [m[0] / (1 - Math.pow(0.9, t)), m[1] / (1 - Math.pow(0.9, t))];
+        var vh = [v[0] / (1 - Math.pow(0.999, t)), v[1] / (1 - Math.pow(0.999, t))];
+        w = [w[0] - lr * mh[0] / (Math.sqrt(vh[0]) + 1e-8), w[1] - lr * mh[1] / (Math.sqrt(vh[1]) + 1e-8)];
+      }
+    }
+    var reach = null;
+    for (i = 0; i <= STEPS; i++) { if (path[i][2] < 0.02) { reach = i; break; } }
+    return { path: path, reach: reach };
+  }
+  var host = LT.h('div'); body.appendChild(host);
+  var ctl = LT.h('div', { class: 'flexrow', style: { margin: '8px 0' } });
+  var playBtn = LT.btn('▶ Start race', togglePlay, { kind: 'primary' }); ctl.appendChild(playBtn);
+  var resetBtn = LT.btn('↺ Reset', function () { cur = 0; draw(); }); ctl.appendChild(resetBtn);
+  body.appendChild(ctl);
+  var sMul = LT.range({ label: 'Learning-rate multiplier', min: 0.5, max: 3, step: 0.1, value: 1, fmt: function (v) { return '×' + v.toFixed(1); }, oninput: function (v) { mul = v; cur = 0; draw(); } });
+  body.appendChild(sMul.el);
+  var readout = LT.h('div', { class: 'small', style: { marginTop: '8px' } }); body.appendChild(readout);
+  var ch = LT.chart(host, { h: 300, xr: [xr0, xr1], yr: [yo0, yo1], xlabel: 'w₁ (steep)', ylabel: 'w₂ (flat)' });
+  var sims;
+  function recompute() {
+    sims = { sgd: sim('sgd', BASE.sgd * mul), mom: sim('mom', BASE.mom * mul), adam: sim('adam', BASE.adam * mul) };
+  }
+  function heat() {
+    var cvs = ch.ctx, gx = 44, gy = 30, i, j;
+    var lo = Math.log(0.3), hi = Math.log(60);
+    for (i = 0; i < gx; i++) for (j = 0; j < gy; j++) {
+      var x0 = xr0 + (xr1 - xr0) * i / gx, x1 = xr0 + (xr1 - xr0) * (i + 1) / gx;
+      var ya = yo0 + (yo1 - yo0) * j / gy, yb = yo0 + (yo1 - yo0) * (j + 1) / gy;
+      var L = Math.log(loss([(x0 + x1) / 2, (ya + yb) / 2]) + 1e-3);
+      var a = Math.max(0, Math.min(1, (L - lo) / (hi - lo))) * 0.45;
+      cvs.fillStyle = 'rgba(139,147,255,' + a.toFixed(3) + ')';
+      var px = ch.X(x0), py = ch.Y(yb);
+      cvs.fillRect(px, py, ch.X(x1) - px + 1, ch.Y(ya) - py + 1);
+    }
+  }
+  function pathTrace(s, color) {
+    var pts = [], i;
+    for (i = 0; i <= cur; i++) pts.push([s.path[i][0], s.path[i][1]]);
+    ch.line(pts, { color: color, width: 1, alpha: 0.35 });
+    ch.dot(s.path[cur][0], s.path[cur][1], { color: color, r: 5, ring: '#fff' });
+  }
+  function draw() {
+    ch.clear(); heat(); ch.axes({ xticks: 4, yticks: 4 });
+    ch.dot(1, 1, { color: LT.C.slate, r: 4, ring: '#fff' });
+    ch.dot(0, 0, { color: LT.C.green, r: 4, ring: '#fff' });
+    ch.text(-1.05, -0.18, '○ start   × minimum', { color: LT.C.slate, size: 11 });
+    ch.dot(0, 0, { color: LT.C.green, r: 2 });
+    pathTrace(sims.sgd, LT.C.slate);
+    pathTrace(sims.mom, LT.C.amber);
+    pathTrace(sims.adam, LT.C.blue);
+    var f = { sgd: sims.sgd.path[cur][2], mom: sims.mom.path[cur][2], adam: sims.adam.path[cur][2] };
+    readout.innerHTML = 'Step ' + cur + ' / ' + STEPS + ' ｜ loss above minimum: ' +
+      '<b style="color:' + LT.C.slate + '">SGD ' + f.sgd.toFixed(3) + '</b> · ' +
+      '<b style="color:' + LT.C.amber + '">Momentum ' + f.mom.toFixed(3) + '</b> · ' +
+      '<b style="color:' + LT.C.blue + '">Adam ' + f.adam.toFixed(3) + '</b><br>' +
+      'Steps to reach “loss < 0.02”: SGD ' + (sims.sgd.reach == null ? 'not reached' : sims.sgd.reach) +
+      ' · Momentum ' + (sims.mom.reach == null ? 'not reached' : sims.mom.reach) +
+      ' · Adam ' + (sims.adam.reach == null ? 'not reached' : sims.adam.reach) + '.';
+  }
+  function togglePlay() {
+    if (timer) { clearInterval(timer); timer = null; playBtn.textContent = '▶ Resume'; return; }
+    if (cur >= STEPS) cur = 0;
+    playBtn.textContent = '⏸ Pause';
+    timer = setInterval(function () { cur++; if (cur >= STEPS) { cur = STEPS; clearInterval(timer); timer = null; playBtn.textContent = '▶ Replay'; } draw(); }, 35);
+  }
+  recompute();
+  ch.setRedraw(function () { recompute(); draw(); });
+});
+
+/* ============ w2 Learning-rate schedule editor ============ */
+LT.widget('w2', function (root) {
+  var body = root.querySelector('.w-body');
+  var warm = 0.06, lrExp = -4, shape = 0; // 0 cosine 1 linear 2 wsd
+  var seg = LT.seg(['Cosine', 'Linear', 'WSD'], { onchange: function (v, i) { shape = i; draw(); } });
+  body.appendChild(seg.el);
+  var sW = LT.range({ label: 'warmup fraction', min: 0, max: 0.3, step: 0.01, value: 0.06, fmt: function (v) { return (v * 100).toFixed(0) + '%'; }, oninput: function (v) { warm = v; draw(); } });
+  var sL = LT.range({ label: 'Peak learning rate log₁₀', min: -5, max: -3, step: 0.05, value: -4, fmt: function (v) { return '10^' + v.toFixed(2); }, oninput: function (v) { lrExp = v; draw(); } });
+  body.appendChild(sW.el); body.appendChild(sL.el);
+  var host = LT.h('div', { style: { marginTop: '8px' } }); body.appendChild(host);
+  var readout = LT.h('div', { class: 'small', style: { marginTop: '8px' } }); body.appendChild(readout);
+  var ch = LT.chart(host, { h: 230, xr: [0, 1], yr: [0, 1.05], xlabel: 'Training progress', ylabel: 'LR ÷ peak' });
+  function lrCurve(p) {
+    if (warm > 0 && p < warm) return p / warm;
+    var q = warm >= 1 ? 0 : (p - warm) / (1 - warm);
+    if (q > 1) q = 1;
+    if (shape === 0) return 0.5 * (1 + Math.cos(Math.PI * q));
+    if (shape === 1) return 1 - q;
+    return q < 0.85 ? 1 : (1 - (q - 0.85) / 0.15);
+  }
+  function draw() {
+    ch.clear(); ch.axes({ xticks: 5, yticks: 4, xfmt: function (v) { return (v * 100).toFixed(0) + '%'; }, yfmt: function (v) { return v.toFixed(2); } });
+    if (warm > 0) ch.bars([{ x0: 0, x1: warm, v: 1.02, color: LT.C.slate, alpha: 0.12 }]);
+    var pts = [], i;
+    for (i = 0; i <= 1.0001; i += 0.01) pts.push([i, lrCurve(i)]);
+    ch.line(pts, { color: LT.C.blue, width: 2.6 });
+    var peak = Math.pow(10, lrExp);
+    readout.innerHTML = 'Peak learning rate ≈ <b style="color:var(--hue)">' + peak.toExponential(1) + '</b> (the absolute value throughout); ' +
+      'warmup phase ' + (warm * 100).toFixed(0) + '% · shape: ' + ['Cosine', 'Linear', 'WSD'][shape] +
+      '.' + (warm === 0 ? '<b style="color:var(--bad)">no warmup — prone to early spikes/divergence</b>' :
+        (warm < 0.02 ? 'warmup is short, early training is still risky.' : 'warmup length is reasonable.'));
+  }
+  ch.setRedraw(draw);
+});
+
+/* ============ w3 Memory makeup breakdown ============ */
+LT.widget('w3', function (root) {
+  var body = root.querySelector('.w-body');
+  var NB = 7, mode = 1; // 1 full, 0 lora
+  var seg = LT.seg(['Full fine-tuning', 'LoRA / PEFT'], { value: 1, onchange: function (v, i) { mode = (i === 0) ? 1 : 0; draw(); } });
+  body.appendChild(seg.el);
+  var s = LT.range({ label: 'Model size (billions of params)', min: 1, max: 70, step: 1, value: 7, fmt: function (v) { return v + ' B'; }, oninput: function (v) { NB = v; draw(); } });
+  body.appendChild(s.el);
+  var host = LT.h('div', { style: { marginTop: '8px' } }); body.appendChild(host);
+  var readout = LT.h('div', { class: 'small', style: { marginTop: '8px' } }); body.appendChild(readout);
+  function draw() {
+    host.innerHTML = '';
+    var hb = LT.h('div', { class: 'hbars' });
+    if (mode) {
+      var full = 16 * NB;
+      [{ k: 'bf16 weights', v: 2 }, { k: 'bf16 gradients', v: 2 }, { k: 'Adam momentum', v: 4 }, { k: 'Adam variance', v: 4 }, { k: 'fp32 master weights', v: 4 }].forEach(function (it) {
+        hb.appendChild(LT.h('div', { class: 'hb' }, LT.h('span', { class: 'small' }, it.k),
+          LT.h('i', { style: { width: (it.v / full * 100).toFixed(1) + '%' } }), LT.h('b', null, (it.v * NB).toFixed(1) + ' GB')));
+      });
+      host.appendChild(hb);
+      readout.innerHTML = 'Full fine-tuning training state ≈ <b style="color:var(--hue)">' + full.toFixed(0) + ' GB</b> (excluding activations, about 8× the bf16 model).';
+    } else {
+      var base = 2 * NB, adp = 0.005 * 16 * NB, tot = base + adp;
+      [{ k: 'Frozen base (bf16, read-only)', v: base }, { k: 'Trainable adapters + their optimizer state (~0.5%)', v: adp }].forEach(function (it) {
+        hb.appendChild(LT.h('div', { class: 'hb' }, LT.h('span', { class: 'small' }, it.k),
+          LT.h('i', { style: { width: (it.v / tot * 100).toFixed(1) + '%' } }), LT.h('b', null, it.v.toFixed(2) + ' GB')));
+      });
+      host.appendChild(hb);
+      readout.innerHTML = 'LoRA training state ≈ <b style="color:var(--hue)">' + tot.toFixed(1) + ' GB</b>; ' +
+        'compared to ' + (16 * NB).toFixed(0) + ' GB for full fine-tuning, saving about <b>' + Math.round((1 - tot / (16 * NB)) * 100) + '%</b> — what you save is exactly that 8 bytes/parameter of optimizer state.';
+    }
+  }
+  draw();
+});
+
+/* ============ w4 Loss-spike response drill ============ */
+LT.widget('w4', function (root) {
+  var body = root.querySelector('.w-body');
+  var rnd = LT.rng(20260707);
+  var host = LT.h('div'); body.appendChild(host);
+  var ch = LT.chart(host, { h: 210, xr: [0, 1], yr: [1.4, 3.6], xlabel: 'Training step (normalized)', ylabel: 'loss' });
+  function series() {
+    var pts = [], i, spike = 62;
+    for (i = 0; i <= 100; i++) {
+      var base = 2.9 - 1.4 * (i / 100); // steady decline
+      var noise = LT.gauss(rnd) * 0.02;
+      var v = base + noise;
+      if (i >= spike && i <= spike + 3) v += [0, 0.5, 0.9, 0.4][i - spike];
+      pts.push([i / 100, v]);
+    }
+    return pts;
+  }
+  var data = series();
+  ch.setRedraw(function () {
+    ch.clear(); ch.axes({ xticks: 5, yticks: 5, xfmt: function (v) { return (v * 100).toFixed(0) + '%'; }, yfmt: function (v) { return v.toFixed(1); } });
+    ch.vline(0.62, { dash: [3, 3], color: LT.C.red, label: 'spike' });
+    ch.line(data, { color: LT.C.blue, width: 2 });
+  });
+  var opts = [
+    { t: 'Do nothing; the loss will come back down on its own', ok: false, why: 'Most spikes do come back down on their own, but the peak here has already nudged the weights off track; if another bad batch follows close behind, it can drag the whole run down. Betting on luck is not a response.' },
+    { t: 'Roll back to the checkpoint before the spike, skip the bad data, then continue', ok: true, why: 'This is the standard response: roll back to the last healthy snapshot and, after skipping the stretch that triggered the spike (bad shard/bad batch), resume from there. It preserves the earlier training and steers around the bad point — together with gradient clipping it usually recovers in one go.' },
+    { t: 'Raise the learning rate and “power past” the bad point with faster strides', ok: false, why: 'Raising the learning rate during a spike is like flooring the gas at the edge of a cliff — it only pushes the weights further out, and is the choice most likely to scrap the run entirely.' }
+  ];
+  var box = LT.h('div', { style: { marginTop: '10px' } });
+  options();
+  function options() {
+    box.innerHTML = '';
+    var wrap = LT.h('div', { class: 'flexrow', style: { flexWrap: 'wrap' } });
+    opts.forEach(function (o) {
+      var b = LT.btn(o.t, function () { reveal(o); }, { sm: true });
+      wrap.appendChild(b);
+    });
+    box.appendChild(wrap);
+    body.appendChild(box);
+  }
+  function reveal(o) {
+    var old = box.querySelector('.ws-note'); if (old) old.remove();
+    var n = LT.h('p', { class: 'ws-note small', style: { marginTop: '8px', color: o.ok ? 'var(--ok)' : 'var(--bad)' } },
+      (o.ok ? '✓ Correct response: ' : '✗ Not quite: ') + o.why);
+    box.appendChild(n);
+  }
+});
+
+/* ============ Self-check ============ */
+LT.quiz('q1', { questions: [
+  { q: 'Why is a warmup segment required at the start of training?',
+    opts: ['To warm up the GPU', 'Because Adam’s second moment \\( v \\) has too few samples in the first steps and is unreliable, so a full learning rate easily diverges', 'To make the loss look nice and smooth'],
+    a: 1,
+    why: 'What warmup protects is the optimizer statistics: at first \\( v \\) has seen only a tiny number of gradients and its estimate is wildly off; using the peak learning rate now can push the weights far in one step. Ramp the learning rate up linearly and only let go once \\( m,v \\) have settled, and early divergence is dodged.' },
+  { q: 'bf16 has lower mantissa precision than fp16, so why did it become the default for LLM training?',
+    opts: ['It computes faster', 'It keeps FP32’s exponent bits (a wide dynamic range), so values almost never overflow/underflow and no loss scaling is needed', 'Its mantissa is actually higher'],
+    a: 1,
+    why: 'Stability comes mainly from dynamic range, not the mantissa. bf16’s exponent field is as wide as FP32’s, so it can represent a very wide range of magnitudes and small gradients do not flush to 0, which removes the need for loss scaling; the bit of mantissa precision sacrificed is something gradients do not need.' },
+  { q: 'A loss spike hits mid-training — what is the safest response?',
+    opts: ['Raise the learning rate and push through', 'Ignore it and do nothing', 'Roll back to the checkpoint before the spike and continue after skipping the bad data (or just skip this batch)'],
+    a: 2,
+    why: 'A spike is usually caused by a bad data shard or a numerical edge case. The standard response is to roll back to a healthy snapshot and resume after skipping the bad data, which preserves the earlier training and steers around the bad point; raising the learning rate is like flooring the gas at a cliff’s edge and is the most likely way to scrap the entire run.' }
+]});
+</script>
+</body>
+</html>

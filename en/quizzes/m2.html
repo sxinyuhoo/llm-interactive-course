@@ -1,0 +1,125 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Module 2 Quiz: RL Foundations · LLM Interactive Course</title>
+<script>try{if(localStorage.getItem('lt.theme')==='light')document.documentElement.dataset.theme='light'}catch(e){}</script>
+<link rel="stylesheet" href="../../assets/katex/katex.min.css">
+<link rel="stylesheet" href="../../assets/course.css">
+</head>
+<body data-quiz="quiz-m2" data-module="2">
+<div class="lt-shell">
+  <aside class="lt-sidebar" id="lt-sidebar"></aside>
+  <div class="lt-sidebar-scrim" id="lt-scrim"></div>
+  <main class="lt-main">
+    <header class="lt-topbar" id="lt-topbar"></header>
+    <div class="lt-body">
+      <article class="lt-article" id="lt-article">
+
+        <div class="hero">
+          <div class="hero-band">
+            <div class="hero-kicker">Module 2 · RL Foundations · Module quiz</div>
+            <h1>Module 2 Quiz: RL Foundations</h1>
+            <div class="hero-sub">15 questions to check whether you can really derive an algorithm out of “evaluative feedback”, rather than just remember the terms.</div>
+            <div class="hero-en">Module 2 Quiz · RL Foundations · 15 questions in two parts</div>
+          </div>
+          <div class="hero-body">
+            <div class="co co-intuition"><span class="co-tag">How to use</span><p>Two parts of 7–8 questions each; the explanation appears right after you answer. For wrong answers, do not just memorize the answer — use the “reviewing your misses” section at the end to go back to the matching topic page and reread that subsection.</p></div>
+            <div class="co co-note"><span class="co-tag">Coverage</span><p>The difference between RL and supervised learning, MDPs and the Markov property, discounting and the Bellman equation, regret and UCB, Q-learning and TD, SARSA, policy gradients and baselines, importance sampling, entropy regularization, and the RLHF mapping.</p></div>
+            <div class="co co-analogy"><span class="co-tag">Suggestion</span><p>Do it once without looking at your notes, then take the wrong answers back to the source. The quiz’s value is not the score but “which step you could not derive” — that is exactly where your understanding broke.</p></div>
+          </div>
+        </div>
+
+        <h2>Part 1: Concepts and the MDP (7 questions)</h2>
+        <p>This part tests “how the problem is written down”. If the five-tuple, the Markov property, and the value function are shaky foundations, the algorithms that follow only become formula recitation.</p>
+
+        <div class="quiz" id="q1">
+          <div class="w-head"><span class="w-label">Quiz · Part 1 · 7 questions</span></div>
+          <div class="w-body"></div>
+        </div>
+
+        <h2>Part 2: Algorithms and training (8 questions)</h2>
+        <p>This part tests “how the problem is solved”: exploration, Q-learning, the policy gradient, and how they land in an LLM’s RLHF.</p>
+
+        <div class="quiz" id="q2">
+          <div class="w-head"><span class="w-label">Quiz · Part 2 · 8 questions</span></div>
+          <div class="w-body"></div>
+        </div>
+
+        <h2>Reviewing your misses: go back to the source by question number</h2>
+        <p>After checking your answers, use this table to return to the matching subsection. Do not just reread the explanation — the explanation is the conclusion; the derivation in the source is the piece you are actually missing.</p>
+        <table class="tbl">
+          <tr><th>Question</th><th>Review page</th><th>What to reread</th></tr>
+          <tr><td>Q1–Q2</td><td><a href="../topics/m2-01-rl.html">“Reinforcement Learning Overview”</a></td><td>evaluative vs instructive feedback; sparse, delayed, noisy; credit assignment</td></tr>
+          <tr><td>Q3–Q7</td><td><a href="../topics/m2-02-mdp.html">“MDP”</a></td><td>the five-tuple; the Markov property; γ and the effective horizon; V/Q; Bellman backup and value iteration</td></tr>
+          <tr><td>Q8</td><td><a href="../topics/m2-03-explore.html">“Exploration vs Exploitation”</a></td><td>the definition of regret; UCB’s “optimism in the face of uncertainty”; why a fixed ε gives linear regret</td></tr>
+          <tr><td>Q9–Q10</td><td><a href="../topics/m2-04-qlearn.html">“Q-Learning”</a></td><td>the TD target and the TD error; bootstrapping; how off-policy differs from SARSA</td></tr>
+          <tr><td>Q11–Q14</td><td><a href="../topics/m2-05-pg.html">“Policy Gradient”</a></td><td>the log trick; why the baseline is unbiased; the variance of importance sampling; the entropy-regularization trade-off</td></tr>
+          <tr><td>Q15</td><td><a href="../topics/m2-01-rl.html">“Reinforcement Learning Overview”</a> §5</td><td>token = action, prompt + prefix = state, a whole answer = trajectory, the end-of-answer score = reward</td></tr>
+        </table>
+
+        <div class="recap">
+          <h3>A review checklist</h3>
+          <ul>
+            <li>1–2 wrong: reread the matching subsection and confirm whether it was “mixed-up terms” or “a broken derivation”.</li>
+            <li>3–5 wrong: write the MDP five-tuple from memory once, then fill it in with an example of your own.</li>
+            <li>6 or more wrong: do not rush to the next module. Go back to Lesson 14’s grid experiment and run value iteration by hand once; that is more useful than reading the formula three times.</li>
+            <li>Whatever the score: only when you can explain in your own words “why subtracting a baseline introduces no bias” have you really passed the policy-gradient gate.</li>
+          </ul>
+        </div>
+
+      </article>
+      <aside class="lt-toc" id="lt-toc"></aside>
+    </div>
+    <nav class="lt-pager" id="lt-pager"></nav>
+  </main>
+</div>
+<script src="../../assets/katex/katex.min.js"></script>
+<script src="../../assets/katex/auto-render.min.js"></script>
+<script src="../../assets/course.js"></script>
+<script>
+/* ============ Part 1 ============ */
+LT.quiz('q1', {
+  questions: [
+    { q: 'What is the most fundamental difference in feedback between reinforcement learning and supervised learning?', opts: ['RL always has fewer samples', 'supervised learning gives instructive feedback on “what to output”, RL gives only evaluative feedback on “how good this was”', 'RL has no loss function'], a: 1,
+        why: 'Instructive feedback hands over the target output directly, and the loss can point the way dimension by dimension; evaluative feedback is a single scalar, and the model must infer for itself which actions earned the score. Sample count and whether there is a loss function are not the essential differences.' },
+    { q: 'A 500-word answer earns a score only at the end. What difficulty does this first create?', opts: ['not enough GPU memory', 'credit assignment: you do not know which of the hundreds of tokens is responsible for this score', 'the reward must be negative'], a: 1,
+        why: 'The reward is sparse and delayed, and there is no direct label linking the final score to each intermediate action. An even split, a discount, and the advantage function are all different “credit-splitting” assumptions; this is also the reason process reward models exist.' },
+    { q: 'Which of the following<strong>is not part of</strong> the MDP five-tuple?', opts: ['State set \\( S \\)', 'Transition probability \\( P(s\'\\mid s,a) \\)', 'Policy \\( \\pi(a\\mid s) \\)', 'Discount factor \\( \\gamma \\)'], a: 2,
+      why: 'The five-tuple is \\( (S,A,P,R,\\gamma) \\): state, action, transition, reward, discount. The policy is “the solution to be found”, not part of the problem definition — the same MDP can have different policies.' },
+    { q: 'What is the exact meaning of “the Markov property”?', opts: ['the environment is always deterministic', 'given the current state, history provides no extra information about the future', 'the reward depends only on the current action'], a: 1,
+      why: 'The Markov property is an assumption about the state representation: \\( P(s_{t+1}\\mid s_t,a_t) \\) already contains all the information needed to predict the future. It lets the value function depend only on the state, so the Bellman equation can recurse. The environment can still be stochastic.' },
+    { q: 'What is the most direct effect of moving the discount factor from 0.9 to 0.99?', opts: ['the effective horizon lengthens and value iteration converges slower', 'the effective horizon shortens and convergence speeds up', 'the action space grows'], a: 0,
+      why: 'The effective horizon is about \\( 1/(1-\\gamma) \\): 0.9 is about 10 steps, 0.99 about 100. The Bellman operator’s contraction rate is exactly γ, so the closer γ is to 1, the more slowly each round shrinks the error and the more rounds convergence needs.' },
+    { q: '\\( Q(s,a) \\) vs \\( V(s) \\)  — what is the difference?', opts: ['Q is used only for continuous actions', 'Q is the expected return of “do action a first, then follow the policy”; V is the expected return of “follow the policy directly”', 'V is always greater than Q'], a: 1,
+      why: 'Q carries one extra condition, “which action to pick first”, so it can directly compare the merits of different actions in the same state; V is the result of averaging the actions under the policy. The relation between them is \\( V(s)=\\sum_a\\pi(a\\mid s)Q(s,a) \\).' },
+    { q: 'What does one round of “synchronous backup” in value iteration actually do?', opts: ['it updates only the single cell at the start', 'it computes every state’s Q over all actions from the current V, takes the max as that state’s new V, and swaps them all in together once everything is computed', 'it picks a random state and changes it to the reward value'], a: 1,
+      why: 'Synchronous updating requires computing all states’ new values from the same old V, so that “cells computed earlier” do not affect “cells computed later”. This is exactly the Bellman optimality backup \\( V_{k+1}(s)=\\max_a\\sum_{s\'}P(s\'\\mid s,a)[R+\\gamma V_k(s\')] \\).' }
+  ]
+});
+
+/* ============ Part 2 ============ */
+LT.quiz('q2', {
+  questions: [
+    { q: 'UCB picks the action with the largest “mean + confidence radius”. What does this plus sign embody?', opts: ['a computational simplification', 'optimism in the face of uncertainty: an action with few samples may be undervalued, so it deserves another chance', 'a penalty on poor actions'], a: 1,
+        why: 'The upper bound represents “how good this action might be”. Taking the largest upper bound means prioritizing actions that are “uncertain but possibly better”. A minus sign would penalize uncertain actions and exploration would vanish.' },
+    { q: 'Q-learning’s update target \\( r+\\gamma\\max_{a\'}Q(s\',a\') \\) — the term in the brackets, \\( \\text{target}-Q(s,a) \\) — what is it called?', opts: ['Return', 'TD error \\( \\delta \\)', 'Advantage'], a: 1,
+        why: 'It is the temporal difference error: the actually observed “one-step reward + next-state estimate” minus the previous prediction. A positive δ means better than expected, a negative one worse; α decides how fast the estimate moves toward the target.' },
+    { q: 'What property difference results from the target difference between Q-learning and SARSA?', opts: ['Q-learning is on-policy, SARSA is off-policy', 'Q-learning uses a max and learns the optimal policy (off-policy); SARSA uses the actual next action and learns the behaviour policy with exploration noise (on-policy)', 'the two are entirely equivalent'], a: 1,
+        why: 'Q-learning’s target assumes the next step picks the best action, which can differ from the behaviour policy that produced the data, so it is off-policy; SARSA’s target uses the a′ the behaviour policy actually chooses, so the target and behaviour agree, making it on-policy, and it folds the exploration risk into the value.' },
+    { q: 'What does the log trick in the policy gradient essentially do?', opts: ['it makes the reward differentiable', 'it rewrites “the gradient of the trajectory probability” as “probability × the gradient of the log probability”, so it can be estimated by a sampling average', 'it adjusts the learning rate automatically'], a: 1,
+      why: 'It is the identity \\( \\nabla P=P\\nabla\\log P \\). The reward is still not differentiable, but it no longer needs to be differentiated; as long as you can compute the log-probability of the chosen action, you can build a gradient estimate weighted by the return/advantage.' },
+    { q: 'Subtracting a state-only baseline \\( b(s) \\) — why does it not introduce bias? ', opts: ['because b(s) is small', 'because \\( \\mathbb{E}_{a\\sim\\pi}[\\nabla\\log\\pi(a\\mid s)]=0 \\), the subtracted term has zero expectation', 'because the baseline equals the return'], a: 1,
+      why: '\\( \\sum_a\\pi(a\\mid s)=1 \\) differentiates to 0 with respect to the parameters, so \\( \\mathbb{E}[\\nabla\\log\\pi]=0 \\). Subtracting b(s) changes only each term’s magnitude, not the mean; it lowers the variance and makes “how much better than average” the real learning signal.' },
+    { q: 'Importance sampling estimates the new policy’s gradient from old-policy data — what is the biggest risk?', opts: ['the mean is always biased', 'the ratio \\( \\pi/\\mu \\) — its variance grows fast as the policies diverge, and a few samples may dominate the estimate', 'it works only for discrete actions'], a: 1,
+      why: 'The identity is unbiased by itself, but the weight \\( \\pi/\\mu \\) can take on huge values once the policies diverge, blowing up the estimate’s variance. PPO’s clip, the KL constraint, and limiting the number of update rounds all control this ratio.' },
+    { q: 'The entropy term \\( +\\beta\\mathcal{H}(\\pi) \\) — what is its main effect?', opts: ['it makes the reward larger', 'it prevents the policy from locking onto a few actions too early and keeps exploration and diversity; too large a β and it is not decisive enough', 'it guarantees the gradient is zero'], a: 1,
+        why: 'Entropy measures how spread out the action distribution is. Adding an entropy bonus suppresses “winner takes all”, letting the policy keep several possibilities early on and preventing one lucky sample from permanently killing the probabilities. But too large a β keeps the policy near-uniform and the expected return will not rise.' },
+    { q: 'Building an LLM’s RLHF as an MDP, which correspondence below is correct?', opts: ['state = the next token, action = the prompt', 'state = prompt + generated prefix, action = the next token, and the reward is usually given when the answer ends', 'state = the reward score, action = the whole answer'], a: 1,
+        why: 'The state must contain all the information needed for the decision, i.e. the prompt plus the generated prefix; the action is the next token; a whole answer is the trajectory; the reward model scores at the end (often minus a per-token KL). Precisely because token sampling is not differentiable, RLHF must use the policy gradient.' }
+  ]
+});
+</script>
+</body>
+</html>

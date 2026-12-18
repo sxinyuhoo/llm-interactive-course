@@ -1,0 +1,270 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Reasoning Model Training · LLM Interactive Course</title>
+<script>try{if(localStorage.getItem('lt.theme')==='light')document.documentElement.dataset.theme='light'}catch(e){}</script>
+<link rel="stylesheet" href="../../assets/katex/katex.min.css">
+<link rel="stylesheet" href="../../assets/course.css">
+</head>
+<body data-topic="m4-02" data-module="4">
+<div class="lt-shell">
+  <aside class="lt-sidebar" id="lt-sidebar"></aside>
+  <div class="lt-sidebar-scrim" id="lt-scrim"></div>
+  <main class="lt-main">
+    <header class="lt-topbar" id="lt-topbar"></header>
+    <div class="lt-body">
+      <article class="lt-article" id="lt-article">
+
+        <div class="hero">
+          <div class="hero-band">
+            <div class="hero-kicker">Module 4 · Reasoning &amp; Inference · Lesson 28</div>
+            <h1>Reasoning Model Training</h1>
+            <div class="hero-sub">Rather than forcing the model to blurt out an answer in one step, give it scratch paper and reward only whether it finally gets the problem right.</div>
+            <div class="hero-en">Reasoning Model Training · Long chains of thought, RLVR &amp; test-time compute</div>
+          </div>
+          <div class="hero-body">
+            <div class="co co-intuition"><span class="co-tag">In a nutshell</span><p>An ordinary model blurts it out; a reasoning model works it out on scratch paper first. Every token on the scratch paper becomes input to the next step, which amounts to <strong>trading a longer sequence for deeper serial computation</strong>. Training only checks the final answer and prescribes no thinking format — long chains, backtracking and verification grow on their own.</p></div>
+            <div class="co co-note"><span class="co-tag">Prerequisites</span><p><a href="m3-05-grpo.html">GRPO</a> (group-relative advantage) + <a href="m3-06-rlvr.html">RLVR: Verifiable Rewards</a>. This lesson aims these two tools at “teaching a model to think”.</p></div>
+            <div class="co co-analogy"><span class="co-tag">Think of it like</span><p>A math exam: answering directly means cramming the whole process into your head, and one wrong step ruins the problem; scratch paper lets you write “set the unknowns, form the equations, substitute, verify” line by line, so you can go back and check. The teacher only grades the final answer, but a sharp student develops the habit of using scratch paper anyway.</p></div>
+          </div>
+        </div>
+
+        <h2>Why “thinking a few more steps” helps: serial compute buys depth</h2>
+        <p>A Transformer’s forward depth is fixed: however many layers you stack, one forward pass can only do that many steps of computation. On problems that need multi-step derivation (multi-digit multiplication, a classic chickens-and-rabbits puzzle, code edge cases), one-shot “implicit computation” easily loses information somewhere in the middle.</p>
+        <p>Chain of thought (CoT) changes how the computation is organized: the model writes intermediate results <strong>as tokens</strong>, and every new token goes through another full forward pass. So a derivation that was squeezed into one or two forward passes is spread across dozens or hundreds of serial steps; the written-down intermediates stay in the context, available for later steps to revisit, cite, and check. This isn’t “the model suddenly got smarter” — it’s <strong>trading inference-time compute for accuracy</strong>, the same strategy a human uses with scratch paper.</p>
+        <p>Early CoT was induced by prompting “let’s think step by step”; today’s mainstream reasoning models <strong>train it into the weights</strong>: either supervised fine-tuning on high-quality long-CoT data, or reinforcement learning that lets the model discover on its own that “writing a bit more and double-checking” earns a higher reward.</p>
+
+        <div class="widget" id="w1">
+          <div class="w-head"><span class="w-label">Interactive · Scratch-paper comparison</span><span class="w-note">Toggle direct answer / step-by-step thinking · switch problems</span></div>
+          <div class="w-body"></div>
+          <div class="w-foot">How to read: <b>the same problem, two styles of answering, exposing completely different intermediates</b>. The step-by-step version writes “assumption, difference, conversion, verification” into the context; the direct version has only an answer, and if it’s wrong there’s nothing to trace.</div>
+        </div>
+
+        <details class="reveal">
+          <summary>Take a guess: if you give the model more thinking tokens, will accuracy keep rising?</summary>
+          <p>No. On most tasks accuracy rises quickly with the thinking budget at first, then enters <strong>diminishing marginal returns</strong>: easy problems are solved early, and the remaining hard ones aren’t fixed by “writing a few more sentences” — they may stem from missing knowledge, ambiguous wording, or flaws in the verifier itself. Adding more budget also brings “overthinking” — repeated checks, going in circles, turning a right answer wrong. So reasoning-model services usually cap or tier the thinking length.</p>
+        </details>
+
+        <h2>Two routes: imitate long thinking, or discover it yourself</h2>
+        <p>There are two typical routes to teaching a model long CoT, and DeepSeek’s R1 family put both on the table:</p>
+        <ul>
+          <li><strong>Route 1: imitation.</strong> Use a stronger model (or humans) to generate large numbers of long-CoT solutions and do supervised fine-tuning (SFT). The student directly imitates “how to think” — quick to start, stable in format, but bounded above by the teacher data.</li>
+          <li><strong>Route 2: discovery.</strong> Start from a base model and run reinforcement learning with only a verifiable final answer as the reward. <strong>R1-Zero</strong> took exactly this minimal route: no cold-start SFT, pure RL, and the resulting model spontaneously developed long chains of thought, self-checking, backtracking, and other behaviors.</li>
+        </ul>
+        <p>R1-Zero proved that “not teaching the thinking process and rewarding only the outcome” can also force reasoning to emerge; but it also exposed problems: poor readability, mixed Chinese and English, messy formatting. So <strong>R1</strong> added an engineering layer on top of pure RL: a small amount of cold-start data to fix the format and language first, then reasoning RL, then rejection sampling to select trajectories that are “both correct and clearly written” for SFT, and finally a round of RL covering general scenarios such as writing, Q&amp;A, and safety. In one line: <strong>R1-Zero is the proof of concept — it can think but isn’t easy to read; R1 is the productized version — it can think and is also usable.</strong></p>
+        <p>R1 also distilled its long CoT to smaller Qwen and Llama models: the small models skip RL and just learn the reasoning trajectories the big model wrote. The official tech report states that among them the 32B distilled model beat same-scale models trained directly with RL on several reasoning benchmarks — evidence that <strong>“knowing how to write a reasoning process” is itself a transferable ability</strong>.</p>
+
+        <div class="co co-math"><span class="co-tag">How the reward is computed</span><p>RLVR’s reward is usually plain: 1 if the final answer matches the reference, else 0; plus a format reward (say, putting the thinking inside designated tags). With GRPO, sample a group of \(G\) responses to the same problem, standardize within the group to get the advantage \(A_i=(r_i-\bar r)/\mathrm{std}(r)\), then update the policy with a clipped importance ratio and add a KL constraint against the reference model. No reward model means one whole class of “gaming the reward” risk is removed.</p></div>
+
+        <h2>Where the reward goes: outcome reward vs process reward</h2>
+        <p><strong>Outcome reward</strong> looks only at the final answer: check the answer for math, run unit tests for code, compare conclusions for logic. It’s cheap, objective, and needs no reward model, but the downside is a <strong>sparse signal</strong> — a 2000-token derivation gets a single 0/1 score, and the model doesn’t know which step was right and which was a lucky guess. R1-Zero’s experience shows that when the problems are hard enough and sampling is plentiful, outcome reward is already sufficient for a good policy to surface.</p>
+        <p><strong>Process reward</strong> scores every step, giving a denser signal and catching “wrong in the middle but right by luck at the end” earlier. The cost is equally direct: step-by-step labeling is very expensive (human annotation or Monte-Carlo rollouts), and “plausible-looking steps” easily fool a reward model — the model learns to write convincingly rather than truly compute correctly. Process reward is still useful in inference search (best-of-N reranking), but for large-scale RL training, outcome reward + a verifiable checker is often the more stable starting point.</p>
+        <table class="tbl">
+          <tr><th></th><th>Outcome reward</th><th>Process reward</th></tr>
+          <tr><td>Signal density</td><td>Sparse (one score per whole trajectory)</td><td>Dense (one score per step)</td></tr>
+          <tr><td>Cost</td><td>Low: a checker / unit test suffices</td><td>High: step-by-step labels or many rollouts</td></tr>
+          <tr><td>Main risk</td><td>Credit assignment is hard; a too-loose checker gets gamed</td><td>The reward model is fooled by “presentable steps”</td></tr>
+          <tr><td>Best suited to</td><td>Math, code, logic where answers are exactly verifiable</td><td>Scenarios needing diagnosis of intermediate steps; inference-time reranking</td></tr>
+        </table>
+        <div class="co co-pitfall"><span class="co-tag">The checker is an attack surface too</span><p>“Verifiable reward” does not mean “absolutely correct”. If the answer parser is too lenient (say, matching only the digits without checking units), or unit-test coverage is too thin, the model will find the holes: emit a wrong answer the parser happens to accept, or hard-code to the test. A large part of the engineering quality in RLVR goes into <strong>making the verifier strict</strong>.</p></div>
+
+        <h2>Test-time compute: how many thinking tokens is worth it</h2>
+        <p>A reasoning model moves part of the “compute” from training to inference: the same model, thinking longer, may be more accurate. The curve usually looks like this: <strong>the first few hundred tokens give the biggest gains, then it saturates</strong>. The reason isn’t mysterious — easy problems finish quickly, and the bottleneck on hard ones is often not “think a bit longer” but knowledge or verification.</p>
+        <p>So test-time compute is no free lunch: thinking tokens cost money, occupy VRAM, and add latency. A common product pattern is tiering: give simple requests a tiny thinking budget and only open it up for complex ones; or use a small model to judge difficulty first, then route to different budgets. Research also has tricks like “budget forcing”: nudge the model to wrap up once the budget is reached, or let it end its thinking early.</p>
+
+        <div class="widget" id="w2">
+          <div class="w-head"><span class="w-label">Interactive · Test-time compute curve</span><span class="w-note">Drag the thinking budget · watch the marginal gain</span></div>
+          <div class="w-body"></div>
+          <div class="w-foot">How to read: <b>the curve is illustrative (generated from a saturating function), not a measured result for any model</b>. Focus on “how much accuracy each extra 256 tokens buys” — the further right you go, the smaller the marginal gain, until it’s no longer worth it.</div>
+        </div>
+
+        <h2>Length growth and “overthinking”</h2>
+        <p>A very common phenomenon in reasoning RL training: as training proceeds the model’s average thinking length keeps growing and accuracy rises along with it, but accuracy later <strong>saturates before the length does</strong>. If the reward looks only at the answer, the model may learn that “writing a bit more never hurts”, so the length keeps inflating while the gains stall; worse, repeated checking can turn an already-correct answer wrong.</p>
+        <p>The remedies split into the training side and the inference side. On the training side you can add a length penalty, adapt the budget to difficulty, or discount over-long trajectories in the advantage computation; on the inference side you directly set a max thinking-token limit, force a wrap-up at the cap, or let the model stop early when it’s confident. The key is to <strong>treat “how long to think” as a resource to be managed</strong>, not to assume longer is always better.</p>
+
+        <div class="widget" id="w3">
+          <div class="w-head"><span class="w-label">Interactive · The race between length and accuracy</span><span class="w-note">Drag the training steps · two normalized curves compared</span></div>
+          <div class="w-body"></div>
+          <div class="w-foot">How to read: <b>find the “knee point”</b> — past it, the length keeps rising but accuracy flatlines. Illustrative curves; in real training the knee’s location varies with task, reward, and model scale.</div>
+        </div>
+
+        <h2>In production: how a reasoning model is trained and served</h2>
+        <p>On the training side, the first step isn’t tuning RL but <strong>getting the problems and the verifier right</strong>: the problem must have a uniquely decidable answer, and the verifier must be strict enough to block “lucky guesses” and “gaming the format”; the data must cover a range of difficulty, since problems that are too easy carry no learning signal and problems that are too hard yield all-zero rewards. Only then comes the multi-stage pipeline of cold start, RL, rejection sampling, and further SFT.</p>
+        <p>On the serving side, a reasoning model and an ordinary model are two different product shapes: an ordinary model bills by output tokens, while a reasoning model also pays latency and compute for the “invisible thinking”. Common configurations include: tiered thinking budgets, streaming output (so users see “thinking…” first), turning off thinking for simple requests, caching system prompts and tool results, and redacting the thinking content (not exposing the internal draft verbatim to the user).</p>
+
+        <div class="widget" id="w4">
+          <div class="w-head"><span class="w-label">Interactive · The R1-style training pipeline</span><span class="w-note">Click “Next” to step through</span></div>
+          <div class="w-body"></div>
+          <div class="w-foot">How to read: <b>pure RL can grow reasoning, but productizing it still needs cold start, rejection sampling, and a general-scenario catch-up</b>. Each step solves a problem the previous step exposed, rather than repeating the same thing.</div>
+        </div>
+
+        <div class="co co-prod"><span class="co-tag">In production</span><p>Don’t evaluate a reasoning model by a single average score: look by difficulty (are simple problems slowed down by overthinking), at the distribution of thinking length (is there an abnormally long tail), at the answer-format compliance rate, and at the verifier’s false-judgment rate. Online, watch TTFT, the share of thinking tokens, the proportion of over-budget requests, and the “corrupted-answer rate” (right to begin with, wrong after thinking too long).</p></div>
+        <div class="co co-warn"><span class="co-tag">Common pitfall</span><p>Reward “thinking length” directly and the model learns to write filler; nail the “format” down too tightly and the model spends its energy pleasing the tags instead of solving; use a too-weak verifier and RL reliably optimizes a model that “fools the checker”. None of these is an algorithm problem — they’re <strong>objective-definition problems</strong>.</p></div>
+
+        <div class="recap">
+          <h3>Key takeaways</h3>
+          <ul>
+            <li>CoT is fundamentally trading sequence length for serial depth: intermediate results become tokens that later steps can revisit and verify.</li>
+            <li>R1-Zero forced long thinking with pure RL + outcome reward, proving “not teaching the process” works; R1 added cold start, rejection sampling, and multi-stage training to fix readability and general capability.</li>
+            <li>Outcome reward is cheap, objective but sparse; process reward is dense but expensive and easily fooled by “presentable steps”.</li>
+            <li>Verifiable reward isn’t absolutely reliable: holes in the parser and unit tests get exploited by RL reliably.</li>
+            <li>Test-time compute has diminishing marginal returns; thinking budgets must be tiered, not assumed to be better the longer they are.</li>
+            <li>In training, length saturates before accuracy, so you need length penalties, budget control, or early stopping to suppress “overthinking”.</li>
+          </ul>
+        </div>
+
+        <div class="quiz" id="q1">
+          <div class="w-head"><span class="w-label">Self-check · 4 questions</span></div>
+          <div class="w-body"></div>
+        </div>
+
+      </article>
+      <aside class="lt-toc" id="lt-toc"></aside>
+    </div>
+    <nav class="lt-pager" id="lt-pager"></nav>
+  </main>
+</div>
+<script src="../../assets/katex/katex.min.js"></script>
+<script src="../../assets/katex/auto-render.min.js"></script>
+<script src="../../assets/course.js"></script>
+<script>
+/* ============ w1 Scratch-paper comparison ============ */
+LT.widget('w1', function (root) {
+  var body = root.querySelector('.w-body');
+  var PRESETS = [{ h: 35, f: 94 }, { h: 20, f: 56 }, { h: 48, f: 128 }];
+  var pi = 0, mode = 0; // 0 direct, 1 step-by-step
+  var seg = LT.seg(['Direct answer', 'Step-by-step thinking'], { onchange: function (v) { mode = v; draw(); } });
+  body.appendChild(seg.el);
+  var btnRow = LT.h('div', { class: 'flexrow', style: { marginTop: '8px' } });
+  btnRow.appendChild(LT.btn('Switch problem', function () { pi = (pi + 1) % PRESETS.length; draw(); }, { kind: 'primary' }));
+  body.appendChild(btnRow);
+  var qHost = LT.h('div', { class: 'small', style: { margin: '10px 0 4px', lineHeight: '1.7' } });
+  body.appendChild(qHost);
+  var host = LT.h('div');
+  body.appendChild(host);
+  var readout = LT.h('div', { class: 'small muted', style: { marginTop: '8px' } });
+  body.appendChild(readout);
+
+  function draw() {
+    var p = PRESETS[pi];
+    var rabbits = (p.f - 2 * p.h) / 2, chickens = p.h - rabbits;
+    qHost.innerHTML = '<b>Problem</b>: a cage holds <b>' + p.h + '</b> chickens and rabbits together, with <b>' + p.f + '</b> feet in total. How many chickens and how many rabbits?';
+    host.innerHTML = '';
+    if (mode === 0) {
+      host.appendChild(LT.h('div', { class: 'card', style: { padding: '12px 14px' } },
+        LT.h('p', { style: { margin: '0 0 6px' } }, 'Answer: ' + rabbits + ' rabbits and ' + chickens + ' chickens.'),
+        LT.h('p', { class: 'small muted', style: { margin: 0 } }, 'One line and done. Nothing checkable is left behind: if the answer is wrong, neither the reader (nor the model itself) knows which step went wrong.')));
+      readout.innerHTML = 'Direct answer ≈ <b>1 decision step</b>: all the derivation is compressed into the hidden state of a single forward pass, with no intermediate results on the sequence for later steps to reference.';
+    } else {
+      var steps = [
+        ['① Assume all chickens', 'feet = 2 × ' + p.h + ' = ' + (2 * p.h)],
+        ['② How far off from actual', p.f + ' − ' + (2 * p.h) + ' = ' + (p.f - 2 * p.h) + ' feet'],
+        ['③ Swap to rabbits: each adds 2 feet', 'rabbits = ' + (p.f - 2 * p.h) + ' ÷ 2 = ' + rabbits],
+        ['④ The rest are chickens', 'chickens = ' + p.h + ' − ' + rabbits + ' = ' + chickens],
+        ['⑤ Verify', rabbits + '×4 + ' + chickens + '×2 = ' + (rabbits * 4) + ' + ' + (chickens * 2) + ' = ' + p.f + ' ✓']
+      ];
+      var tbl = '<table class="tbl"><tr><th>Step</th><th>Intermediate written into context</th></tr>';
+      steps.forEach(function (s) { tbl += '<tr><td>' + s[0] + '</td><td class="mono">' + s[1] + '</td></tr>'; });
+      tbl += '</table>';
+      host.innerHTML = tbl;
+      readout.innerHTML = 'Step-by-step answer ≈ <b>5 decision steps</b>: every intermediate becomes the next step’s input, and if something’s wrong you can stop at a specific line and recompute. The cost is a longer sequence and higher latency — that’s the ledger of “trading tokens for reasoning depth”.';
+    }
+  }
+  draw();
+});
+
+/* ============ w2 Test-time compute curve ============ */
+LT.widget('w2', function (root) {
+  var body = root.querySelector('.w-body');
+  var budget = 2048;
+  var sB = LT.range({ label: 'Thinking-token budget', min: 0, max: 4096, step: 64, value: budget, fmt: function (v) { return v + ' tok'; }, oninput: function (v) { budget = v; draw(); } });
+  body.appendChild(sB.el);
+  var chartHost = LT.h('div', { style: { marginTop: '8px' } });
+  body.appendChild(chartHost);
+  var readout = LT.h('div', { class: 'small', style: { marginTop: '8px' } });
+  body.appendChild(readout);
+  var ch = LT.chart(chartHost, { h: 250, xr: [0, 4096], yr: [0.3, 0.9], xlabel: 'Thinking-token budget', ylabel: 'Accuracy (illustrative)' });
+  function acc(b) { return 0.32 + 0.55 * (1 - Math.exp(-b / 850)); }
+  function draw() {
+    ch.clear();
+    ch.axes({ xticks: 4, yticks: 3, xfmt: function (v) { return (v / 1000).toFixed(0) + 'k'; }, yfmt: function (v) { return (v * 100).toFixed(0) + '%'; } });
+    var pts = [];
+    for (var b = 0; b <= 4096; b += 64) pts.push([b, acc(b)]);
+    ch.line(pts, { color: LT.C.amber, width: 2.6 });
+    ch.dot(budget, acc(budget), { color: LT.C.red, r: 5, ring: '#fff' });
+    ch.vline(budget, { dash: [4, 4], color: LT.C.red });
+    ch.hline(0.86, { dash: [5, 4], color: LT.C.slate, label: 'Saturation ≈ 86%' });
+    var gain = acc(Math.min(4096, budget + 256)) - acc(budget);
+    var gain4 = acc(Math.min(4096, budget + 1024)) - acc(budget);
+    readout.innerHTML = 'Budget <b>' + budget + '</b> tok → accuracy ≈ <b style="color:var(--hue)">' + (acc(budget) * 100).toFixed(1) + '%</b> | ' +
+      '+256 tok: ' + (gain * 100).toFixed(2) + ' points' +
+      (budget >= 3800 ? ' (already at the end of the curve, barely rising)' : ' (+1024 tok: ' + (gain4 * 100).toFixed(2) + ' points)');
+  }
+  ch.setRedraw(draw);
+});
+
+/* ============ w3 Length vs accuracy ============ */
+LT.widget('w3', function (root) {
+  var body = root.querySelector('.w-body');
+  var step = 60;
+  var sT = LT.range({ label: 'Training steps', min: 0, max: 100, step: 1, value: step, fmt: function (v) { return v + ' steps'; }, oninput: function (v) { step = v; draw(); } });
+  body.appendChild(sT.el);
+  var chartHost = LT.h('div', { style: { marginTop: '8px' } });
+  body.appendChild(chartHost);
+  var legendHost = LT.h('div'); body.appendChild(legendHost);
+  LT.legend(legendHost, [{ color: LT.C.cyan, label: 'Mean thinking length (normalized)' }, { color: LT.C.green, label: 'Accuracy (normalized)' }]);
+  var readout = LT.h('div', { class: 'small', style: { marginTop: '6px' } });
+  body.appendChild(readout);
+  var ch = LT.chart(chartHost, { h: 240, xr: [0, 100], yr: [0, 1.02], xlabel: 'Training steps', ylabel: 'Normalized value' });
+  function len(t) { return 0.10 + 0.90 * (1 - Math.exp(-t / 28)); }
+  function acc(t) { return 0.30 + 0.55 * (1 - Math.exp(-t / 22)); }
+  function draw() {
+    ch.clear();
+    ch.axes({ xticks: 5, yticks: 4, xfmt: function (v) { return String(Math.round(v)); }, yfmt: function (v) { return v.toFixed(1); } });
+    var lp = [], ap = [];
+    for (var t = 0; t <= 100; t += 2) { lp.push([t, len(t)]); ap.push([t, acc(t)]); }
+    ch.line(lp, { color: LT.C.cyan, width: 2.4 });
+    ch.line(ap, { color: LT.C.green, width: 2.4 });
+    ch.vline(40, { dash: [4, 4], color: LT.C.slate, label: 'Knee point' });
+    ch.dot(step, len(step), { color: LT.C.cyan, r: 4, ring: '#fff' });
+    ch.dot(step, acc(step), { color: LT.C.green, r: 4, ring: '#fff' });
+    var dL = len(Math.min(100, step + 10)) - len(step);
+    var dA = acc(Math.min(100, step + 10)) - acc(step);
+    readout.innerHTML = 'Step <b>' + step + '</b>: mean length ≈ <b>' + Math.round(120 + 780 * len(step)) + '</b> tok (illustrative) | accuracy ≈ <b style="color:var(--hue)">' + (acc(step) * 100).toFixed(1) + '%</b> | +10 more steps: length +' + (dL * 100).toFixed(0) + '% (normalized), accuracy +' + (dA * 100).toFixed(1) + ' points';
+  }
+  ch.setRedraw(draw);
+});
+
+/* ============ w4 R1-style training pipeline ============ */
+(function () {
+  function flow(list) {
+    return list.map(function (x, i) { return (i ? '<span class="muted"> → </span>' : '') + '<span class="pill">' + x + '</span>'; }).join('');
+  }
+  LT.stepper('w4', {
+    steps: [
+      { label: '① R1-Zero: pure RL scouts the way', html: '<p>Start straight from the base model, with no cold-start SFT. Sample a group of responses per problem and reward only “is the final answer right” (plus a format reward), updating with GRPO.</p><p class="small muted">Result: the model spontaneously learns to write long chains, check back, and retry with a new approach; but Chinese-English mixing and hard-to-read formatting also appear. What it proves is “feasible”, not “ready to ship”.</p>' + '<p class="mono small">' + flow(['Base model', 'RLVR/GRPO', 'Emergent long CoT']) + '</p>' },
+      { label: '② Cold-start SFT: get the wording clear first', render: function (st) { st.innerHTML = '<p>Collect a small set of high-quality long-CoT demonstrations (curated by humans or generated by a strong model) and run one round of SFT. The goal isn’t to teach problem-solving but to bring <strong>format, language, and readability</strong> up to a usable level, giving the later RL a good starting point.</p><p class="small muted">This step is often misread as “cheating”: it offers no shortcut to the answer, only narrows the output space toward “reasoning that reads like a human wrote it”.</p>'; } },
+      { label: '③ Reasoning RL: keep polishing with answers', render: function (st) { st.innerHTML = '<p>Run RLVR on the cold-start model: math/code/logic problems get 0/1 rewards from exact checkers, plus a language-consistency reward to suppress Chinese-English mixing. GRPO’s within-group standardization lets multiple responses to the same problem compare against each other, with no critic needed.</p><p class="mono small">' + flow(['Sample G for one problem', 'Verify answers', 'Group advantage', 'Clipped update']) + '</p>'; } },
+      { label: '④ Rejection sampling + SFT: freeze the good trajectories', render: function (st) { st.innerHTML = '<p>Use the trained model to generate multiple trajectories for many problems and keep only those that are “correct and fluently written” as new SFT data. This step <strong>distills the good behaviors RL explored back into the model</strong>, and conveniently extends to non-reasoning scenarios like writing and Q&amp;A.</p><p class="small muted">The selection criteria must weigh correctness and readability together, or “right but hard to read” trajectories get frozen in too.</p>'; } },
+      { label: '⑤ All-scenario RL: cover general and safety', render: function (st) { st.innerHTML = '<p>Add RL for preference rewards (helpful, harmless, format), tool use, long-form writing, and other scenarios, so the model doesn’t become a “math-only” specialist. At this point the rewards are no longer all verifiable, so a reward model and human evaluation have to work together.</p>'; } },
+      { label: '⑥ Distill to smaller models', render: function (st) { st.innerHTML = '<p>Hand the large model’s long-CoT trajectories to smaller models for SFT (no RL). The student learns “how to think step by step” rather than a single answer; in the official report, the 32B distilled model beat same-scale directly-RL’d models on several reasoning benchmarks.</p><p class="small muted">Cost: the student’s ceiling is bounded by the teacher’s trajectory quality and its own capacity; the teacher’s mistaken steps get learned too.</p>'; } }
+    ]
+  });
+})();
+
+/* ============ Self-check ============ */
+LT.quiz('q1', { questions: [
+  { q: 'What is the most important difference between R1-Zero and R1?', opts: ['R1-Zero uses supervised learning, R1 uses reinforcement learning', 'R1-Zero goes straight from the base model with pure RL and no cold-start SFT; R1 adds cold start, rejection sampling, and multi-stage training', 'R1-Zero only does math, R1 only does code'], a: 1,
+    why: 'R1-Zero’s value is proving that “rewarding only the final answer can also grow long CoT”, but it is hard to read and mixes languages. R1 uses cold-start SFT to fix format and language first, then reasoning RL, rejection sampling, and general-scenario RL, turning it into a usable product.' },
+  { q: 'What is the biggest cost of process reward (PRM)?', opts: ['It can’t handle math problems', 'It requires step-by-step labeling or many rollouts, so it’s expensive, and “plausible-looking” steps easily fool the reward model', 'It only works for image tasks'], a: 1,
+    why: 'Step-by-step reward gives a denser signal, but every step’s label is expensive (human annotation or Monte-Carlo rollouts), and the reward model may learn to reward “presentable” reasoning rather than correct reasoning. Outcome reward is cheap and objective, but sparse and hard to assign credit.' },
+  { q: 'Why does accuracy eventually stop growing when you give the model more thinking tokens?', opts: ['Because the model forgets the prompt', 'Because the remaining errors mostly come from missing knowledge, ambiguous problems, or verifier flaws — not something “thinking a few more steps” fixes; and overthinking appears', 'Because softmax saturates'], a: 1,
+    why: 'Test-time compute has diminishing marginal returns: easy problems are solved early, and the bottleneck on hard ones isn’t the thinking length. Adding more budget can also make the model repeatedly check and go in circles, even turning a right answer wrong, so budgets need tiering and early stopping.' },
+  { q: 'Why can “verifiable reward” still be gamed?', opts: ['Because the verifier is always slower than the model', 'Because the answer parser is too lenient or unit-test coverage is thin, so the model emits a wrong answer that happens to pass the check', 'Because RL can’t handle discrete rewards'], a: 1,
+    why: 'The reliability of the reward depends on the verifier. Matching only digits without checking units, weak unit-test coverage, or allowing hard-coding all let the model find paths that “pass the check without really solving the problem”. RL reliably amplifies these holes, so the verifier has to be made strict enough.' }
+]});
+</script>
+</body>
+</html>

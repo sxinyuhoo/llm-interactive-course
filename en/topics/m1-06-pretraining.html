@@ -1,0 +1,281 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pre-training at Scale · LLM Interactive Course</title>
+<script>try{if(localStorage.getItem('lt.theme')==='light')document.documentElement.dataset.theme='light'}catch(e){}</script>
+<link rel="stylesheet" href="../../assets/katex/katex.min.css">
+<link rel="stylesheet" href="../../assets/course.css">
+</head>
+<body data-topic="m1-06" data-module="1">
+<div class="lt-shell">
+  <aside class="lt-sidebar" id="lt-sidebar"></aside>
+  <div class="lt-sidebar-scrim" id="lt-scrim"></div>
+  <main class="lt-main">
+    <header class="lt-topbar" id="lt-topbar"></header>
+    <div class="lt-body">
+      <article class="lt-article" id="lt-article">
+
+        <div class="hero">
+          <div class="hero-band">
+            <div class="hero-kicker">Module 1 · LLM Training Pipeline · Lesson 06</div>
+            <h1>Pre-training at Scale</h1>
+            <div class="hero-sub">Compress the whole internet into the weights with one job — guessing the next word — then force it through across thousands of GPUs.</div>
+            <div class="hero-en">Pre-training · next-token self-supervision + scaling laws + parallelism</div>
+          </div>
+          <div class="hero-body">
+            <div class="co co-intuition"><span class="co-tag">In a nutshell</span><p>Pre-training does just one thing: <strong>given the preceding text, predict the next word</strong>. The whole internet is chopped into one giant stack of cloze questions, and the model answers every one of them — to guess well, it is forced to cram grammar, facts, reasoning and the structure of the world into its weights.</p></div>
+            <div class="co co-note"><span class="co-tag">Prerequisites</span><p>The previous lesson, <a href="m1-05-data.html">Data: Curation &amp; Synthesis</a>, gave us the token stream to feed in; <a href="m1-02-transformer.html">Transformer Architecture</a> gave us the skeleton. This lesson wires them into one machine — and settles the books.</p></div>
+            <div class="co co-analogy"><span class="co-tag">Think of it like</span><p>Making someone memorize an entire encyclopedia, but every question on the exam only asks “what is the next word?”. To get them all right here, the whole book has to be in their head already — that is “compression is understanding”.</p></div>
+          </div>
+        </div>
+
+        <h2>One objective: guess the next word</h2>
+        <p>Pre-training eats up the vast majority of a model’s compute, and gives it almost all of its knowledge. Its objective is so simple it is almost absurd:</p>
+        \[ \mathcal{L}(\theta)=-\frac{1}{M}\sum_{t\in\text{mask}}\log p_\theta\!\left(x_{t+1}\mid x_{\leq t}\right) \]
+        <p>Reading it: the input at position \\( t \\) is the preceding text \\( x_{\leq t} \\), and the target to predict is the next token \\( x_{t+1} \\); the loss is the “negative log probability of the true next word”, averaged over all unmasked positions. Minimizing it is equivalent to minimizing <strong>perplexity</strong>.</p>
+        <p>The key design is <strong>self-supervision</strong>: data is no longer question-and-answer; instead, documents are concatenated end to end into one long stream \\( [\text{文档}_1][\text{eos}][\text{文档}_2][\text{eos}]\dots \\), and the same token sequence serves as both input and answer (labels shifted right by one). Not one label is human-annotated, yet every position is a question.</p>
+        <div class="co co-math"><span class="co-tag">The math (skippable)</span><p>Cross-entropy is just negative log-likelihood: the larger \\( -\log p \\), the more “surprised” the model is by the true answer. What training does is keep lowering the average surprise.</p></div>
+        <p>One easily overlooked detail: <strong>packing</strong> places unrelated documents side by side, and by default the start of the next one can “see” the end of the previous one. Many trainings switch to a <strong>block-diagonal causal mask</strong>, cutting attention at document boundaries so each document stands alone. Llama 3 does this and found it matters most for very long sequences — otherwise the model would learn the spurious correlation of “the previous article’s ending”.</p>
+        <p>The reason this one small task “guess the next word” learns every capability is that almost any task can be recast as continuation: translation is “see Chinese, continue in English”, QA is “see a question, continue with an answer”, and code completion, summarization, arithmetic … all fit the same exam. The model needs no per-task output head; as long as it learns the continuation distribution well enough, all these abilities grow out together as a “by-product” — one reason the decoder-only architecture came to dominate.</p>
+
+        <h2>What happens inside one optimization step</h2>
+        <p>Once data is fed in, every “step” runs the same pipeline. Walk through it once and you will see where every tensor comes from and goes to:</p>
+
+        <div class="widget" id="w1">
+          <div class="w-head"><span class="w-label">Interactive · Anatomy of one optimization step</span><span class="w-note">Click “Next” to step through</span></div>
+          <div class="w-body"></div>
+          <div class="w-foot">How to read: <b>one forward ↔ one backward ↔ one update</b>, with one cross-GPU averaging step in between. Hundreds of thousands of steps repeat exactly this.</div>
+        </div>
+
+        <p>Every step runs the full model once, which is expensive; so engineers use a pitifully small “microbatch”, then use <strong>gradient accumulation</strong> to stack the gradients of many microbatches into a global batch large enough to train stably.</p>
+
+        <h2>The compute ledger and the memory ledger</h2>
+        <p>Almost all arithmetic in a large model is matrix multiplication, and every parameter takes part in one multiply-add per token. So the forward pass is about \\( 2N \\) FLOPs/token (\\( N \\) is the parameter count), and the backward pass is about twice that (it computes both activation gradients and weight gradients). Running the whole training over \\( D \\) tokens gives the famous back-of-the-envelope rule:</p>
+        \[ C \approx 6\,N\,D \]
+        <p>Reading it: total training compute ≈ 6 × parameters × tokens. Hardware never reaches peak, so what is actually useful is <strong>MFU (model FLOPs utilization)</strong> — the FLOPs you actually need divided by the hardware peak; a well-run large training sits around 35%–55%. One comparison: Llama 2 7B saw about 2T tokens, so \\( C\approx 6\times7\times10^9\times2\times10^{12}\approx8.4\times10^{22} \\) FLOPs; an A100 peaks at 312 TFLOP/s in BF16, which at 40% MFU is about \\( 1.25\times10^{14} \\) FLOP/s, so the whole run needs about 184,000 GPU-hours (Meta reported 184,320, almost exactly).</p>
+        <p>The other ledger is memory. Training all parameters with AdamW means each parameter must store: bf16 weight 2 bytes, bf16 gradient 2 bytes, fp32 master weight 4 bytes, first moment 4 bytes, second moment 4 bytes — about <strong>16 bytes/parameter</strong> in total, roughly 8 times the bf16 model itself, and that is before activations. This is why a large model will not fit on one GPU, and why sharding is unavoidable. Drag the slider below:</p>
+
+        <div class="widget" id="w3">
+          <div class="w-head"><span class="w-label">Interactive · Memory bill calculator</span><span class="w-note">Drag the slider · estimated at 16 bytes/parameter</span></div>
+          <div class="w-body"></div>
+          <div class="w-foot">How to read: <b>the optimizer state (momentum + variance) alone is bigger than the bf16 weights</b> — which is why “can it even train” often hits the optimizer wall first, not the model.</div>
+        </div>
+
+        <h2>The Chinchilla scaling laws: the big models of the day were “undertrained”</h2>
+        <p>Loss falls as a power law in parameter count \\( N \\) and data volume \\( D \\). Chinchilla (Hoffmann et al., 2022) writes it as “irreducible loss + two power-law terms”:</p>
+        \[ L(N,D)=E+\frac{A}{N^{\alpha}}+\frac{B}{D^{\beta}} \]
+        <p>At fixed compute \\( C\approx6ND \\), pouring all the compute into the model starves it of data; pouring it all into data underfits the model — in between lies a “valley floor”. Chinchilla’s conclusion is that <strong>model and data must scale together</strong> (roughly half the compute each), lifting tokens-per-parameter from the GPT-3 era’s ~1.7 by a full order of magnitude; the approximation the industry commonly quotes is “about 20 tokens/parameter”. This corrected the earlier Kaplan et al. conclusion — back then people thought nearly all the compute should go to the model.</p>
+
+        <details class="reveal">
+          <summary>Take a guess: with a fixed compute budget, would you make the model bigger, or feed it more data?</summary>
+          <p>Your instinct is often “bigger is stronger”, so you throw money at a bigger model. But at fixed compute, a data-fed mid-size model beats a starving giant. Chinchilla’s 70B (fed 1.4T tokens) beat the 280B Gopher (fed only 300B) at equal compute — hence that historical lesson: <strong>most of the big models back then were “undertrained”</strong>. Tune it yourself below:</p>
+        </details>
+
+        <div class="widget" id="w2">
+          <div class="w-head"><span class="w-label">Interactive · Compute–data allocator (Chinchilla curve)</span><span class="w-note">Drag both sliders · the curve is recomputed live from the power-law fitting constants</span></div>
+          <div class="w-body"></div>
+          <div class="w-foot">How to read: <b>at fixed compute \\( D=C/6N \\), so choosing \\( N \\) is choosing \\( D \\)</b>; near the valley floor the loss barely moves, so several configs all come close to optimal.</div>
+        </div>
+
+        <div class="co co-pitfall"><span class="co-tag">Common pitfall</span><p>“Compute-optimal” answers only one narrow question: <b>the ratio that gives the lowest loss for a fixed training budget</b>. But a deployed model pays at every inference, and inference cost grows with \\( N \\). So modern models are <b>deliberately overtrained</b>: smaller than Chinchilla’s ratio but fed many more tokens — the loss keeps falling, the smaller model is cheaper to run, and it pays off as long as it keeps serving.</p></div>
+
+        <h2>Spreading one training run across thousands of GPUs</h2>
+        <p>No single GPU holds a frontier model plus gradients plus optimizer state, and none can process trillions of tokens in reasonable time. So the work is split — and the splits stack:</p>
+        <table class="tbl">
+          <tr><th>Strategy</th><th>What is split</th><th>Communication</th></tr>
+          <tr><td>Data parallelism (DP)</td><td>The batch (a full replica per GPU)</td><td>One gradient all-reduce per step</td></tr>
+          <tr><td>ZeRO / FSDP</td><td>Optimizer state, gradients, weights — sharded across the data-parallel replicas</td><td>Gather the weights just before use</td></tr>
+          <tr><td>Tensor parallelism (TP)</td><td>A single weight matrix</td><td>All-reduce inside every layer (keep it on one node’s NVLink)</td></tr>
+          <tr><td>Pipeline parallelism (PP)</td><td>Layer groups as separate stages</td><td>Adjacent stages pass activations</td></tr>
+          <tr><td>Context parallelism (CP)</td><td>The sequence itself</td><td>Exchange key/value (ring)</td></tr>
+        </table>
+        <p>DP’s all-reduce usually runs <strong>ring-style</strong>: each GPU slices its gradient into \\( N \\) chunks, passes each one only to its neighbor and accumulates, and after one lap everyone holds a fully summed chunk; a second lap copies the finished result back. Each GPU sends less than 2× its own gradient the whole way, no matter how many GPUs — no link becomes the bottleneck. Pipeline parallelism has a startup cost: while early microbatches fill in and late ones drain out, the middle stages sit idle, wasting about \\( \dfrac{p-1}{m+p-1} \\) (\\( p \\) is the number of stages, \\( m \\) the number of microbatches) — so pipelines like to use many microbatches. The switcher below uses the real sharding formulas to compute how much training state each GPU must carry:</p>
+        <p>The three most-used forms of parallelism each handle one piece: <strong>tensor parallelism (TP)</strong> splits each layer’s matrices and has the heaviest communication, so it stays within one node’s NVLink; <strong>pipeline parallelism (PP)</strong> divides layers into stages across different machines, passing activations back and forth between adjacent stages — mind the bubbles; <strong>data parallelism (DP, or its memory-saving forms ZeRO/FSDP)</strong> splits the batch across replicas and shares the training state. A real large run stacks them — intra-node TP, inter-node PP, plus fully sharded data parallelism.</p>
+
+        <div class="widget" id="w4">
+          <div class="w-head"><span class="w-label">Interactive · Sharding: how much each GPU carries</span><span class="w-note">Switch strategy · drag model size and GPU count</span></div>
+          <div class="w-body"></div>
+          <div class="w-foot">How to read: <b>ZeRO peels apart the 16 bytes/parameter stage by stage</b> — stage 3 can even shard the weights themselves, at the cost of gathering them before use. Real training often puts TP intra-node, PP inter-node, plus FSDP.</div>
+        </div>
+
+        <h2>In production: what a real pre-training run looks like</h2>
+        <p>The objective is simple; the dynamics are anything but. Real teams care about three things: do not blow up, do not crawl, do not waste. The typical recipe:</p>
+        <table class="tbl">
+          <tr><th>Area</th><th>Engineering practice</th><th>Why</th></tr>
+          <tr><td>Precision</td><td>bf16 mixed precision + fp32 master weights</td><td>Halves memory and bandwidth, keeps fp32’s numeric range</td></tr>
+          <tr><td>Learning rate</td><td>Short warmup → main training → cosine/WSD decay</td><td>Protects both ends; the tail “packs” the loss down</td></tr>
+          <tr><td>Gradients</td><td>Global-norm clipping (e.g. 1.0)</td><td>Blocks loss spikes caused by an occasional bad batch</td></tr>
+          <tr><td>Activations</td><td>Activation recomputation (recompute part of the forward during the backward)</td><td>Trades compute for memory</td></tr>
+          <tr><td>Fault tolerance</td><td>Frequent checkpoints + automatic restart</td><td>At this scale, hardware failure is the norm</td></tr>
+        </table>
+        <div class="co co-prod"><span class="co-tag">In production</span><p>Fault tolerance is not optional. During one 54-day stretch of Llama 3 pre-training there were <b>466 job interruptions</b>, most from broken hardware — so “snapshot + seconds-scale automatic restart” is part of the design, not an after-the-fact patch. Llama 3 405B used up to 16,000 H100s at once, running the “4D” combination of tensor, context, pipeline and fully sharded data parallelism.</p></div>
+        <p>A modern run usually has three phases: main training (steady running on the main data mix after warmup) → <strong>long-context extension</strong> (stretch the RoPE frequencies and keep training on long documents; Llama 3 went from 8K to 128K in six steps, spending about 800B tokens) → <strong>annealing (aka mid-training)</strong>: as the learning rate decays to zero, upsample high-quality data such as math, code and curated text — short, but it buys a measurable final gain. After it finishes, the base model goes off to post-training.</p>
+        <p>Do not underestimate monitoring: training is a long run of weeks or even months, and one silent data-pipeline failure can have the model training on garbage for days. Teams plot tokens/sec, the sampling ratio of each data domain, the gradient norm, and a batch of small benchmark scores as live curves — any one of them drifting from expectation is a signal to stop and investigate at once.</p>
+        <div class="co co-warn"><span class="co-tag">What to watch</span><p>Watch over the long haul: train/validation loss, gradient norm, learning rate, tokens/sec, loss spikes, drift in each domain’s data ratio, drift in benchmark metrics. <b>A gradient norm creeping upward is often the early warning before a loss blow-up; a loss lying flat and not moving is usually a broken data pipeline, not a learning problem.</b></p></div>
+
+        <div class="recap">
+          <h3>Key takeaways</h3>
+          <ul>
+            <li>Pre-training’s only objective is next-token prediction; the self-supervision comes from “shift the labels right by one”, so every position in the whole corpus is supervised.</li>
+            <li>One optimization step = forward → CE loss → backward → cross-GPU all-reduce → AdamW update; microbatch + gradient accumulation build a big global batch.</li>
+            <li>Compute rule of thumb: \\( C\approx6ND \\); the useful metric is MFU (35%–55%). Memory rule of thumb: AdamW full-parameter is about 16 bytes/parameter (≈ 8× a bf16 model).</li>
+            <li>Chinchilla: at fixed compute, model and data should scale together (the common approximation is ~20 tokens/parameter); the big models of the day were undertrained — do not pour all the compute into the model.</li>
+            <li>Parallelism: DP (ring all-reduce), ZeRO/FSDP (shard the 16 bytes stage by stage), TP (intra-node matrix splitting), PP (inter-node layer splitting, mind the bubbles); big runs stack all four.</li>
+            <li>Engineering guardrails: warmup, gradient clipping, bf16, activation recomputation, frequent checkpoints, live monitoring.</li>
+          </ul>
+        </div>
+
+        <div class="quiz" id="q1">
+          <div class="w-head"><span class="w-label">Self-check · 3 questions</span></div>
+          <div class="w-body"></div>
+        </div>
+
+      </article>
+      <aside class="lt-toc" id="lt-toc"></aside>
+    </div>
+    <nav class="lt-pager" id="lt-pager"></nav>
+  </main>
+</div>
+<script src="../../assets/katex/katex.min.js"></script>
+<script src="../../assets/katex/auto-render.min.js"></script>
+<script src="../../assets/course.js"></script>
+<script>
+/* ============ w1 Anatomy of one optimization step ============ */
+(function () {
+  function flow(list) {
+    return list.map(function (x, i) { return (i ? '<span class="muted"> → </span>' : '') + '<span class="pill">' + x + '</span>'; }).join('');
+  }
+  LT.stepper('w1', {
+    title: '',
+    steps: [
+      { label: '① Batching: build the token stream', html: '<p>Pull some documents from the data pipeline and concatenate them into a fixed-length token stream (packing); each position gets its id and label (the label is the input shifted right by one).</p><p class="mono small">' + flow(['docs ×k', 'pad to fixed length', 'id + label']) + '</p>' },
+      { label: '② Forward: run the model once', render: function (st) { st.innerHTML = '<p>The whole batch of tokens passes through N Transformer layers; the last layer outputs the logits (scores over the vocabulary) at each position. This is where the biggest memory footprint lives.</p><p class="muted small">Forward is about 2N FLOPs/token — every pass touches all the weights once.</p>'; } },
+      { label: '③ Compute the loss: cross-entropy', render: function (st) { st.innerHTML = '<p>Push the logits through a softmax, take the negative log probability of the <b>true next word</b> at every <b>unmasked</b> position, and average:</p><p class="mono small">\\( \\mathcal{L}=-\\frac{1}{M}\\sum_{t\\in\\text{mask}}\\log p_\\theta(x_{t+1}\\mid x_{\\leq t}) \\)</p><p class="muted small">Padding and document-boundary positions are masked out, so they take no part in the loss.</p>'; } },
+      { label: '④ Backward: compute the gradients', render: function (st) { st.innerHTML = '<p>Propagate back from the loss and compute a gradient for every weight. The backward pass costs about twice the forward (both activation gradients and weight gradients must be computed).</p>'; } },
+      { label: '⑤ Average across GPUs', render: function (st) { st.innerHTML = '<p>Each GPU holds a different batch; the gradients are averaged via all-reduce — equivalent to one step on a huge batch. Ring all-reduce makes each GPU send less than 2× its own gradient.</p><p class="mono small">' + flow(['per-GPU gradients', 'all-reduce', 'global gradient']) + '</p>'; } },
+      { label: '⑥ AdamW update', render: function (st) { st.innerHTML = '<p>The optimizer updates the weights with the global gradient (see <a href="m1-07-optimization.html">Optimization &amp; Stability</a>). Then it loops back to ① and builds the next batch. Hundreds of thousands of steps repeat exactly this.</p><p class="mono small">' + flow(['update', 'next batch', 'back to ①']) + '</p>'; } }
+    ]
+  });
+})();
+
+/* ============ w2 Compute–data allocator ============ */
+LT.widget('w2', function (root) {
+  var body = root.querySelector('.w-body');
+  var E = 1.69, A = 406.4, B = 410.7, al = 0.34, be = 0.28; // Hoffmann et al. fitting constants (illustrative)
+  var lc = 22, nS = 9;
+  var sC = LT.range({ label: 'Compute budget log₁₀(C/FLOPs)', min: 19, max: 25, step: 0.1, value: 22, fmt: function (v) { return v.toFixed(1); }, oninput: function (v) { lc = v; draw(); } });
+  var sN = LT.range({ label: 'Your model size log₁₀(N/params)', min: 7, max: 12, step: 0.05, value: 9, fmt: function (v) { return v.toFixed(2); }, oninput: function (v) { nS = v; draw(); } });
+  body.appendChild(sC.el); body.appendChild(sN.el);
+  var host = LT.h('div'); body.appendChild(host);
+  var readout = LT.h('div', { class: 'small', style: { marginTop: '8px' } }); body.appendChild(readout);
+  var ch = LT.chart(host, { h: 240, xr: [7, 12], yr: [1.6, 3.4], xlabel: 'log₁₀ parameters N', ylabel: 'loss L' });
+  function loss(nl, cl) { var N = Math.pow(10, nl), C = Math.pow(10, cl), D = C / (6 * N); return E + A / Math.pow(N, al) + B / Math.pow(D, be); }
+  function fmtP(x) { if (x >= 1e12) return (x / 1e12).toFixed(1) + 'T'; if (x >= 1e9) return (x / 1e9).toFixed(1) + 'B'; if (x >= 1e6) return (x / 1e6).toFixed(0) + 'M'; return x.toFixed(0); }
+  function bestN(cl) { var lo = 7, hi = 12, i; for (i = 0; i < 80; i++) { var m1 = lo + (hi - lo) / 3, m2 = hi - (hi - lo) / 3; if (loss(m1, cl) < loss(m2, cl)) hi = m2; else lo = m1; } return (lo + hi) / 2; }
+  function draw() {
+    ch.clear(); ch.axes({ xticks: 5, yticks: 4, xfmt: function (v) { return v.toFixed(0); }, yfmt: function (v) { return v.toFixed(2); } });
+    var pts = [], i, mn = 1e9, mx = -1e9;
+    for (i = 7; i <= 12.0001; i += 0.02) { var v = loss(i, lc); pts.push([i, v]); if (v < mn) mn = v; if (v > mx) mx = v; }
+    ch.setRange(7, 12, mn - 0.08 * (mx - mn), mx + 0.08 * (mx - mn));
+    ch.line(pts, { color: LT.C.blue, width: 2.4 });
+    var opt = bestN(lc);
+    ch.vline(opt, { dash: [4, 4], color: LT.C.green, label: 'valley floor' });
+    ch.dot(opt, loss(opt, lc), { color: LT.C.green, r: 4, ring: '#fff' });
+    ch.dot(nS, loss(nS, lc), { color: LT.C.amber, r: 6, ring: '#fff' });
+    var N = Math.pow(10, nS), C = Math.pow(10, lc), D = C / (6 * N), tpp = D / N;
+    var Lyou = loss(nS, lc), Lopt = loss(opt, lc);
+    readout.innerHTML = 'Your model <b>' + fmtP(N) + '</b>: can be fed <b>' + fmtP(D) + '</b> tokens ｜ token/param = <b style="color:var(--hue)">' + tpp.toFixed(0) + '</b> ｜ loss ' + Lyou.toFixed(3) + '.<br>' +
+      'The curve valley floor is around <b>' + fmtP(Math.pow(10, opt)) + '</b> params, loss ' + Lopt.toFixed(3) + ' (lower than yours by ' + (Lyou - Lopt >= 0 ? (Lyou - Lopt).toFixed(3) : '—, you are past the valley floor') + '). Near the valley floor the loss is very flat, so several ratios all come close to optimal.';
+  }
+  ch.setRedraw(draw);
+});
+
+/* ============ w3 Memory bill calculator ============ */
+LT.widget('w3', function (root) {
+  var body = root.querySelector('.w-body');
+  var NB = 7;
+  var s = LT.range({ label: 'Model size (billions of params)', min: 0.5, max: 70, step: 0.5, value: 7, fmt: function (v) { return v.toFixed(1) + ' B'; }, oninput: function (v) { NB = v; draw(); } });
+  body.appendChild(s.el);
+  var host = LT.h('div'); body.appendChild(host);
+  var readout = LT.h('div', { class: 'small', style: { marginTop: '8px' } }); body.appendChild(readout);
+  function draw() {
+    var items = [
+      { k: 'bf16 weights', v: 2 * NB }, { k: 'bf16 gradients', v: 2 * NB },
+      { k: 'Adam first moment (fp32)', v: 4 * NB }, { k: 'Adam second variance (fp32)', v: 4 * NB },
+      { k: 'fp32 master weights', v: 4 * NB }
+    ];
+    var tot = 16 * NB;
+    host.innerHTML = '';
+    var hb = LT.h('div', { class: 'hbars' });
+    items.forEach(function (it) {
+      hb.appendChild(LT.h('div', { class: 'hb' }, LT.h('span', { class: 'small' }, it.k),
+        LT.h('i', { style: { width: (it.v / tot * 100).toFixed(1) + '%' } }), LT.h('b', null, it.v.toFixed(1) + ' GB')));
+    });
+    host.appendChild(hb);
+    var fits = tot <= 80;
+    readout.innerHTML = 'Total training state ≈ <b style="color:var(--hue)">' + tot.toFixed(0) + ' GB</b> (excluding activations).' +
+      (fits ? 'It fits on an 80 GB tier card.' : '<b style="color:var(--bad)">It exceeds a single 80 GB card</b> — optimizer state (' + (8 * NB).toFixed(0) + ' GB) alone is far bigger than the bf16 weights (' + (2 * NB).toFixed(0) + ' GB), so sharding is mandatory.');
+  }
+  draw();
+});
+
+/* ============ w4 Sharding: how much each GPU carries ============ */
+LT.widget('w4', function (root) {
+  var body = root.querySelector('.w-body');
+  var stage = 0, NB = 7, G = 64;
+  var seg = LT.seg(['Data parallelism', 'ZeRO-1', 'ZeRO-2', 'ZeRO-3'], { onchange: function (v, i) { stage = i; draw(); } });
+  var sN = LT.range({ label: 'Model size (billions of params)', min: 1, max: 70, step: 1, value: 7, fmt: function (v) { return v + ' B'; }, oninput: function (v) { NB = v; draw(); } });
+  var sG = LT.range({ label: 'Data-parallel GPU count', min: 8, max: 1024, step: 8, value: 64, fmt: function (v) { return v + ' GPUs'; }, oninput: function (v) { G = v; draw(); } });
+  var row = LT.h('div', { class: 'flexrow', style: { marginBottom: '8px' } }, seg.el);
+  body.appendChild(row); body.appendChild(sN.el); body.appendChild(sG.el);
+  var host = LT.h('div', { style: { marginTop: '8px' } }); body.appendChild(host);
+  var note = LT.h('div', { class: 'small muted', style: { marginTop: '8px' } }); body.appendChild(note);
+  function perGPU() {
+    if (stage === 0) return 16 * NB;
+    if (stage === 1) return (4 + 12 / G) * NB;
+    if (stage === 2) return (2 + 14 / G) * NB;
+    return 16 * NB / G;
+  }
+  function draw() {
+    var mem = perGPU(), full = 16 * NB;
+    host.innerHTML = '';
+    var hb = LT.h('div', { class: 'hbars' });
+    hb.appendChild(LT.h('div', { class: 'hb' }, LT.h('span', { class: 'small' }, 'Training state per GPU'),
+      LT.h('i', { style: { width: (mem / full * 100).toFixed(1) + '%' } }), LT.h('b', null, mem.toFixed(1) + ' GB')));
+    hb.appendChild(LT.h('div', { class: 'hb' }, LT.h('span', { class: 'small' }, 'No sharding (for comparison)'),
+      LT.h('i', { style: { width: '100%' } }), LT.h('b', null, full.toFixed(0) + ' GB')));
+    host.appendChild(hb);
+    var fits = mem <= 80;
+    host.appendChild(LT.h('p', { class: 'small', style: { margin: '8px 0 0' } },
+      'About <b style="color:' + (fits ? 'var(--ok)' : 'var(--bad)') + '">' + mem.toFixed(1) + ' GB</b> per GPU' + (fits ? ', fits on an 80 GB card.' : ', still over 80 GB — stack tensor/pipeline parallelism on top.')));
+    var notes = [
+      'Data parallelism: a full replica per GPU, no memory savings; one gradient all-reduce per step.',
+      'ZeRO-1: shards only the optimizer state; communication is no higher than plain data parallelism.',
+      'ZeRO-2: also shards gradients — more savings, communication still unchanged.',
+      'ZeRO-3: shards even the weights, dropping memory to 16Ψ/G; the cost is a gather before use (about 1.5× communication).'
+    ];
+    note.textContent = notes[stage];
+  }
+  draw();
+});
+
+/* ============ Self-check ============ */
+LT.quiz('q1', { questions: [
+  { q: 'In the training-compute rule of thumb \\( C\\approx6ND \\), where does the 6 come from?',
+    opts: ['A fixed hardware constant', 'Each parameter costs about 2 FLOPs in the forward and about 4 in the backward per token, totaling 6', 'A coefficient of the loss function'],
+    a: 1,
+    why: 'Each parameter takes part in one multiply-add per token in the forward pass, about 2 FLOPs; the backward must compute both activation and weight gradients, about twice the forward (4 FLOPs/parameter/token), totaling about 6. So total training compute ≈ 6 × parameters × tokens.' },
+  { q: 'Why is a bigger model not necessarily better under a fixed compute budget?',
+    opts: ['Because large-model training is unstable', 'Because at fixed compute, \\( D=C/6N \\): the bigger the model, the less data it can be fed, and the loss falls then rises (a U shape)', 'Because large models are more expensive to run'],
+    a: 1,
+    why: 'Compute is locked by 6ND, so N and D trade off against each other. A big model short on data “starves”, and loses to a well-fed mid-size one — this is Chinchilla’s core correction to Kaplan, and the historical lesson that “big models were undertrained”.' },
+  { q: 'When training all parameters with AdamW, why does the optimizer, not the model, usually blow the memory budget first?',
+    opts: ['The optimizer takes a long time to initialize', 'Because besides the bf16 weights, it also needs an fp32 master weight and two moments: about 16 bytes/parameter, and the optimizer state is bigger than the weights themselves', 'Because the optimizer can only run on CPU'],
+    a: 1,
+    why: 'Each parameter needs bf16 weight (2) + gradient (2) + fp32 master weight (4) + first moment (4) + second variance (4) = 16 bytes, about 8× the bf16 model. About 8 of those bytes come from the optimizer, so “can it even train” often hits the optimizer wall first, and is solved by ZeRO/FSDP sharding.' }
+]});
+</script>
+</body>
+</html>
